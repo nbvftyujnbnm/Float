@@ -468,7 +468,7 @@ void Step() {
 
 // ---- --memtest <dir> URL: playback memory benchmark -----------------------
 // Start page -> URL -> wait until a <video> plays -> fit mode -> 10 s warm-up
-// -> 20 samples, 1 s apart -> memtest.json.
+// -> 30 samples, 1 s apart -> memtest.json.
 namespace mt {
 
 int phase = 0;  // 1 start page loading, 2 shown, 3 URL loading, 4 waiting for playback, 5 sampling
@@ -604,7 +604,7 @@ void Step() {
     case 5:
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
-      if (samples.size() < 20) return Tick(1000);
+      if (samples.size() < 30) return Tick(1000);
       Preview(L"memtest", [] {  // what the page showed, then the final playback state
         Eval(kPlayJs, [](const std::wstring& r) {
           playing = r.find(L"\"playing\":true") != std::wstring::npos;

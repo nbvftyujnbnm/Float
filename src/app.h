@@ -55,6 +55,7 @@ struct App {
   bool fit = false;          // video-fit mode (sticky across navigations)
   bool fitShown = false;     // the page reported a fitted video (fit:1)
   bool trimNow = false;      // ... and it has been shown long enough to trim the rest
+  bool memLow = false;       // memory target currently LOW
   bool clickThrough = false;
   bool muted = false;
   bool fullscreen = false;   // window covers the monitor

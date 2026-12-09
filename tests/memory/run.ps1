@@ -5,7 +5,7 @@
 # Needs a build configured with -DFLOAT_SELFTEST=ON (it adds --memtest).
 # Each configuration starts Float with its own empty WebView2 profile, opens
 # the start page, then the video page, turns on fit mode, waits 10 s and takes
-# 20 samples of every process Float started (host, WebView2 browser,
+# 30 samples of every process Float started (host, WebView2 browser,
 # renderer, GPU, utilities, crash handler).
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
@@ -72,7 +72,7 @@ foreach ($s in $scenarios) {
     $row = [pscustomobject]@{
       scenario = $s.name; config = $c.name; playing = $j.playing
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
-      ws_min = $j.ws_mb.min; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
+      ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
       video = '{0}x{1} {5} t={2} dropped={3}/{4}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime
       types = $types; args = $j.args
     }
@@ -93,10 +93,10 @@ if ($machine) {
          "GPU: $($machine.gpus -join ' / '), $($machine.dpi) DPI"
   $md += ''
 }
-$md += @('| scenario | config | playing | working set MB (median / min) | private WS MB | commit MB | processes | CPU % (1 core) | video |',
+$md += @('| scenario | config | playing | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
         '|---|---|---|---|---|---|---|---|---|')
 foreach ($r in $rows) {
-  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ws) / $($r.ws_min) | $($r.private_ws) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
+  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
 }
 $md += ''
 $md += '<details><summary>per-process working set (last sample) and command line</summary>'

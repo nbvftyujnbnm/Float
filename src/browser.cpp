@@ -1,6 +1,8 @@
 // WebView2 setup and events.
 #include "app.h"
 
+#include <tlhelp32.h>
+
 #include <cwchar>
 #include "resource.h"
 #include "version.h"
@@ -420,7 +422,7 @@ std::wstring BrowserArguments() {
 }
 
 void BrowserShutdown() {
-  g.fitShown = g.trimNow = false;
+  g.fitShown = g.trimNow = g.memLow = false;
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
   g.ctrl.Reset();
@@ -469,12 +471,45 @@ void OnFitShown(bool shown) {
   UpdateMemoryTarget();
 }
 
+// LOW makes WebView2 trim the page's renderer. The other processes are
+// trimmed here: Float itself, and the WebView2 browser process, crash
+// handler and utilities it started (renderers are sandboxed and refuse).
+// Their pages go to the standby list; what playback keeps using is faulted
+// straight back, the rest stays out until it is needed.
+void TrimProcessTree() {
+  struct Entry { DWORD pid, parent; bool wv; };
+  std::vector<Entry> all;
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+      all.push_back({pe.th32ProcessID, pe.th32ParentProcessID,
+                     _wcsicmp(pe.szExeFile, L"msedgewebview2.exe") == 0});
+    CloseHandle(snap);
+  }
+  std::vector<DWORD> tree{GetCurrentProcessId()};
+  for (size_t i = 0; i < tree.size(); ++i) {
+    for (const auto& e : all) {
+      if (e.parent != tree[i] || !e.wv) continue;
+      tree.push_back(e.pid);
+      if (HANDLE h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.pid)) {
+        SetProcessWorkingSetSize(h, (SIZE_T)-1, (SIZE_T)-1);
+        CloseHandle(h);
+      }
+    }
+  }
+  SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
 void UpdateMemoryTarget() {
   auto w19 = g.wv.As<ICoreWebView2_19>();
   if (!w19 || !g.hwnd) return;
   bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow);
   w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                       : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+  if (low && !g.memLow && g.cfg.trimInFit) TrimProcessTree();
+  g.memLow = low;
 }
 
 void SetMuted(bool on) {
