@@ -107,3 +107,76 @@ std::wstring ExeDir() {
   size_t k = p.find_last_of(L"\\/");
   return k == std::wstring::npos ? L"." : p.substr(0, k);
 }
+
+namespace {
+
+std::vector<std::wstring> SplitArgs(const std::wstring& s) {
+  std::vector<std::wstring> out;
+  std::wstring cur;
+  bool quoted = false, any = false;
+  for (wchar_t c : s) {
+    if (c == L'"') {
+      quoted = !quoted;
+      cur += c;
+      any = true;
+    } else if (!quoted && (c == L' ' || c == L'\t' || c == L'\r' || c == L'\n')) {
+      if (any) out.push_back(cur);
+      cur.clear();
+      any = false;
+    } else {
+      cur += c;
+      any = true;
+    }
+  }
+  if (any) out.push_back(cur);
+  return out;
+}
+
+void Remove(std::vector<std::wstring>& v, const std::wstring& x) {
+  for (auto it = v.begin(); it != v.end();) it = *it == x ? v.erase(it) : it + 1;
+}
+
+std::wstring Join(const std::vector<std::wstring>& v, wchar_t sep) {
+  std::wstring o;
+  for (const auto& x : v) {
+    if (!o.empty()) o += sep;
+    o += x;
+  }
+  return o;
+}
+
+}  // namespace
+
+std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts) {
+  static const wchar_t kEnable[] = L"--enable-features=", kDisable[] = L"--disable-features=";
+  const size_t ne = wcslen(kEnable), nd = wcslen(kDisable);
+  std::vector<std::wstring> other, enabled, disabled;
+  for (const auto& part : parts) {
+    for (const auto& a : SplitArgs(part)) {
+      bool en = a.compare(0, ne, kEnable) == 0, dis = a.compare(0, nd, kDisable) == 0;
+      if (!en && !dis) {
+        Remove(other, a);
+        other.push_back(a);
+        continue;
+      }
+      std::wstring list = a.substr(en ? ne : nd), item;
+      list += L',';
+      for (wchar_t c : list) {
+        if (c != L',') {
+          if (c != L'"') item += c;
+          continue;
+        }
+        item = Trim(item);
+        if (!item.empty()) {
+          Remove(enabled, item);
+          Remove(disabled, item);
+          (en ? enabled : disabled).push_back(item);
+        }
+        item.clear();
+      }
+    }
+  }
+  if (!enabled.empty()) other.push_back(kEnable + Join(enabled, L','));
+  if (!disabled.empty()) other.push_back(kDisable + Join(disabled, L','));
+  return Join(other, L' ');
+}

@@ -13,6 +13,15 @@ const wchar_t kBaseArgs[] =
     L"--autoplay-policy=no-user-gesture-required "
     L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
+// MemorySaver=1 (default): fewer WebView2 helper processes. Each process
+// costs its own copy of the runtime's code pages and heaps, so running the
+// GPU, network and audio work inside the browser process saves more memory
+// than any cache setting. Values chosen by measurement (tests/memory).
+const wchar_t kSaverArgs[] =
+    L"--in-process-gpu "
+    L"--enable-features=NetworkServiceInProcess2 "
+    L"--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess";
+
 // Any Evergreen runtime from the first stable release on is accepted; newer
 // APIs are probed with QueryInterface and skipped when missing.
 const wchar_t kMinRuntime[] = L"86.0.616.0";
@@ -360,9 +369,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
 void BrowserInit() {
   // Black instead of a white flash while the first page loads.
   SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR", L"FF000000");
-  std::wstring args = kBaseArgs;
-  if (!g.cfg.browserArgs.empty()) args += L" " + g.cfg.browserArgs;
-  auto opts = ComPtr<ICoreWebView2EnvironmentOptions>::Adopt(new EnvOptions(args));
+  auto opts = ComPtr<ICoreWebView2EnvironmentOptions>::Adopt(new EnvOptions(BrowserArguments()));
 
   HRESULT hr = CreateEnvironment(
       g.dataDir.c_str(), opts.Get(),
@@ -389,6 +396,10 @@ void BrowserInit() {
             return S_OK;
           }).Get());
   if (FAILED(hr)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
+}
+
+std::wstring BrowserArguments() {
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", g.cfg.browserArgs});
 }
 
 void BrowserShutdown() {

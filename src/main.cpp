@@ -21,6 +21,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
 #ifdef FLOAT_SELFTEST
     } else if (a == L"--selftest" && i + 1 < argc) {
       g.selftestDir = argv[++i];
+    } else if (a == L"--memtest" && i + 1 < argc) {  // --memtest <dir> URL
+      g.selftestDir = argv[++i];
+      g.memtest = true;
+    } else if (a == L"--browser-args" && i + 1 < argc) {
+      g.testArgs = argv[++i];
+    } else if (a == L"--saver") {
+      g.testSaver = true;
+    } else if (a == L"--mem-low") {
+      g.testMemLow = true;
 #endif
     } else if (!a.empty()) {
       if (!g.startUrl.empty()) g.startUrl += L' ';

@@ -99,6 +99,7 @@ void ConfigInit() {
   c.homeUrl = Trim(ReadStr(L"HomeUrl", L""));
   c.lastUrl = Trim(ReadStr(L"LastUrl", L""));
   c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
+  c.memorySaver = ReadInt(L"MemorySaver", 1) != 0;
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
@@ -112,6 +113,8 @@ void ConfigInit() {
     WriteStr(L"BrowserArguments", c.browserArgs);
     WriteInt(L"DevTools", c.devTools);
   }
+  if (GetPrivateProfileIntW(kSec, L"MemorySaver", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"MemorySaver", c.memorySaver);
 }
 
 void ConfigSave() {

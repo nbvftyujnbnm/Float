@@ -26,6 +26,7 @@ struct Config {
   std::wstring homeUrl;             // empty: built-in start page
   std::wstring lastUrl;
   std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
+  bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
 };
@@ -61,6 +62,10 @@ struct App {
 
 #ifdef FLOAT_SELFTEST
   std::wstring selftestDir;
+  bool memtest = false;      // --memtest: playback memory benchmark instead of the self-test
+  bool testSaver = false;    // --saver: keep MemorySaver on in --memtest runs
+  bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
+  std::wstring testArgs;     // --browser-args
 #endif
 };
 extern App g;
@@ -111,6 +116,7 @@ void SetFit(bool on);
 void SetMuted(bool on);
 void RunScript(const wchar_t* js);
 std::wstring HomeHtml();
+std::wstring BrowserArguments();  // the WebView2 command line Float uses
 
 // ---- util.cpp ----
 std::wstring Trim(const std::wstring& s);
@@ -120,6 +126,10 @@ std::wstring LoadTextResource(int id);
 std::wstring HtmlEscape(const std::wstring& s);
 std::wstring ExeDir();
 bool StartsWithI(const std::wstring& s, const wchar_t* prefix);
+// Joins browser command-line fragments. --enable-features / --disable-features
+// lists are merged (Chromium reads only the last copy of a switch) and a later
+// fragment overrides an earlier one for the same feature.
+std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts);
 
 // ---- selftest.cpp ----
 #ifdef FLOAT_SELFTEST

@@ -5,6 +5,7 @@
 
 #include <psapi.h>
 #include <shlwapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
@@ -134,57 +135,157 @@ void Preview(const wchar_t* name) {
                        }).Get());
 }
 
-struct Mem { SIZE_T ws = 0, priv = 0; };
+// ---- memory of Float and every process it started ----------------------
 
-Mem ProcessMem(HANDLE p) {
-  PROCESS_MEMORY_COUNTERS_EX pmc{};
-  pmc.cb = sizeof(pmc);
-  Mem m;
-  if (GetProcessMemoryInfo(p, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
-    m.ws = pmc.WorkingSetSize;
-    m.priv = pmc.PrivateUsage;
-  }
-  return m;
+// PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 2004+), spelled out for older SDKs.
+struct PmcEx2 {
+  DWORD cb;
+  DWORD PageFaultCount;
+  SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+      QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage,
+      PrivateUsage, PrivateWorkingSetSize;
+  ULONG64 SharedCommitUsage;
+};
+
+struct Proc {
+  DWORD pid = 0;
+  std::wstring type;          // host, browser, renderer, gpu-process, utility:network, ...
+  SIZE_T ws = 0, pws = 0, commit = 0;  // working set, private working set, private commit
+  ULONGLONG cpu = 0;          // kernel + user time, 100 ns units
+};
+
+struct Snapshot {
+  std::vector<Proc> procs;
+  SIZE_T ws = 0, pws = 0, commit = 0;
+};
+
+ULONGLONG FileTime64(const FILETIME& f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+
+std::wstring ArgValue(const std::wstring& cmd, const wchar_t* name) {
+  size_t p = cmd.find(name);
+  if (p == std::wstring::npos) return L"";
+  p += wcslen(name);
+  size_t e = cmd.find_first_of(L" \"", p);
+  return cmd.substr(p, e == std::wstring::npos ? std::wstring::npos : e - p);
 }
 
-// Memory of Float itself and of all WebView2 processes it uses, while a
-// video is playing. Informational (never fails the run).
-void RecordMemory() {
-  Mem host = ProcessMem(GetCurrentProcess());
-  Mem wv;
-  UINT count = 0;
-  std::wstring kinds;
-  if (auto e8 = g.env.As<ICoreWebView2Environment8>()) {
-    ComPtr<ICoreWebView2ProcessInfoCollection> list;
-    if (SUCCEEDED(e8->GetProcessInfos(list.Put())) && list) {
-      list->get_Count(&count);
-      for (UINT i = 0; i < count; ++i) {
-        ComPtr<ICoreWebView2ProcessInfo> info;
-        if (FAILED(list->GetValueAtIndex(i, info.Put())) || !info) continue;
-        INT32 pid = 0;
-        COREWEBVIEW2_PROCESS_KIND kind = COREWEBVIEW2_PROCESS_KIND_BROWSER;
-        info->get_ProcessId(&pid);
-        info->get_Kind(&kind);
-        kinds += std::to_wstring((int)kind) + L" ";
-        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid)) {
-          Mem m = ProcessMem(h);
-          wv.ws += m.ws;
-          wv.priv += m.priv;
-          CloseHandle(h);
-        }
+// "--type=utility --utility-sub-type=network.mojom.NetworkService" -> "utility:network"
+std::wstring ProcessType(HANDLE h) {
+  using NtQip = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+  static NtQip q = reinterpret_cast<NtQip>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess")));
+  if (!q) return L"?";
+  std::vector<BYTE> buf(16384);
+  ULONG len = 0;
+  const ULONG kCommandLine = 60;  // ProcessCommandLineInformation
+  LONG st = q(h, kCommandLine, buf.data(), (ULONG)buf.size(), &len);
+  if (st < 0 && len > buf.size()) {
+    buf.resize(len);
+    st = q(h, kCommandLine, buf.data(), (ULONG)buf.size(), &len);
+  }
+  if (st < 0) return L"?";
+  struct Ustr { USHORT Length, MaximumLength; PWSTR Buffer; };
+  const Ustr* us = reinterpret_cast<const Ustr*>(buf.data());
+  std::wstring cmd(us->Buffer, us->Length / sizeof(wchar_t));
+  std::wstring type = ArgValue(cmd, L"--type=");
+  if (type.empty()) return L"browser";
+  if (type == L"utility") {
+    std::wstring sub = ArgValue(cmd, L"--utility-sub-type=");
+    size_t dot = sub.find(L'.');
+    type += L":" + sub.substr(0, dot);
+  }
+  return type;
+}
+
+Proc ReadProc(DWORD pid, HANDLE h) {
+  Proc p;
+  p.pid = pid;
+  PmcEx2 m{};
+  m.cb = sizeof(m);
+  if (GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof(m))) {
+    p.pws = m.PrivateWorkingSetSize;
+  } else {
+    m.cb = sizeof(PROCESS_MEMORY_COUNTERS_EX);
+    GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), m.cb);
+  }
+  p.ws = m.WorkingSetSize;
+  p.commit = m.PrivateUsage;
+  FILETIME c, e, k, u;
+  if (GetProcessTimes(h, &c, &e, &k, &u)) p.cpu = FileTime64(k) + FileTime64(u);
+  return p;
+}
+
+// Float plus all of its descendants (WebView2 browser, renderers, GPU,
+// utilities, crash handler), found by parent PID and creation time.
+Snapshot TakeSnapshot() {
+  Snapshot s;
+  struct Entry { DWORD pid, parent; };
+  std::vector<Entry> all;
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+      all.push_back({pe.th32ProcessID, pe.th32ParentProcessID});
+    CloseHandle(snap);
+  }
+  auto created = [](HANDLE h) {
+    FILETIME c{}, e, k, u;
+    GetProcessTimes(h, &c, &e, &k, &u);
+    return FileTime64(c);
+  };
+  struct Open { DWORD pid; HANDLE h; ULONGLONG born; };
+  std::vector<Open> tree{{GetCurrentProcessId(), GetCurrentProcess(), created(GetCurrentProcess())}};
+  for (size_t i = 0; i < tree.size(); ++i) {
+    for (const auto& en : all) {
+      if (en.parent != tree[i].pid || en.pid == tree[i].pid) continue;
+      HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, en.pid);
+      if (!h) continue;
+      ULONGLONG born = created(h);
+      if (born < tree[i].born) {  // PID reused by an older, unrelated process
+        CloseHandle(h);
+        continue;
       }
+      tree.push_back({en.pid, h, born});
     }
   }
-  auto mb = [](SIZE_T b) {
-    wchar_t t[32];
-    swprintf(t, 32, L"%.1f MB", b / 1048576.0);
-    return std::wstring(t);
-  };
-  Record(L"memory_info", true,
-         L"Float.exe: working set " + mb(host.ws) + L", private " + mb(host.priv) +
-             L" | WebView2: " + std::to_wstring(count) + L" processes (kinds " + kinds +
-             L"), working set " + mb(wv.ws) + L", private " + mb(wv.priv),
-         false);
+  for (size_t i = 0; i < tree.size(); ++i) {
+    Proc p = ReadProc(tree[i].pid, tree[i].h);
+    p.type = i == 0 ? L"host" : ProcessType(tree[i].h);
+    if (i) CloseHandle(tree[i].h);
+    s.ws += p.ws;
+    s.pws += p.pws;
+    s.commit += p.commit;
+    s.procs.push_back(p);
+  }
+  return s;
+}
+
+std::wstring Mb(SIZE_T b) {
+  wchar_t t[32];
+  swprintf(t, 32, L"%.1f", b / 1048576.0);
+  return t;
+}
+
+std::wstring SnapshotJson(const Snapshot& s) {
+  std::wstring o = L"{\"ws_mb\": " + Mb(s.ws) + L", \"private_ws_mb\": " + Mb(s.pws) +
+                   L", \"commit_mb\": " + Mb(s.commit) + L", \"processes\": [";
+  for (size_t i = 0; i < s.procs.size(); ++i) {
+    const Proc& p = s.procs[i];
+    o += (i ? L", " : L"") + std::wstring(L"{\"type\": ") + JsonStr(p.type) + L", \"ws_mb\": " +
+         Mb(p.ws) + L", \"private_ws_mb\": " + Mb(p.pws) + L", \"commit_mb\": " + Mb(p.commit) + L"}";
+  }
+  return o + L"]}";
+}
+
+// Informational line in the self-test: memory while the test video plays.
+void RecordMemory() {
+  Snapshot s = TakeSnapshot();
+  std::wstring d = std::to_wstring(s.procs.size()) + L" processes, working set " + Mb(s.ws) +
+                   L" MB, private working set " + Mb(s.pws) + L" MB, commit " + Mb(s.commit) +
+                   L" MB |";
+  for (const auto& p : s.procs) d += L" " + p.type + L"=" + Mb(p.ws);
+  Record(L"memory_info", true, d, false);
 }
 
 POINT WindowCenter() {
@@ -326,6 +427,13 @@ void Step() {
         }
       }
       Record(L"normalize_input", all, d);
+      {
+        std::wstring m = MergeBrowserArgs(
+            {L"--a --disable-features=X,Y", L"--enable-features=Z --disable-features=W",
+             L"--b --enable-features=Y --a"});
+        const wchar_t* want = L"--b --a --enable-features=Z,Y --disable-features=X,W";
+        Record(L"merge_browser_args", m == want, m);
+      }
       Record(L"shortcut_map", KeyToCommand(VK_F11, false) == IDM_FIT &&
                                   KeyToCommand(VK_F5, false) == IDM_RELOAD &&
                                   KeyToCommand(VK_F11, true) == IDM_NONE,
@@ -350,6 +458,134 @@ void Step() {
   }
 }
 
+// ---- --memtest <dir> URL: playback memory benchmark -----------------------
+// Start page -> URL -> wait until a <video> plays -> fit mode -> 10 s warm-up
+// -> 20 samples, 1 s apart -> memtest.json.
+namespace mt {
+
+int phase = 0;  // 1 start page loading, 2 shown, 3 URL loading, 4 waiting for playback, 5 sampling
+int polls = 0;
+bool lowSet = false, playing = false;
+std::vector<Snapshot> samples;
+std::vector<ULONGLONG> times;
+
+const wchar_t kPlayJs[] =
+    L"(()=>{const vs=[...document.querySelectorAll('video')];"
+    L"const v=vs.find(v=>!v.paused&&v.readyState>=2)||vs[0];"
+    L"if(!v)return {playing:false,videos:0};"
+    L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
+    L"return {playing:!v.paused&&v.readyState>=2&&v.currentTime>0.5,t:Math.round(v.currentTime*10)/10,"
+    L"w:v.videoWidth,h:v.videoHeight,dropped:q.droppedVideoFrames,frames:q.totalVideoFrames,"
+    L"title:document.title.slice(0,60)}})()";
+
+void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
+
+std::wstring Stats(SIZE_T Snapshot::*field) {
+  std::vector<SIZE_T> v;
+  for (const auto& s : samples) v.push_back(s.*field);
+  std::sort(v.begin(), v.end());
+  if (v.empty()) return L"null";
+  return L"{\"min\": " + Mb(v.front()) + L", \"median\": " + Mb(v[v.size() / 2]) +
+         L", \"max\": " + Mb(v.back()) + L"}";
+}
+
+// Average CPU of the whole process tree over the sampling window, in % of one core.
+double CpuPercent() {
+  if (samples.size() < 2) return -1;
+  const Snapshot &a = samples.front(), &b = samples.back();
+  ULONGLONG used = 0;
+  for (const auto& pb : b.procs)
+    for (const auto& pa : a.procs)
+      if (pa.pid == pb.pid && pb.cpu >= pa.cpu) used += pb.cpu - pa.cpu;
+  double wallMs = (double)(times.back() - times.front());
+  return wallMs > 0 ? used / 10000.0 / wallMs * 100.0 : -1;
+}
+
+void Finish(const std::wstring& play) {
+  KillTimer(g.hwnd, kStepTimer);
+  KillTimer(g.hwnd, kWatchdogTimer);
+  CoStr ver;
+  if (g.env) g.env->get_BrowserVersionString(ver.Put());
+  wchar_t cpu[32];
+  swprintf(cpu, 32, L"%.1f", CpuPercent());
+  std::wstring json =
+      L"{\n  \"runtime\": " + JsonStr(ver.Get()) + L",\n  \"url\": " + JsonStr(g.startUrl) +
+      L",\n  \"args\": " + JsonStr(BrowserArguments()) +
+      L",\n  \"mem_low\": " + (g.testMemLow ? L"true" : L"false") +
+      L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
+      L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
+      L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
+      Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
+      L",\n  \"last\": " + (samples.empty() ? L"null" : SnapshotJson(samples.back())) + L"\n}\n";
+  int n = WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), nullptr, 0, nullptr, nullptr);
+  std::string u(n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), &u[0], n, nullptr, nullptr);
+  std::wstring path = g.selftestDir + L"\\memtest.json";
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (f != INVALID_HANDLE_VALUE) {
+    DWORD w = 0;
+    WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr);
+    CloseHandle(f);
+  }
+  g_selftestExit = playing ? 0 : 3;
+  PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+}
+
+void Step() {
+  switch (phase) {
+    case 2:
+      phase = 3;
+      Navigate(g.startUrl);
+      return;
+    case 4:
+      Eval(kPlayJs, [](const std::wstring& r) {
+        playing = r.find(L"\"playing\":true") != std::wstring::npos;
+        if (!playing && ++polls < 45) return Tick(1000);
+        SetFit(true);  // as used: only the video is shown
+        phase = 5;
+        Tick(10000);
+      });
+      return;
+    case 5:
+      if (g.testMemLow && !lowSet) {  // after fit has resized the window (WM_SIZE resets it)
+        lowSet = true;
+        if (auto w19 = g.wv.As<ICoreWebView2_19>())
+          w19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+        return Tick(5000);
+      }
+      samples.push_back(TakeSnapshot());
+      times.push_back(GetTickCount64());
+      if (samples.size() < 20) return Tick(1000);
+      Eval(kPlayJs, [](const std::wstring& r) {
+        playing = r.find(L"\"playing\":true") != std::wstring::npos;
+        Finish(r);
+      });
+      return;
+  }
+}
+
+void Start() {
+  int b = FrameWidth();
+  SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
+               SWP_SHOWWINDOW);
+  SetForegroundWindow(g.hwnd);
+  SetTimer(g.hwnd, kWatchdogTimer, 150000, nullptr);
+  phase = 1;
+  NavigateHome();  // as a normal start does
+}
+
+void OnNavigation() {
+  if (phase == 1) {
+    phase = 2;
+    Tick(1500);
+  } else if (phase == 3) {
+    phase = 4;
+    Tick(1000);
+  }
+}
+
+}  // namespace mt
+
 }  // namespace
 
 void SelfTestConfig() {
@@ -360,9 +596,14 @@ void SelfTestConfig() {
   g.cfg = Config();  // defaults, whatever the machine's Float.ini says
   g.cfg.sites = sites;
   g.cfg.restoreLastUrl = false;
+  if (g.memtest) {  // the benchmark sets every flag itself
+    g.cfg.memorySaver = g.testSaver;
+    g.cfg.browserArgs = g.testArgs;
+  }
 }
 
 void SelfTestStart() {
+  if (g.memtest) return mt::Start();
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
@@ -372,6 +613,7 @@ void SelfTestStart() {
 }
 
 void SelfTestOnNavigation() {
+  if (g.memtest) return mt::OnNavigation();
   if (g_step == 0) Next(2500);
 }
 
@@ -381,7 +623,10 @@ void SelfTestOnMessage(const std::wstring& msg) {
 
 void SelfTestTimer(UINT id) {
   KillTimer(g.hwnd, id);
-  if (id == kWatchdogTimer) {
+  if (g.memtest) {
+    if (id == kWatchdogTimer) mt::Finish(L"\"watchdog at phase " + std::to_wstring(mt::phase) + L"\"");
+    else mt::Step();
+  } else if (id == kWatchdogTimer) {
     Record(L"watchdog", false, L"timed out at step " + std::to_wstring(g_step));
     Finish();
   } else {
