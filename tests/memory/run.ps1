@@ -35,7 +35,8 @@ $all = @(
   @{ name = 'default+profile'; defaults = $true; profile = $true },  # where the page's main thread spends time
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0', 'default+profile')
+$siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
+if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' }  # on request: the profiler costs CPU
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
