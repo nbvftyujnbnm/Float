@@ -140,6 +140,8 @@ void Replace(std::wstring& s, const wchar_t* key, const std::wstring& value) {
 }
 
 UINT64 committedNavigation = 0;
+UINT64 lightHomeNavigation = 0;
+std::wstring lightHomeRetryUrl;
 UINT32 fitSequence = 0;
 UINT32 activeFitRequest = 0;
 
@@ -214,17 +216,40 @@ ComPtr<ICoreWebView2WebResourceResponse> EmptyResponse() {
   return r;
 }
 
+bool IsLocalPage(const std::wstring& uri, const wchar_t* prefix, const wchar_t* page) {
+  const std::wstring path = std::wstring(prefix) + page;
+  return StartsWithI(uri, path.c_str()) &&
+         (uri.size() == path.size() || uri[path.size()] == L'?' || uri[path.size()] == L'#');
+}
+
+bool RecoverLightHome(ICoreWebView2* w, ICoreWebView2NavigationCompletedEventArgs* a,
+                      UINT64 navigation) {
+  if (navigation != lightHomeNavigation || !IsLocalPage(g.url, kLightPrefix, L"home")) return false;
+  ComPtr<ICoreWebView2NavigationCompletedEventArgs2> a2;
+  int status = 0;
+  if (FAILED(a->QueryInterface(IID_PPV_ARGS(a2.Put()))) || FAILED(a2->get_HttpStatusCode(&status)))
+    return false;
+  if (status >= 200 && status < 300) lightHomeRetryUrl.clear();
+  if (status != 404 || lightHomeRetryUrl == g.url) return false;
+  // Some existing profiles receive YouTube's 404 before WebView2 calls our
+  // resource handler. A hard reload gives the bundled page another chance.
+  lightHomeRetryUrl = g.url;
+  return SUCCEEDED(w->CallDevToolsProtocolMethod(
+      L"Page.reload", L"{\"ignoreCache\":true}",
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get()));
+}
+
 // Float's own pages: the player (float.example/watch) and the light YouTube
 // home (www.youtube.com/_float/home). Anything else under their prefixes: 404.
 ComPtr<ICoreWebView2WebResourceResponse> PageResponse(const std::wstring& uri) {
   ComPtr<ICoreWebView2WebResourceResponse> r;
   if (!g.env) return r;
-  auto is = [&](const wchar_t* prefix, const wchar_t* page) {
-    std::wstring p = std::wstring(prefix) + page;
-    return StartsWithI(uri, p.c_str()) && (uri.size() == p.size() || uri[p.size()] == L'?' || uri[p.size()] == L'#');
-  };
-  int res = is(kPlayerPrefix, L"watch") ? IDR_PLAYER_HTML
-          : is(kLightPrefix, L"home")   ? IDR_YTHOME_HTML : 0;
+  int res = IsLocalPage(uri, kPlayerPrefix, L"watch") ? IDR_PLAYER_HTML
+          : IsLocalPage(uri, kLightPrefix, L"home") ? IDR_YTHOME_HTML : 0;
+#ifdef FLOAT_SELFTEST
+  if (res == IDR_YTHOME_HTML && SelfTestLightHome404()) res = 0;
+#endif
   bool page = res != 0;
   std::string body;
   if (page) {
@@ -404,6 +429,10 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             CoStr uri;
             if (FAILED(a->get_Uri(uri.Put()))) return S_OK;
             std::wstring u = uri.Get();
+            lightHomeNavigation = 0;
+            if (g.cfg.youtubeHome && IsLocalPage(u, kLightPrefix, L"home"))
+              a->get_NavigationId(&lightHomeNavigation);
+            if (!lightHomeNavigation || u != lightHomeRetryUrl) lightHomeRetryUrl.clear();
             if (IsPlayerUrl(u)) watchPageVideo.clear();
             if (auto a3 = ComPtr<ICoreWebView2NavigationStartingEventArgs>::Ref(a)
                               .As<ICoreWebView2NavigationStartingEventArgs3>()) {
@@ -515,8 +544,8 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
           [](ICoreWebView2* w, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
             if (w != g.wv.Get()) return S_OK;
             UINT64 navigation = 0;
-            if (!committedNavigation || FAILED(a->get_NavigationId(&navigation)) ||
-                navigation != committedNavigation) return S_OK;
+            if (FAILED(a->get_NavigationId(&navigation)) || !navigation) return S_OK;
+            if (RecoverLightHome(w, a, navigation) || navigation != committedNavigation) return S_OK;
             BOOL ok = FALSE;
             if (g.fit && !activeFitRequest && SUCCEEDED(a->get_IsSuccess(&ok)) && ok) RequestFit();
             ScheduleSettledTrim();
@@ -661,6 +690,8 @@ std::wstring BrowserArguments() {
 void BrowserShutdown() {
   activeFitRequest = 0;
   committedNavigation = 0;
+  lightHomeNavigation = 0;
+  lightHomeRetryUrl.clear();
   g.fitShown = g.trimNow = g.memLow = false;
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
