@@ -39,6 +39,8 @@ struct Config {
   bool youtubeHome = true;          // YouTube home / search in Float's light page (ythome.html)
   bool youtubeClean = true;         // YouTube pages: no ads/promos/Shorts shelves, no hover previews
   bool blockAds = true;             // ad and tracking requests answered locally (browser.cpp)
+  bool updateCheck = true;          // ask GitHub for a newer release once per start (update.cpp)
+  std::wstring updateNotified;      // the newest release the in-page notice has told about
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
 };
@@ -108,6 +110,7 @@ enum : UINT {
   WM_APP_INITFAIL,          // wParam = HRESULT
   WM_APP_REINIT,            // recreate WebView2 after the browser process died
   WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
+  WM_APP_UPDATE,            // lParam = the update check's result (update.cpp)
 };
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
@@ -122,6 +125,13 @@ bool WindowCreate(int nCmdShow);
 int  Scale(int dip);          // DIPs -> pixels for the current DPI
 int  FrameWidth();            // current resize border in pixels
 void Layout();
+
+// update.cpp: once per start, is there a newer release?
+void UpdateCheckStart(DWORD delayMs);
+void UpdateOnResult(LPARAM result);       // WM_APP_UPDATE
+const std::wstring& UpdateTag();          // the newer release's tag, or ""
+const std::wstring& UpdateStatus();       // what the check did (self-test)
+void UpdateOpenPage();                    // its release page, in the default browser
 void SetTopmost(bool on);
 void SetOpacity(int percent);
 void SetClickThrough(bool on);

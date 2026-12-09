@@ -16,6 +16,7 @@
 軽量ホーム・検索・チャンネル、`TrimAfterLoad`、`TrimInBackground`、`BlockAds`、`YouTubeClean`、`MaxVideoHeight`）。
 汎用版だけの違いはスタートページ（`[Sites]` のサイト一覧）で、YouTube 以外のサイトの改善（下の優先度 1〜5）はこちらで扱う。
 以下の YouTube の表は既定ブランチの計画。
+版の番号は **汎用版を 1.x、YouTube 版を 2.x** とする（起動時の更新の確認は同じ系統の版だけを知らせる）。
 
 CI（GitHub Actions）には YouTube が動画を配信しないので、再生中の数値は実機のベンチ（開発版の
 `bench.cmd`）で測る。CI ではページの重さと、YouTube を使わずに確かめられる部分（URL の変換、

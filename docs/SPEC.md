@@ -70,7 +70,15 @@ CI が各項目を自動で検証する（7 章）。
 | F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL は、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く | self（youtube_urls, youtube_light_page）、fit（light） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
-### 2.5 再生専用の制限とセキュリティ
+### 2.5 更新の確認
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| F-U1 | `UpdateCheck` が有効なら、起動するたびに 1 回だけ（起動から 5 秒後、別スレッドで）GitHub の API（`api.github.com/repos/nbvftyujnbnm/Float/releases`）に公開済みのリリースを問い合わせる。定期的な確認・再試行はしない。送るのは `User-Agent: Float/<版>` と決まったヘッダーだけ | self（update_check） |
+| F-U2 | 新しい版とするのは、この exe と同じメジャー番号（2.x = YouTube 版、1.x = 汎用版）で、この exe の元になったリリースより SemVer で新しいもの（正式版の exe にはプレリリースを出さない）。あれば、そのリリースごとに 1 回だけページ下部に 8 秒の通知を出し、その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」を出す。選ぶと既定のブラウザーでリリースのページを開く。Float はダウンロードも実行もしない | spec（tests/update） |
+| F-U3 | `UpdateCheck=0`、self-test・メモリ計測の実行中は問い合わせない。確認をしない間は `winhttp.dll` を読み込まない | 手動 |
+
+### 2.6 再生専用の制限とセキュリティ
 
 | ID | 要件 | 検証 |
 |---|---|---|
@@ -82,6 +90,7 @@ CI が各項目を自動で検証する（7 章）。
 | S-6 | レンダラーのサンドボックスとサイト分離を無効にしない（`--single-process`・`--no-sandbox` などを既定で使わない） | spec（5 章の引数） |
 | S-7 | MinGW 版の `WebView2Loader.dll` は exe と同じフォルダーからだけ読み込む | 手動 |
 | S-8 | SmartScreen は WebView2 の既定設定を使用する | spec（5 章の引数） |
+| S-9 | Float 自身（ページではなく exe）が外へ通信するのは F-U1 の問い合わせだけ。応答から使うのは版の番号（`[0-9A-Za-z.-]` に限る）だけで、URL・ファイル・スクリプトを受け取らない | spec（tests/update） |
 
 ## 3. 性能要件
 
@@ -131,6 +140,8 @@ CI が各項目を自動で検証する（7 章）。
 | `YouTubeHome` | 1 | YouTube のホームと検索を Float の軽量ページで開く（F-Y6）。汎用版のスタートページは `[Sites]` の一覧のまま |
 | `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす（F-Y4） |
 | `BlockAds` | 1 | 広告と追跡の通信に空の応答を返す（F-Y5） |
+| `UpdateCheck` | 1 | 起動時に 1 回、新しい版を確認する（F-U1） |
+| `UpdateNotified` | （空） | 通知を出した最新の版（自動で保存。同じ版の通知は 1 回だけ） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |

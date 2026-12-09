@@ -61,6 +61,21 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('basic: native controls on', s.controls === true, s.controls);
   check('basic: messages', s.msgs.includes('1:fit:1') && s.msgs.includes('1:aspect:960:720'), s.msgs);
   await shot(page, 'basic-fit.png');
+  // Float's notice (a newer version): shown over the fitted video, wrapped, not in the way of clicks
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.evaluate(() => __float.notice('Float の新しいバージョン v2.0.0-beta.2 があります（右クリックのメニューから）'));
+  const note = await page.evaluate(() => {
+    const el = [...document.documentElement.children].find(e => e.textContent.includes('v2.0.0-beta.2'));
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { visible: getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity === '1',
+      pe: getComputedStyle(el).pointerEvents, left: r.left, right: r.right, bottom: r.bottom, lines: Math.round(r.height / 21),
+      vw: innerWidth, vh: innerHeight, hit: (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || {}).tagName };
+  });
+  check('notice: visible over the fitted video, inside a 320 px window (wrapped)', note && note.visible &&
+    note.left >= 0 && note.right <= note.vw && note.bottom < note.vh && note.lines >= 2, note);
+  check('notice: clicks go through to the page', note && note.pe === 'none' && note.hit === 'VIDEO', note);
+  await page.setViewportSize({ width: 640, height: 360 }); await sleep(300);
   // keyboard while fitted
   const vol0 = await page.evaluate(() => { const v = document.querySelector('video'); v.volume = 0.5; return v.volume; });
   await page.keyboard.press('ArrowUp');

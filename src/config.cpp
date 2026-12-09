@@ -112,6 +112,8 @@ void ConfigInit() {
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
+  c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
+  c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
@@ -151,6 +153,8 @@ void ConfigInit() {
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"StrictTracking", c.strictTracking);
+  if (GetPrivateProfileIntW(kSec, L"UpdateCheck", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"UpdateCheck", c.updateCheck);
 }
 
 void ConfigSave() {
@@ -170,4 +174,5 @@ void ConfigSave() {
   WriteInt(L"AspectLock", c.aspectLock);
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
+  if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

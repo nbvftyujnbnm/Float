@@ -587,9 +587,25 @@
     osdTimer = setTimeout(() => { osdEl.style.opacity = '0'; }, 900);
   }
 
+  // A longer message from Float itself (a newer version), at the bottom, wrapped to the window.
+  function notice(text) {
+    if (!TOP) return;
+    const el = document.createElement('div');
+    el.style.cssText =
+      'all:initial;position:fixed;left:0;right:0;bottom:12%;margin:0 auto;width:fit-content;max-width:88vw;' +
+      'z-index:2147483647;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.8);color:#fff;' +
+      'font:600 14px/1.5 "Segoe UI","Yu Gothic UI",sans-serif;text-align:center;white-space:normal;' +
+      'pointer-events:none;visibility:visible;opacity:1;transition:opacity .4s';
+    el.textContent = text;
+    document.documentElement.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; }, 8000);
+    setTimeout(() => el.remove(), 8600);
+  }
+
   Object.defineProperty(window, '__float', {
     value: Object.freeze({
       fit: (on, wait, request) => fit(!!on, !!wait, request),
+      notice: (text) => notice(String(text)),
       state: () => ({ on: S.on, target: S.el ? S.el.tagName : null, slow: slow.on }),
     }),
   });

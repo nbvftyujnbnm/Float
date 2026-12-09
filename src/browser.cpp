@@ -317,6 +317,7 @@ void InitialNavigation() {
     NavigateHome();
   }
   if (g.startFit) g.fit = true;  // applied when the page has loaded
+  if (g.cfg.updateCheck) UpdateCheckStart(5000);  // only here: once per start
 }
 
 void OnControllerCreated(ICoreWebView2Controller* c) {

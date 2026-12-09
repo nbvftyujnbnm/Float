@@ -371,6 +371,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_HIDEURL:
       if (g.urlBar && GetFocus() != g.urlEdit) ShowUrlBar(false);
       return 0;
+    case WM_APP_UPDATE:
+      UpdateOnResult(lp);
+      return 0;
     case WM_APP_HOTKEYFAIL:
       MessageBoxW(hwnd,
                   L"ショートカット Ctrl+Alt+F を登録できませんでした（他のアプリが使用中です）。\n"
@@ -646,6 +649,10 @@ void ShowMenuAt(POINT pt) {
     g.wv->get_CanGoForward(&canFwd);
   }
 
+  if (!UpdateTag().empty()) {
+    add(m, IDM_UPDATE, (L"新しいバージョン " + UpdateTag() + L" をダウンロード...").c_str());
+    sep(m);
+  }
   add(m, IDM_OPENURL, L"URL を開く / 検索...\tCtrl+L");
   add(m, IDM_PASTEURL, L"クリップボードの URL を開く\tCtrl+Shift+V");
   HMENU sites = CreatePopupMenu();
@@ -769,6 +776,7 @@ void OnCommand(UINT id) {
       return;
     case IDM_CLICKTHROUGH: SetClickThrough(!g.clickThrough); return;
     case IDM_FS_MONITOR: g.cfg.fullscreenToMonitor = !g.cfg.fullscreenToMonitor; return;
+    case IDM_UPDATE: UpdateOpenPage(); return;
     case IDM_SETTINGS: {
       ConfigSave();
       std::wstring args = L"\"" + g.iniPath + L"\"";
