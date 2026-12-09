@@ -37,6 +37,7 @@
 #define IDM_VR_TOGGLE    1038
 #define IDM_VR_RECENTER  1039
 #define IDM_VR_START     1040
+#define IDM_UPDATE       1041  /* open the newer release's page */
 #define IDM_OPACITY_0    1100  /* +0..7  -> 100%,90%..30% */
 #define IDM_CORNER_0     1120  /* +0..3  -> TL,TR,BL,BR */
 #define IDM_SIZE_0       1130  /* +0..3  -> S,M,L,XL */

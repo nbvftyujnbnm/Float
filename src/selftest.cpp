@@ -2,6 +2,7 @@
 // features and writes selftest.json plus screenshots. Built only with
 // -DFLOAT_SELFTEST=ON (CI); release builds do not contain this file.
 #include "app.h"
+#include "version.h"
 
 #include <psapi.h>
 #include <shlwapi.h>
@@ -642,7 +643,19 @@ void Step() {
       Next(500);
       return;
     }
-    case 24:
+    case 24:  // the update check, against the real GitHub releases (informational: network)
+      UpdateCheckStart(0);
+      Next(12000);
+      return;
+    case 25: {
+      const std::wstring& st = UpdateStatus();
+      bool answered = st.rfind(L"none", 0) == 0 || st.rfind(L"newer", 0) == 0;
+      Record(L"update_check", answered,
+             st + L" | build " FLOAT_VER_LABEL L", base '" FLOAT_BASE_TAG L"', repo " FLOAT_UPDATE_REPO, false);
+      Next(500);
+      return;
+    }
+    case 26:
       Finish();
       return;
   }

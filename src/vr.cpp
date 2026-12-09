@@ -129,9 +129,9 @@ HRESULT ActivationFactory(const wchar_t* cls, REFIID iid, void** out) {
 }
 
 std::wstring Hr(const wchar_t* what, HRESULT hr) {
-  wchar_t b[96];
-  swprintf(b, 96, L"%ls (0x%08lX)", what, (unsigned long)hr);
-  return b;
+  wchar_t b[24];
+  wsprintfW(b, L" (0x%08lX)", (unsigned long)hr);  // user32: no CRT printf in the exe
+  return what + std::wstring(b);
 }
 
 // ---- V-1: the window as a texture -------------------------------------------
@@ -264,9 +264,9 @@ class WindowCapture {
     return result;
   }
 
-  // One pixel of the last frame, read back to the CPU (self-test only): 0xAARRGGBB, or -1.
-  long long Pixel(UINT x, UINT y) {
-    if (!texture_ || x >= texW_ || y >= texH_) return -1;
+  // One pixel of the last frame, read back to the CPU (self-test only): 0xAARRGGBB, or 0.
+  DWORD Pixel(UINT x, UINT y) {
+    if (!texture_ || x >= texW_ || y >= texH_) return 0;
     D3D11_TEXTURE2D_DESC d{};
     texture_->GetDesc(&d);
     d.Width = d.Height = 1;
@@ -274,10 +274,10 @@ class WindowCapture {
     d.BindFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ID3D11Texture2D* staging = nullptr;
-    if (FAILED(device_->CreateTexture2D(&d, nullptr, &staging))) return -1;
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &staging))) return 0;
     D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
     context_->CopySubresourceRegion(staging, 0, 0, 0, 0, texture_, 0, &box);
-    long long px = -1;
+    DWORD px = 0;
     D3D11_MAPPED_SUBRESOURCE m{};
     if (SUCCEEDED(context_->Map(staging, 0, D3D11_MAP_READ, 0, &m))) {
       px = *static_cast<const uint32_t*>(m.pData);  // B8G8R8A8 in memory = 0xAARRGGBB
@@ -565,10 +565,10 @@ std::wstring VrCaptureTestResult() {
   GetWindowRect(g.hwnd, &r);
   // The middle of the page: its alpha is what SteamVR blends with (0 would be see-through).
   RECT c = WebViewRect();
-  long long px = g_vr.capture.Pixel((UINT)(c.left + c.right) / 2, (UINT)(c.top + c.bottom) / 2);
+  DWORD px = g_vr.capture.Pixel((UINT)(c.left + c.right) / 2, (UINT)(c.top + c.bottom) / 2);
   wchar_t b[256];
-  swprintf(b, 256, L"{\"frames\":%u,\"texture\":[%ld,%ld],\"window\":[%ld,%ld],\"center\":\"%08llx\"}",
-           g_vr.capture.Frames(), s.cx, s.cy, r.right - r.left, r.bottom - r.top, px < 0 ? 0ull : (unsigned long long)px);
+  wsprintfW(b, L"{\"frames\":%u,\"texture\":[%ld,%ld],\"window\":[%ld,%ld],\"center\":\"%08lx\"}",
+            g_vr.capture.Frames(), s.cx, s.cy, r.right - r.left, r.bottom - r.top, (unsigned long)px);
   return b;
 }
 

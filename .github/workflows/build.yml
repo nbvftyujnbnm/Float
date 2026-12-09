@@ -20,6 +20,8 @@ jobs:
         arch: [x64, ARM64]
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tags: the version the update check compares with (CMakeLists.txt)
       - name: Configure
         run: cmake -S . -B build -A ${{ matrix.arch }}
       - name: Build
@@ -49,6 +51,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tags: the version the update check compares with (CMakeLists.txt)
       - name: Build with --selftest
         run: |
           cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON
@@ -104,6 +108,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tags: the version the update check compares with (CMakeLists.txt)
       - name: Build with --memtest
         run: |
           cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON

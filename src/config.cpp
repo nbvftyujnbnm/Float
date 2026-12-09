@@ -115,6 +115,8 @@ void ConfigInit() {
   c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth), 10, 1000);
   c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance), 30, 1000);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
+  c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
+  c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
@@ -158,6 +160,8 @@ void ConfigInit() {
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"StrictTracking", c.strictTracking);
+  if (GetPrivateProfileIntW(kSec, L"UpdateCheck", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"UpdateCheck", c.updateCheck);
 }
 
 void ConfigSave() {
@@ -178,4 +182,5 @@ void ConfigSave() {
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
   WriteInt(L"VrOverlay", c.vrOverlay);
+  if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

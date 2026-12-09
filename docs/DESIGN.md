@@ -67,6 +67,7 @@ Float.exe（ホスト。単一スレッド STA、メッセージループのみ�
  ├─ config.cpp   Float.ini（UTF-16）の読み書き
  ├─ util.cpp     入力 → URL / 検索 URL 変換 など
  ├─ vr.cpp       VR 表示：窓のキャプチャ（D3D11 テクスチャ）→ SteamVR のオーバーレイ（x64）
+ ├─ update.cpp   起動時の更新の確認（GitHub のリリース。判定は update_rules.h）
  └─ リソース     float.js（全ページ・全 iframe に注入） / home.html（スタートページ）
                  / アイコン / マニフェスト（Per-Monitor V2 DPI）
         │ COM
@@ -176,12 +177,25 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 キャプチャは窓の合成結果を取る方式なので、WebView2 を窓ではなくビジュアルとして載せる構成（V-3 の入力のため）に
 変えなくても動く。入力を VR から渡すとき（V-3）に構成を見直す。
 
-### 4.6 操作
+### 4.6 更新の確認
+
+起動するたびに 1 回だけ、起動から 5 秒後に別スレッドで GitHub のリリース一覧を問い合わせる
+（最初のページの読み込みと競合させない。定期的な確認はしない）。
+
+| 部分 | 内容 |
+|---|---|
+| 通信 | `winhttp.dll` をこのときだけ読み込み（`LoadLibraryEx`、System32 からだけ）、`GET api.github.com/repos/nbvftyujnbnm/Float/releases?per_page=30`。プロキシは Windows の設定に従う。タイムアウト 10〜15 秒 |
+| 版の系統 | メジャー番号で分ける：**2.x = YouTube 版（このブランチ）、1.x = 汎用版（`general-1.x`）**。他の系統のリリースは出さない |
+| この exe の版 | リリースのビルドはリリースのタグ（`-DFLOAT_RELEASE_TAG`、release ワークフローが渡す。`project(VERSION)` と食い違うと CMake が止める）。それ以外（CI・手元）は `git describe --match "v2.*"` で履歴の中の最新タグを取り、それより新しいリリースだけを出す（タグが無ければ 2.x のリリースはすべて新しい）。`version.h` の `FLOAT_BASE_TAG` / `FLOAT_VER_LABEL` |
+| 判定 | `update_rules.h`：GitHub の応答 JSON から最上位の `tag_name`・`draft`・`prerelease` だけを読み、SemVer 2.0 の順序で比べる。下書きと、正式版の exe ではプレリリースを除く。Windows に依存しないので Linux の CI で検証する（`tests/update/test.cpp`） |
+| 知らせ方 | そのリリースで初めてなら、ページ下部に 8 秒の通知（`__float.notice`、クリックを妨げない）。その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」。選ぶと既定のブラウザーでリリースのページを開く（Float はダウンロードをすべて止めるので、取得はブラウザーに任せる） |
+
+### 4.7 操作
 
 | 操作 | 内容 |
 |---|---|
 | Alt + ドラッグ / Alt + ホイール | 窓の移動 / 拡大縮小（±10%） |
-| 右クリック | Float のメニュー（URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、VR（SteamVR）に表示・目の前に移動、設定ファイル、閉じる） |
+| 右クリック | Float のメニュー（新しい版があればその案内、URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、VR（SteamVR）に表示・目の前に移動、設定ファイル、閉じる） |
 | Ctrl+L / Alt+D / F6 | URL バー（URL でない入力は `SearchUrl` で検索）。Ctrl+Shift+V はクリップボードの URL を開く |
 | F11 / Ctrl+F | 動画フィット。Esc で解除（URL バー・全画面も Esc で戻る） |
 | Ctrl+T / Ctrl+M / Alt+Enter | 最前面 / ミュート / 全画面 |
@@ -191,15 +205,17 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | Ctrl+W / Ctrl+Q | 閉じる（位置・サイズ・URL を保存） |
 | フィット中のキー | Space/K 再生・一時停止、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M ミュート、< > 速度、0〜9 位置（%）。画面に表示（OSD） |
 
-### 4.7 セキュリティ
+### 4.8 セキュリティ
 
 - ページからホストへのメッセージは `drag` などの決まった文字列だけを受け付ける。
   さらにホスト側で**物理的なキー／マウスの状態**（Alt、Shift、左ボタン）を確認するので、
   ページのスクリプトだけでは窓を動かしたりメニューを開いたりできない。
 - `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。
 - 新しいウィンドウ要求は http/https のときだけ、同じ窓で開く。
+- Float 自身の通信は起動時の更新の確認だけ（4.6）。応答からは版の番号（`[0-9A-Za-z.-]` だけ）しか使わず、
+  ダウンロードも実行もしない。
 
-### 4.8 設定ファイル（Float.ini）
+### 4.9 設定ファイル（Float.ini）
 
 `%LOCALAPPDATA%\Float\Float.ini`（UTF-16）。exe と同じフォルダーに `Float.ini` を置くと
 **ポータブルモード**になり、設定と WebView2 のデータ（Cookie など）を `Float.data\` に保存する。
@@ -221,6 +237,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | `TrimInBackground` | 1 | 別の窓で作業している間（15 秒後から）はメモリを手放す |
 | `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす |
 | `BlockAds` | 1 | 広告と追跡の通信に、外へ出さずに空の応答を返す |
+| `UpdateCheck` | 1 | 起動時に 1 回、新しい版を確認する（4.6 参照） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーだけのページで開く（4.4 参照） |
 | `YouTubeHome` | 1 | YouTube のホームと検索を Float の軽量ページで開く |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |

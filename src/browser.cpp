@@ -320,6 +320,7 @@ void InitialNavigation() {
   }
   if (g.startFit) g.fit = true;  // applied when the page has loaded
   if (g.startVr || g.cfg.vrOverlay) PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_START, 0);
+  if (g.cfg.updateCheck) UpdateCheckStart(5000);  // only here: once per start
 }
 
 void OnControllerCreated(ICoreWebView2Controller* c) {
