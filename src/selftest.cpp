@@ -23,6 +23,7 @@ int g_step = 0;
 int g_failures = 0;
 std::wstring g_results;
 std::wstring g_aspectMsg;
+std::wstring g_ytMsg;  // the player page asked for the watch page (code)
 COLORREF g_px100 = 0, g_px50 = 0;
 bool g_shot100 = false;
 
@@ -541,7 +542,7 @@ void Step() {
            L"f.src.startsWith('https://www.youtube.com/embed/aqz-KE-bpKQ?')&&f.src.includes('start=90'),"
            L"href:location.href,src:f&&f.src,title:document.title}})()",
            [](const std::wstring& r) {
-             Record(L"youtube_player_page", Passed(r), r);
+             Record(L"youtube_player_page", Passed(r), r + L" fallback=" + g_ytMsg);
              ScreenShot(L"06-youtube-player", nullptr);
              Preview(L"06-youtube-player");
              Next(500);
@@ -938,6 +939,7 @@ void SelfTestOnNavigation() {
 
 void SelfTestOnMessage(const std::wstring& msg) {
   if (msg.compare(0, 7, L"aspect:") == 0) g_aspectMsg = msg;
+  if (msg.compare(0, 8, L"yt:watch") == 0) g_ytMsg = msg;
 }
 
 void SelfTestTimer(UINT id) {

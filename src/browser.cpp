@@ -242,7 +242,10 @@ void ScheduleSettledTrim() {
 // Gesture messages need physical input. Fit messages belong to a request
 // started by Float for the current document.
 void OnWebMessage(const std::wstring& m) {
-  if (m == L"yt:watch") {  // the embedded player refused this video
+  if (m.compare(0, 8, L"yt:watch") == 0) {  // the embedded player refused this video
+#ifdef FLOAT_SELFTEST
+    SelfTestOnMessage(m);
+#endif
     if (IsPlayerUrl(g.url)) SwitchYouTubePage();
     return;
   }

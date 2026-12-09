@@ -20,7 +20,7 @@ p{position:fixed;inset:auto 0 45% 0;text-align:center;margin:0}
   const start = parseInt(q.get('t') || '0', 10) || 0;
   const say = (text) => { const p = document.createElement('p'); p.textContent = text; document.body.append(p); };
   // The host turns this into the YouTube watch page of the same video.
-  const watchPage = () => window.chrome?.webview?.postMessage('yt:watch');
+  const watchPage = (why) => window.chrome?.webview?.postMessage(`yt:watch:${why}`);
   if (!id && !list) { say('動画が指定されていません'); return; }
 
   const p = new URLSearchParams({ autoplay: '1', playsinline: '1', enablejsapi: '1', origin: location.origin });
@@ -43,7 +43,7 @@ p{position:fixed;inset:auto 0 45% 0;text-align:center;margin:0}
     if (!d) return;
     if (d.event === 'onError') {
       // 101 / 150: embedding not allowed, 152/153: player refused the embed context.
-      if ([101, 150, 152, 153].includes(Number(d.info))) watchPage();
+      if ([101, 150, 152, 153].includes(Number(d.info))) watchPage(d.info);
       else say(`再生できません（エラー ${d.info}）`);
     }
     const title = d.info?.videoData?.title;
