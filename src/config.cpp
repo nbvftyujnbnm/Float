@@ -111,6 +111,7 @@ void ConfigInit() {
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
+  c.mediaBufferMb = Clamp(ReadInt(L"MediaBufferMB", c.mediaBufferMb), 0, 1024);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
@@ -149,6 +150,8 @@ void ConfigInit() {
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
   if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"BufferAhead", c.bufferAhead);
+  if (GetPrivateProfileIntW(kSec, L"MediaBufferMB", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"MediaBufferMB", c.mediaBufferMb);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)

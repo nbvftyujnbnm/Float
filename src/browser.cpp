@@ -646,8 +646,20 @@ void BrowserInit() {
   if (FAILED(hr)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
 }
 
+// MediaBufferMB: how much a page's MSE buffers may hold. Chromium keeps
+// played video until a buffer holds 150 MB (audio 12 MB) unless the player
+// removes it, which many do not: memory grows for the first several minutes
+// of every video. With a lower limit Chromium drops played data first.
+std::wstring MediaBufferArgs() {
+  int mb = g.cfg.mediaBufferMb;
+  if (mb <= 0) return L"";
+  return L"--mse-video-buffer-size-limit-mb=" + std::to_wstring(mb) +
+         L" --mse-audio-buffer-size-limit-mb=" + std::to_wstring(mb >= 16 ? mb / 8 : 2);
+}
+
 std::wstring BrowserArguments() {
-  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", g.cfg.browserArgs});
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", MediaBufferArgs(),
+                           g.cfg.browserArgs});
 }
 
 void BrowserShutdown() {
