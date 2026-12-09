@@ -29,7 +29,7 @@ jobs:
           New-Item -ItemType Directory $out | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $out
           Get-ChildItem $out | Format-Table Name, Length
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: float-win-${{ matrix.arch }}
           path: float-win-*
@@ -81,7 +81,7 @@ jobs:
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($png), 'InsertLineBreaks')
             '::endgroup::'
           }
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: selftest-results

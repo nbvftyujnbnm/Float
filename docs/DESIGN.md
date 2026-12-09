@@ -35,6 +35,15 @@
 
 > 正直な注記：メモリの大半は WebView2 のブラウザ / GPU / レンダラーの各プロセスが使う
 > （Edge のタブ 1 つ分に相当）。Float が削れるのはホスト側と、不要なブラウザ機能の分。
+>
+> 実測（GitHub Actions の Windows 実機、WebView2 ランタイム 158、960×720 のテスト動画を再生中）：
+>
+> | | ワーキングセット | 専有（private） |
+> |---|---|---|
+> | Float.exe（ホスト） | 25.9 MB（共有 DLL を含む） | 4.5 MB |
+> | WebView2 の 5 プロセス合計（browser / renderer / GPU / utility×2） | 282.8 MB | 100.9 MB |
+>
+> exe サイズ（MSVC、MinSizeRel）：x64 308,736 バイト、ARM64 301,056 バイト。
 
 ## 3. 全体構成
 
