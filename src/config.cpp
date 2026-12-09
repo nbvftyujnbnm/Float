@@ -111,6 +111,9 @@ void ConfigInit() {
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
+  c.vrOverlay = ReadInt(L"VrOverlay", c.vrOverlay) != 0;
+  c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth), 10, 1000);
+  c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance), 30, 1000);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
@@ -147,6 +150,10 @@ void ConfigInit() {
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
   if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"BufferAhead", c.bufferAhead);
+  if (GetPrivateProfileIntW(kSec, L"VrWidth", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrWidth", c.vrWidth);
+  if (GetPrivateProfileIntW(kSec, L"VrDistance", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrDistance", c.vrDistance);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
@@ -170,4 +177,5 @@ void ConfigSave() {
   WriteInt(L"AspectLock", c.aspectLock);
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
+  WriteInt(L"VrOverlay", c.vrOverlay);
 }

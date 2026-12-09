@@ -30,6 +30,8 @@ const wchar_t kSaverArgs[] =
     L"--js-flags=--optimize-for-size "
     L"--enable-features=NetworkServiceInProcess2 "
     L"--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess";
+// In VR the window is usually behind the game's: Chromium must keep drawing it.
+const wchar_t kVrArgs[] = L"--disable-features=CalculateNativeWinOcclusion";
 
 // Any Evergreen runtime from the first stable release on is accepted; newer
 // APIs are probed with QueryInterface and skipped when missing.
@@ -317,6 +319,7 @@ void InitialNavigation() {
     NavigateHome();
   }
   if (g.startFit) g.fit = true;  // applied when the page has loaded
+  if (g.startVr || g.cfg.vrOverlay) PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_START, 0);
 }
 
 void OnControllerCreated(ICoreWebView2Controller* c) {
@@ -646,7 +649,8 @@ void BrowserInit() {
 }
 
 std::wstring BrowserArguments() {
-  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", g.cfg.browserArgs});
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"",
+                           g.cfg.vrOverlay || g.startVr ? kVrArgs : L"", g.cfg.browserArgs});
 }
 
 void BrowserShutdown() {

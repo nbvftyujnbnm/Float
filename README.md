@@ -18,6 +18,8 @@ YouTube を、画面の隅に浮かぶ小さな窓で「ながら見」できま
 - **軽いホームと検索**：YouTube のホームや検索を開くと、Float の軽いページで一覧を表示します
   （検索結果・登録チャンネル・最近見た動画。広告と Shorts は並びません）。
   ページ下の「YouTube のページで開く」で YouTube 自身のページに切り替えられます。
+- **VR に浮かべる（試作、x64）**：SteamVR を動かしているとき、メニューの「VR（SteamVR）に表示」で
+  Float の窓を VR の中（目の前）に表示します。VRChat などのゲームと一緒に使えます。
 - **PiP 特化**：常に最前面・枠なし・半透明・クリックスルー・画面の隅へワンキー移動。
 - **動画フィット**：F11 で、どのサイトでも**動画だけを窓いっぱい**に表示。窓の形も動画の縦横比に合わせます。
 - **再生専用**：ポップアップ・ダウンロード・通知などのブラウザ機能は持ちません。
@@ -34,6 +36,7 @@ Float.exe                                  前回のページ（初回はスタ�
 Float.exe https://www.youtube.com/watch?v=…  URL を開く
 Float.exe --fit https://www.twitch.tv/…     開いたら動画フィット
 Float.exe lofi hip hop                     YouTube で検索
+Float.exe --vr                             SteamVR のオーバーレイにも表示
 ```
 
 リンクや動画ファイルを窓へドラッグ＆ドロップしても開けます。
@@ -61,11 +64,23 @@ Float.exe lofi hip hop                     YouTube で検索
 動画の上にマウスを置くとシークバーが出ます。サイト独自の UI（画質設定など）を使いたいときは、
 フィットを解除するか、サイトの全画面ボタンを押してください（全画面がこの小窓の中に収まります）。
 
+### VR（SteamVR）
+
+SteamVR を起動してから、メニュー →「VR（SteamVR）に表示」を選ぶと、Float の窓が目の前 1.5 m に幅 80 cm で現れます
+（PC の画面の Float の窓もそのまま残ります。操作は PC 側の窓で行います）。
+
+- 「VR：目の前に移動」で、今向いている方向に置き直します。
+- 不透明度（Ctrl+↑ / ↓）は VR の表示にも効きます。動画フィット（F11）にすると動画だけが映ります。
+- 大きさと距離は `Float.ini` の `VrWidth`・`VrDistance`（cm）で変えられます。VR に表示したまま終了すると、
+  次の起動でも VR に表示します（`VrOverlay=1`）。
+- SteamVR（OpenVR）が必要です。Oculus ランタイムや Virtual Desktop（VDXR）だけで動かしているときは表示されません。
+- Float の窓を最小化すると VR 側の表示も止まります。
+
 ### 設定
 
 メニュー →「設定ファイルを開く」で `Float.ini` を編集できます（再起動後に反映）。
 メニューの「サイト」に出す一覧や、検索先、枠の太さなどを変えられます。キーの一覧は
-[docs/DESIGN.md](docs/DESIGN.md#47-設定ファイルfloatini) にあります。
+[docs/DESIGN.md](docs/DESIGN.md#48-設定ファイルfloatini) にあります。
 
 exe と同じフォルダーに空の `Float.ini` を置くと**ポータブルモード**になり、設定とログイン情報を
 そのフォルダーに保存します。
@@ -118,3 +133,4 @@ GPU のある実機と CI（GPU なし）の比較に使います。詳しくは
 ## ライセンスについて
 
 配布物には Microsoft WebView2 SDK のローダーが含まれるため、同梱の `WebView2-LICENSE.txt` を一緒に配布してください。
+x64 版は VR 表示に OpenVR SDK のヘッダーを使っているため、`OpenVR-LICENSE.txt`（BSD-3-Clause）も一緒に配布してください。

@@ -29,6 +29,9 @@ struct Config {
   bool strictTracking = true;       // tracking prevention: strict (fewer ad/tracker frames)
   int bufferAhead = 30;             // seconds of video ahead (0 = no limit)
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
+  bool vrOverlay = false;           // show the window in SteamVR at start (vr.cpp)
+  int vrWidth = 80;                 // overlay width in cm
+  int vrDistance = 150;             // overlay distance in front of the headset in cm
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
@@ -55,6 +58,7 @@ struct App {
   std::wstring dataDir;      // WebView2 user data folder
   std::wstring startUrl;     // from the command line
   bool startFit = false;     // --fit
+  bool startVr = false;      // --vr
 
   ComPtr<ICoreWebView2Environment> env;
   ComPtr<ICoreWebView2Controller> ctrl;
@@ -122,6 +126,16 @@ bool WindowCreate(int nCmdShow);
 int  Scale(int dip);          // DIPs -> pixels for the current DPI
 int  FrameWidth();            // current resize border in pixels
 void Layout();
+RECT WebViewRect();  // where WebView2 sits in the client area (inside the resize border)
+
+// vr.cpp: the window as a SteamVR overlay
+bool VrStart(std::wstring* error);
+void VrStop();
+void VrRecenter();
+bool VrActive();
+bool VrTimer(UINT id);  // true if it was the VR timer
+bool VrCaptureTestStart(std::wstring* error);
+std::wstring VrCaptureTestResult();
 void SetTopmost(bool on);
 void SetOpacity(int percent);
 void SetClickThrough(bool on);

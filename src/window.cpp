@@ -406,6 +406,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       BrowserInit();
       return 0;
     case WM_TIMER:
+      if (VrTimer((UINT)wp)) return 0;
       if (wp == kSettleTimer) {
         KillTimer(hwnd, kSettleTimer);
         if (g.cfg.trimAfterLoad && !g.memLow) TrimProcessTree();
@@ -435,6 +436,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_DESTROY:
       if (g.hotkey) UnregisterHotKey(hwnd, kHotkeyId);
+      VrStop();
       BrowserShutdown();
       g.hwnd = nullptr;
 #ifdef FLOAT_SELFTEST
@@ -448,6 +450,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 }  // namespace
+
+RECT WebViewRect() { return ContentRect(); }
 
 // ---------------------------------------------------------------------------
 
@@ -687,6 +691,9 @@ void ShowMenuAt(POINT pt) {
   AppendMenuW(m, MF_POPUP, (UINT_PTR)size, L"サイズ\tAlt+ホイール");
   add(m, IDM_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F", g.clickThrough);
   sep(m);
+  add(m, IDM_VR_TOGGLE, L"VR（SteamVR）に表示", VrActive());
+  if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
+  sep(m);
   add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
   add(m, IDM_SETTINGS, L"設定ファイルを開く");
   sep(m);
@@ -756,6 +763,23 @@ void OnCommand(UINT id) {
     case IDM_HOME: NavigateHome(); return;
     case IDM_YT_SWITCH: SwitchYouTubePage(); return;
     case IDM_NAV_PENDING: NavigatePending(); return;
+    case IDM_VR_START:
+    case IDM_VR_TOGGLE: {
+      if (id == IDM_VR_TOGGLE && VrActive()) {
+        VrStop();
+        g.cfg.vrOverlay = false;
+        return;
+      }
+      if (id == IDM_VR_START && VrActive()) return;
+      std::wstring error;
+      if (VrStart(&error)) {
+        g.cfg.vrOverlay = true;  // next start: VR again, with drawing kept on behind other windows
+      } else {
+        MessageBoxW(g.hwnd, (L"VR に表示できません。\n" + error).c_str(), L"Float", MB_OK | MB_ICONWARNING);
+      }
+      return;
+    }
+    case IDM_VR_RECENTER: VrRecenter(); return;
     case IDM_BACK: GoBack(); return;
     case IDM_FORWARD: GoForward(); return;
     case IDM_RELOAD: Reload(); return;

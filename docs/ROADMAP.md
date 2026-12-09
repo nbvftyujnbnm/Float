@@ -34,8 +34,8 @@ VR では **ゲームのフレーム時間と VRAM を奪わないこと** が�
 
 | # | 段階 | 内容 | 懸念・確認すること |
 |---|---|---|---|
-| V-1 | 画面を GPU のテクスチャにする | Float の窓（または WebView2 の描画）を Windows.Graphics.Capture で D3D11 テクスチャとして受け取る。CPU へのコピーはしない。動画のコマが変わったときだけ更新する | 窓が隠れていても取れるか。GPU の負荷とメモリ |
-| V-2 | SteamVR オーバーレイ | OpenVR の `IVROverlay` にテクスチャを渡す。手首・コントローラー・空間に固定、つかんで移動、大きさと透明度。`openvr_api.dll` は VR モードのときだけ読み込む | **SteamVR が必要**（想定利用者は SteamVR で VRChat を動かしているので、OpenVR を対象にする）。Quest Link（Oculus ランタイム）や Virtual Desktop の VDXR で動かしていると OpenVR のオーバーレイは出ない |
+| V-1 | 画面を GPU のテクスチャにする | Float の窓（または WebView2 の描画）を Windows.Graphics.Capture で D3D11 テクスチャとして受け取る。CPU へのコピーはしない。動画のコマが変わったときだけ更新する。**実装済み**（2026-12-09、self-test の `vr_capture`） | 窓が隠れていても取れるか。GPU の負荷とメモリ |
+| V-2 | SteamVR オーバーレイ | OpenVR の `IVROverlay` にテクスチャを渡す。手首・コントローラー・空間に固定、つかんで移動、大きさと透明度。`openvr_api.dll` は VR モードのときだけ読み込む。**第 1 段を実装済み**（2026-12-09）：目の前の空間に固定・幅と距離（ini）・不透明度・置き直し。SteamVR の DLL を直接読み込むので `openvr_api.dll` は不要。手首・コントローラーへの固定とつかんで移動はこの後 | **SteamVR が必要**（想定利用者は SteamVR で VRChat を動かしているので、OpenVR を対象にする）。Quest Link（Oculus ランタイム）や Virtual Desktop の VDXR で動かしていると OpenVR のオーバーレイは出ない |
 | V-3 | VR の中での操作 | コントローラーのレーザーで再生・一時停止・シーク。オーバーレイのマウスイベントを WebView2 に渡す（CompositionController の入力 API） | WebView2 を窓ではなくビジュアルとして載せる構成への変更 |
 | V-4 | VR 用の軽量化 | オーバーレイを見ていない・隠しているときは描画と更新を止める。画質は表示サイズに合わせる | 音だけ続けるか |
 | V-5 | VRChat 連携（任意） | OSC で再生中の曲名をチャットボックスに出す、など | 必要か要確認 |

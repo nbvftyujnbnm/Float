@@ -18,6 +18,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
     std::wstring a = argv[i];
     if (a == L"--fit") {
       g.startFit = true;
+    } else if (a == L"--vr") {
+      g.startVr = true;
 #ifdef FLOAT_SELFTEST
     } else if (a == L"--selftest" && i + 1 < argc) {
       g.selftestDir = argv[++i];

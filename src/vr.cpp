@@ -1,0 +1,591 @@
+// Float in VR: the window as a SteamVR overlay (ROADMAP V-1, V-2).
+//
+// V-1  The window's picture comes from Windows.Graphics.Capture as a D3D11
+//      texture: no copy through the CPU, and a new frame only when the window
+//      changed (a video's frame rate, not the headset's).
+// V-2  The texture is handed to SteamVR's IVROverlay. SteamVR's own vrclient
+//      DLL is found and loaded the way openvr_api.dll does it, so Float stays
+//      one exe and nothing VR-related is loaded until VR is turned on.
+//
+// Everything here runs on the UI thread, polled by a timer (kVrTimer).
+
+#include "app.h"
+
+#ifdef FLOAT_VR
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <inspectable.h>
+#include <shlobj.h>
+#include <winstring.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wall"
+#pragma GCC diagnostic ignored "-Wextra"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+#include <openvr.h>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+namespace {
+
+// ---- Windows.Graphics.Capture, declared here (ABI as in the Windows SDK) -----
+// Declared by hand so that MSVC and MinGW (whose headers lack most of these)
+// build the same code. IIDs and method order: Windows.Graphics.Capture.idl.
+struct SizeInt32 { int32_t Width, Height; };
+
+const IID kIID_GraphicsCaptureItemInterop = {0x3628e81b, 0x3cac, 0x4c60, {0xb7, 0xf4, 0x23, 0xce, 0x0e, 0x0c, 0x33, 0x56}};
+const IID kIID_GraphicsCaptureItem = {0x79c3f95b, 0x31f7, 0x4ec2, {0xa4, 0x64, 0x63, 0x2e, 0xf5, 0xd3, 0x07, 0x60}};
+const IID kIID_FramePoolStatics2 = {0x589b103f, 0x6bbc, 0x5df5, {0xa9, 0x91, 0x02, 0xe2, 0x8b, 0x3b, 0x66, 0xd5}};
+const IID kIID_CaptureSession2 = {0x2c39ae40, 0x7d2e, 0x5044, {0x80, 0x4e, 0x8b, 0x67, 0x99, 0xd4, 0xcf, 0x9e}};
+const IID kIID_CaptureSession3 = {0xf2cdd966, 0x22ae, 0x5ea1, {0x95, 0x96, 0x3a, 0x28, 0x93, 0x44, 0xc3, 0xbe}};
+const IID kIID_Closable = {0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}};
+const IID kIID_DxgiInterfaceAccess = {0xa9b3d012, 0x3df2, 0x4ee3, {0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1}};
+const int32_t kPixelFormatB8G8R8A8 = 87;  // DirectXPixelFormat::B8G8R8A8UIntNormalized
+
+struct IGraphicsCaptureItemInterop : IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE CreateForWindow(HWND window, REFIID iid, void** result) = 0;
+  virtual HRESULT STDMETHODCALLTYPE CreateForMonitor(HMONITOR monitor, REFIID iid, void** result) = 0;
+};
+struct IDirect3DDxgiInterfaceAccess : IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid, void** object) = 0;
+};
+struct ICaptureSession : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE StartCapture() = 0;
+};
+struct ICaptureSession2 : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE get_IsCursorCaptureEnabled(boolean* value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_IsCursorCaptureEnabled(boolean value) = 0;
+};
+struct ICaptureSession3 : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE get_IsBorderRequired(boolean* value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_IsBorderRequired(boolean value) = 0;
+};
+struct ICaptureFrame : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE get_Surface(IInspectable** value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_SystemRelativeTime(int64_t* value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_ContentSize(SizeInt32* value) = 0;
+};
+struct IFramePool : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE Recreate(IInspectable* device, int32_t format, int32_t buffers, SizeInt32 size) = 0;
+  virtual HRESULT STDMETHODCALLTYPE TryGetNextFrame(ICaptureFrame** result) = 0;
+  virtual HRESULT STDMETHODCALLTYPE add_FrameArrived(IUnknown* handler, EventRegistrationToken* token) = 0;
+  virtual HRESULT STDMETHODCALLTYPE remove_FrameArrived(EventRegistrationToken token) = 0;
+  virtual HRESULT STDMETHODCALLTYPE CreateCaptureSession(IInspectable* item, ICaptureSession** result) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_DispatcherQueue(IInspectable** value) = 0;
+};
+struct IFramePoolStatics2 : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE CreateFreeThreaded(IInspectable* device, int32_t format, int32_t buffers,
+                                                       SizeInt32 size, IFramePool** result) = 0;
+};
+struct IClosable : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE Close() = 0;
+};
+
+template <class T>
+void Release(T*& p) {
+  if (p) p->Release();
+  p = nullptr;
+}
+
+void Close(IUnknown* p) {  // WinRT objects that hold resources: Close() before Release()
+  IClosable* c = nullptr;
+  if (p && SUCCEEDED(p->QueryInterface(kIID_Closable, reinterpret_cast<void**>(&c))) && c) {
+    c->Close();
+    c->Release();
+  }
+}
+
+// Functions from system DLLs, looked up only when VR is turned on.
+template <class F>
+F Proc(const wchar_t* dll, const char* name) {
+  HMODULE m = GetModuleHandleW(dll);
+  if (!m) m = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  return m ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
+}
+
+HRESULT ActivationFactory(const wchar_t* cls, REFIID iid, void** out) {
+  using CreateRef = HRESULT(WINAPI*)(PCWSTR, UINT32, HSTRING_HEADER*, HSTRING*);
+  using GetFactory = HRESULT(WINAPI*)(HSTRING, REFIID, void**);
+  auto createRef = Proc<CreateRef>(L"combase.dll", "WindowsCreateStringReference");
+  auto getFactory = Proc<GetFactory>(L"combase.dll", "RoGetActivationFactory");
+  if (!createRef || !getFactory) return E_NOTIMPL;
+  HSTRING_HEADER header;
+  HSTRING name = nullptr;
+  HRESULT hr = createRef(cls, (UINT32)wcslen(cls), &header, &name);
+  return FAILED(hr) ? hr : getFactory(name, iid, out);
+}
+
+std::wstring Hr(const wchar_t* what, HRESULT hr) {
+  wchar_t b[96];
+  swprintf(b, 96, L"%ls (0x%08lX)", what, (unsigned long)hr);
+  return b;
+}
+
+// ---- V-1: the window as a texture -------------------------------------------
+class WindowCapture {
+ public:
+  ~WindowCapture() { Stop(); }
+
+  bool Start(HWND hwnd, int adapterIndex, std::wstring* error) {
+    Stop();
+    using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
+    using CreateDevice = decltype(&D3D11CreateDevice);
+    using WrapDevice = HRESULT(WINAPI*)(IDXGIDevice*, IInspectable**);
+    auto createFactory = Proc<CreateFactory>(L"dxgi.dll", "CreateDXGIFactory1");
+    auto createDevice = Proc<CreateDevice>(L"d3d11.dll", "D3D11CreateDevice");
+    auto wrapDevice = Proc<WrapDevice>(L"d3d11.dll", "CreateDirect3D11DeviceFromDXGIDevice");
+    if (!createDevice || !wrapDevice) return Fail(error, L"Direct3D 11 がありません");
+
+    // The headset's GPU when SteamVR names one: the overlay texture stays on it.
+    IDXGIAdapter1* adapter = nullptr;
+    IDXGIFactory1* factory = nullptr;
+    if (adapterIndex >= 0 && createFactory &&
+        SUCCEEDED(createFactory(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+      factory->EnumAdapters1((UINT)adapterIndex, &adapter);
+    Release(factory);
+    HRESULT hr = createDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                              D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device_,
+                              nullptr, &context_);
+    if (FAILED(hr) && !adapter)  // no GPU driver (a VM): the software rasterizer
+      hr = createDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                        D3D11_SDK_VERSION, &device_, nullptr, &context_);
+    Release(adapter);
+    if (FAILED(hr)) return Fail(error, Hr(L"D3D11 デバイスを作れません", hr));
+
+    IDXGIDevice* dxgi = nullptr;
+    hr = device_->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi));
+    if (SUCCEEDED(hr)) hr = wrapDevice(dxgi, &winrtDevice_);
+    Release(dxgi);
+    if (FAILED(hr)) return Fail(error, Hr(L"WinRT のデバイスを作れません", hr));
+
+    IGraphicsCaptureItemInterop* interop = nullptr;
+    hr = ActivationFactory(L"Windows.Graphics.Capture.GraphicsCaptureItem", kIID_GraphicsCaptureItemInterop,
+                           reinterpret_cast<void**>(&interop));
+    if (SUCCEEDED(hr)) hr = interop->CreateForWindow(hwnd, kIID_GraphicsCaptureItem, reinterpret_cast<void**>(&item_));
+    Release(interop);
+    if (FAILED(hr)) return Fail(error, Hr(L"窓の取り込み（Windows.Graphics.Capture）が使えません", hr));
+
+    RECT r{};
+    GetWindowRect(hwnd, &r);
+    size_ = {std::max<int32_t>(1, r.right - r.left), std::max<int32_t>(1, r.bottom - r.top)};
+    IFramePoolStatics2* statics = nullptr;
+    hr = ActivationFactory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool", kIID_FramePoolStatics2,
+                           reinterpret_cast<void**>(&statics));
+    // Free-threaded: no DispatcherQueue needed; frames are polled (Next).
+    if (SUCCEEDED(hr)) hr = statics->CreateFreeThreaded(winrtDevice_, kPixelFormatB8G8R8A8, 2, size_, &pool_);
+    Release(statics);
+    if (SUCCEEDED(hr)) hr = pool_->CreateCaptureSession(item_, &session_);
+    if (FAILED(hr)) return Fail(error, Hr(L"取り込みを始められません", hr));
+    ICaptureSession2* s2 = nullptr;  // Windows 10 2004+: no mouse cursor in the picture
+    if (SUCCEEDED(session_->QueryInterface(kIID_CaptureSession2, reinterpret_cast<void**>(&s2)))) {
+      s2->put_IsCursorCaptureEnabled(false);
+      s2->Release();
+    }
+    ICaptureSession3* s3 = nullptr;  // Windows 11: no yellow border around the window
+    if (SUCCEEDED(session_->QueryInterface(kIID_CaptureSession3, reinterpret_cast<void**>(&s3)))) {
+      s3->put_IsBorderRequired(false);
+      s3->Release();
+    }
+    hr = session_->StartCapture();
+    if (FAILED(hr)) return Fail(error, Hr(L"取り込みを始められません", hr));
+    return true;
+  }
+
+  void Stop() {
+    Close(session_);
+    Release(session_);
+    Close(pool_);
+    Release(pool_);
+    Release(item_);
+    Release(winrtDevice_);
+    Release(texture_);
+    Release(context_);
+    Release(device_);
+    frames_ = 0;
+  }
+
+  // The newest frame since the last call, copied into a texture that stays
+  // valid until the next call that returns one; null when nothing changed.
+  ID3D11Texture2D* Next() {
+    if (!pool_) return nullptr;
+    ICaptureFrame* frame = nullptr;
+    ICaptureFrame* newer = nullptr;
+    while (SUCCEEDED(pool_->TryGetNextFrame(&newer)) && newer) {  // skip to the newest
+      if (frame) { Close(frame); frame->Release(); }
+      frame = newer;
+      newer = nullptr;
+    }
+    if (!frame) return nullptr;
+    ID3D11Texture2D* result = nullptr;
+    SizeInt32 content{};
+    frame->get_ContentSize(&content);
+    IInspectable* surface = nullptr;
+    IDirect3DDxgiInterfaceAccess* access = nullptr;
+    ID3D11Texture2D* source = nullptr;
+    if (SUCCEEDED(frame->get_Surface(&surface)) && surface &&
+        SUCCEEDED(surface->QueryInterface(kIID_DxgiInterfaceAccess, reinterpret_cast<void**>(&access))) &&
+        SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&source)))) {
+      D3D11_TEXTURE2D_DESC d{};
+      source->GetDesc(&d);
+      if (content.Width > 0 && content.Height > 0) {  // the window may be smaller than the buffer
+        d.Width = std::min<UINT>(d.Width, (UINT)content.Width);
+        d.Height = std::min<UINT>(d.Height, (UINT)content.Height);
+      }
+      if (EnsureTexture(d.Width, d.Height, d.Format)) {
+        D3D11_BOX box{0, 0, 0, d.Width, d.Height, 1};
+        context_->CopySubresourceRegion(texture_, 0, 0, 0, 0, source, 0, &box);
+        result = texture_;
+        ++frames_;
+      }
+    }
+    Release(source);
+    Release(access);
+    Release(surface);
+    Close(frame);
+    frame->Release();
+    // The window was resized: buffers of the new size from now on.
+    if (content.Width > 0 && content.Height > 0 && (content.Width != size_.Width || content.Height != size_.Height)) {
+      size_ = content;
+      pool_->Recreate(winrtDevice_, kPixelFormatB8G8R8A8, 2, size_);
+    }
+    return result;
+  }
+
+  // One pixel of the last frame, read back to the CPU (self-test only): 0xAARRGGBB, or -1.
+  long long Pixel(UINT x, UINT y) {
+    if (!texture_ || x >= texW_ || y >= texH_) return -1;
+    D3D11_TEXTURE2D_DESC d{};
+    texture_->GetDesc(&d);
+    d.Width = d.Height = 1;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* staging = nullptr;
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &staging))) return -1;
+    D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
+    context_->CopySubresourceRegion(staging, 0, 0, 0, 0, texture_, 0, &box);
+    long long px = -1;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (SUCCEEDED(context_->Map(staging, 0, D3D11_MAP_READ, 0, &m))) {
+      px = *static_cast<const uint32_t*>(m.pData);  // B8G8R8A8 in memory = 0xAARRGGBB
+      context_->Unmap(staging, 0);
+    }
+    staging->Release();
+    return px;
+  }
+
+  ID3D11Device* Device() const { return device_; }
+  ID3D11DeviceContext* Context() const { return context_; }
+  unsigned Frames() const { return frames_; }
+  SIZE TextureSize() const { return SIZE{(LONG)texW_, (LONG)texH_}; }
+
+ private:
+  bool Fail(std::wstring* error, const std::wstring& what) {
+    if (error) *error = what;
+    Stop();
+    return false;
+  }
+
+  bool EnsureTexture(UINT w, UINT h, DXGI_FORMAT format) {
+    if (texture_ && w == texW_ && h == texH_) return true;
+    Release(texture_);
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = format;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &texture_))) return false;
+    texW_ = w;
+    texH_ = h;
+    return true;
+  }
+
+  ID3D11Device* device_ = nullptr;
+  ID3D11DeviceContext* context_ = nullptr;
+  IInspectable* winrtDevice_ = nullptr;
+  IInspectable* item_ = nullptr;
+  IFramePool* pool_ = nullptr;
+  ICaptureSession* session_ = nullptr;
+  ID3D11Texture2D* texture_ = nullptr;
+  UINT texW_ = 0, texH_ = 0;
+  SizeInt32 size_{};
+  unsigned frames_ = 0;
+};
+
+// ---- V-2: SteamVR -----------------------------------------------------------
+// What openvr_api.dll does (openvr/src/openvr_api_public.cpp): the runtime's
+// folder from %LOCALAPPDATA%\openvr\openvrpaths.vrpath, then
+// <runtime>\bin\vrclient_x64.dll's VRClientCoreFactory.
+class IVRClientCore {  // openvr/src/ivrclientcore.h
+ public:
+  virtual vr::EVRInitError Init(vr::EVRApplicationType type, const char* startupInfo) = 0;
+  virtual void Cleanup() = 0;
+  virtual vr::EVRInitError IsInterfaceVersionValid(const char* version) = 0;
+  virtual void* GetGenericInterface(const char* version, vr::EVRInitError* error) = 0;
+  virtual bool BIsHmdPresent() = 0;
+  virtual const char* GetEnglishStringForHmdError(vr::EVRInitError error) = 0;
+  virtual const char* GetIDForVRInitError(vr::EVRInitError error) = 0;
+};
+const char kClientCoreVersion[] = "IVRClientCore_003";
+
+std::wstring Utf8ToWide(const std::string& s) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  std::wstring w(n, L'\0');
+  if (n) MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+  return w;
+}
+
+// The first entry of "runtime": [ "..." ] in openvrpaths.vrpath (JSON).
+std::wstring RuntimePath() {
+  std::wstring file;
+  wchar_t env[MAX_PATH];
+  DWORD n = GetEnvironmentVariableW(L"VR_PATHREG_OVERRIDE", env, MAX_PATH);
+  if (n && n < MAX_PATH) {
+    file = env;
+  } else {
+    wchar_t local[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local))) return L"";
+    file = std::wstring(local) + L"\\openvr\\openvrpaths.vrpath";
+  }
+  HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return L"";
+  std::string json;
+  char buf[4096];
+  DWORD got = 0;
+  while (json.size() < (1u << 20) && ReadFile(h, buf, sizeof(buf), &got, nullptr) && got) json.append(buf, got);
+  CloseHandle(h);
+  size_t p = json.find("\"runtime\"");
+  if (p == std::string::npos || (p = json.find('[', p)) == std::string::npos) return L"";
+  p = json.find_first_not_of(" \t\r\n", p + 1);
+  if (p == std::string::npos || json[p] != '"') return L"";
+  std::string path;
+  for (++p; p < json.size() && json[p] != '"'; ++p) {
+    if (json[p] == '\\' && p + 1 < json.size()) {
+      char c = json[++p];
+      path += c == '/' ? '/' : c == 'n' ? '\n' : c == 't' ? '\t' : c;  // \\ \" \/
+    } else {
+      path += json[p];
+    }
+  }
+  return Utf8ToWide(path);
+}
+
+struct Vr {
+  HMODULE client = nullptr;
+  IVRClientCore* core = nullptr;
+  vr::IVRSystem* system = nullptr;
+  vr::IVROverlay* overlay = nullptr;
+  vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;
+  WindowCapture capture;
+  bool captureOnly = false;  // self-test: the capture without SteamVR
+  int alphaOpacity = -1;     // the window opacity the overlay's alpha was set from
+} g_vr;
+
+const UINT kVrTimer = 10;
+
+bool LoadRuntime(std::wstring* error) {
+  std::wstring runtime = RuntimePath();
+  if (runtime.empty()) return *error = L"SteamVR が見つかりません（openvrpaths.vrpath がありません）", false;
+  std::wstring dll = runtime + L"\\bin\\vrclient_x64.dll";
+  g_vr.client = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (!g_vr.client) return *error = L"SteamVR を読み込めません: " + dll, false;
+  using Factory = void* (*)(const char*, int*);
+  auto factory = reinterpret_cast<Factory>(reinterpret_cast<void*>(GetProcAddress(g_vr.client, "VRClientCoreFactory")));
+  int rc = 0;
+  g_vr.core = factory ? static_cast<IVRClientCore*>(factory(kClientCoreVersion, &rc)) : nullptr;
+  if (!g_vr.core) return *error = L"この SteamVR とは接続できません（IVRClientCore）", false;
+  vr::EVRInitError e = g_vr.core->Init(vr::VRApplication_Overlay, nullptr);
+  if (e != vr::VRInitError_None) {
+    const char* why = g_vr.core->GetEnglishStringForHmdError(e);
+    g_vr.core = nullptr;  // Init failed: nothing to clean up
+    return *error = L"SteamVR に接続できません: " + Utf8ToWide(why ? why : "?"), false;
+  }
+  g_vr.system = static_cast<vr::IVRSystem*>(g_vr.core->GetGenericInterface(vr::IVRSystem_Version, &e));
+  g_vr.overlay = static_cast<vr::IVROverlay*>(g_vr.core->GetGenericInterface(vr::IVROverlay_Version, &e));
+  if (!g_vr.system || !g_vr.overlay) return *error = L"この SteamVR はオーバーレイに対応していません", false;
+  return true;
+}
+
+void UnloadRuntime() {
+  if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.handle);
+  g_vr.handle = vr::k_ulOverlayHandleInvalid;
+  g_vr.overlay = nullptr;
+  g_vr.system = nullptr;
+  if (g_vr.core) g_vr.core->Cleanup();
+  g_vr.core = nullptr;
+  if (g_vr.client) FreeLibrary(g_vr.client);
+  g_vr.client = nullptr;
+}
+
+// In front of the headset, level, facing it (standing universe).
+void PlaceInFront() {
+  if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  float d = std::max(0.3f, g.cfg.vrDistance / 100.0f);
+  float px = 0, py = 1.5f, pz = 0, fx = 0, fz = -1;  // no pose: 1.5 m up, looking down -Z
+  vr::TrackedDevicePose_t pose{};
+  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, &pose, 1);
+  if (pose.bPoseIsValid) {
+    const auto& m = pose.mDeviceToAbsoluteTracking.m;
+    px = m[0][3];
+    py = m[1][3];
+    pz = m[2][3];
+    float x = -m[0][2], z = -m[2][2];  // the headset looks down its -Z axis; keep it level
+    float len = std::sqrt(x * x + z * z);
+    if (len > 1e-3f) {
+      fx = x / len;
+      fz = z / len;
+    }
+  }
+  // Overlay axes: Z toward the viewer (-forward), Y up, X = Y x Z.
+  float zx = -fx, zz = -fz;
+  vr::HmdMatrix34_t t{};
+  t.m[0][0] = zz;  t.m[0][1] = 0; t.m[0][2] = zx; t.m[0][3] = px + fx * d;
+  t.m[1][0] = 0;   t.m[1][1] = 1; t.m[1][2] = 0;  t.m[1][3] = py;
+  t.m[2][0] = -zx; t.m[2][1] = 0; t.m[2][2] = zz; t.m[2][3] = pz + fz * d;
+  g_vr.overlay->SetOverlayTransformAbsolute(g_vr.handle, vr::TrackingUniverseStanding, &t);
+}
+
+void ApplyLook() {
+  if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  g_vr.overlay->SetOverlayWidthInMeters(g_vr.handle, std::max(0.1f, g.cfg.vrWidth / 100.0f));
+  g_vr.overlay->SetOverlayAlpha(g_vr.handle, std::min(1.0f, std::max(0.2f, g.cfg.opacity / 100.0f)));
+  g_vr.alphaOpacity = g.cfg.opacity;
+}
+
+}  // namespace
+
+bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
+
+void VrStop() {
+  if (g.hwnd) KillTimer(g.hwnd, kVrTimer);
+  UnloadRuntime();
+  g_vr.capture.Stop();
+  g_vr.captureOnly = false;
+}
+
+bool VrStart(std::wstring* error) {
+  std::wstring dummy;
+  if (!error) error = &dummy;
+  VrStop();
+  if (!g.hwnd) return *error = L"窓がありません", false;
+  if (!LoadRuntime(error)) {
+    UnloadRuntime();
+    return false;
+  }
+  int32_t adapter = -1;
+  g_vr.system->GetDXGIOutputInfo(&adapter);
+  if (!g_vr.capture.Start(g.hwnd, adapter, error)) {
+    UnloadRuntime();
+    return false;
+  }
+  if (g_vr.overlay->CreateOverlay("float.window", "Float", &g_vr.handle) != vr::VROverlayError_None) {
+    *error = L"オーバーレイを作れません";
+    VrStop();
+    return false;
+  }
+  ApplyLook();
+  PlaceInFront();
+  g_vr.overlay->ShowOverlay(g_vr.handle);
+  SetTimer(g.hwnd, kVrTimer, 11, nullptr);  // ~90 Hz poll; a texture only for new window frames
+  return true;
+}
+
+void VrRecenter() {
+  PlaceInFront();
+  ApplyLook();
+}
+
+// The picture without the window's resize border: what WebView2 shows.
+static vr::VRTextureBounds_t ContentBounds(SIZE tex) {
+  vr::VRTextureBounds_t b{0, 0, 1, 1};
+  RECT c = WebViewRect(), w{};
+  GetClientRect(g.hwnd, &w);
+  if (tex.cx > 0 && tex.cy > 0 && w.right > 0 && w.bottom > 0) {
+    b.uMin = (float)c.left / w.right;
+    b.vMin = (float)c.top / w.bottom;
+    b.uMax = (float)c.right / w.right;
+    b.vMax = (float)c.bottom / w.bottom;
+  }
+  return b;
+}
+
+bool VrTimer(UINT id) {
+  if (id != kVrTimer) return false;
+  if (g_vr.system) {
+    vr::VREvent_t e;
+    while (g_vr.system && g_vr.system->PollNextEvent(&e, sizeof(e))) {
+      if (e.eventType == vr::VREvent_Quit) {  // SteamVR is closing: let it go, keep Float
+        g_vr.system->AcknowledgeQuit_Exiting();
+        VrStop();
+        return true;
+      }
+    }
+  }
+  if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
+  if (ID3D11Texture2D* tex = g_vr.capture.Next()) {
+    if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
+      vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
+      g_vr.overlay->SetOverlayTextureBounds(g_vr.handle, &b);
+      vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
+      g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);
+    }
+  }
+  return true;
+}
+
+// Self-test: the capture alone (CI has no SteamVR).
+bool VrCaptureTestStart(std::wstring* error) {
+  VrStop();
+  if (!g_vr.capture.Start(g.hwnd, -1, error)) return false;
+  g_vr.captureOnly = true;
+  SetTimer(g.hwnd, kVrTimer, 11, nullptr);
+  return true;
+}
+
+std::wstring VrCaptureTestResult() {
+  SIZE s = g_vr.capture.TextureSize();
+  RECT r{};
+  GetWindowRect(g.hwnd, &r);
+  // The middle of the page: its alpha is what SteamVR blends with (0 would be see-through).
+  RECT c = WebViewRect();
+  long long px = g_vr.capture.Pixel((UINT)(c.left + c.right) / 2, (UINT)(c.top + c.bottom) / 2);
+  wchar_t b[256];
+  swprintf(b, 256, L"{\"frames\":%u,\"texture\":[%ld,%ld],\"window\":[%ld,%ld],\"center\":\"%08llx\"}",
+           g_vr.capture.Frames(), s.cx, s.cy, r.right - r.left, r.bottom - r.top, px < 0 ? 0ull : (unsigned long long)px);
+  return b;
+}
+
+#else  // no FLOAT_VR (ARM64, or built without it)
+
+bool VrActive() { return false; }
+bool VrStart(std::wstring* error) {
+  if (error) *error = L"この版は VR に対応していません（x64 版を使ってください）";
+  return false;
+}
+void VrStop() {}
+void VrRecenter() {}
+bool VrTimer(UINT) { return false; }
+bool VrCaptureTestStart(std::wstring* error) {
+  if (error) *error = L"no VR in this build";
+  return false;
+}
+std::wstring VrCaptureTestResult() { return L"null"; }
+
+#endif

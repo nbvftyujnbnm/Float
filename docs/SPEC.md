@@ -70,7 +70,14 @@ CI が各項目を自動で検証する（7 章）。
 | F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL と起動時の開始ページは、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く | self（youtube_urls, youtube_light_page）、fit（light） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
-### 2.5 再生専用の制限とセキュリティ
+### 2.5 VR（SteamVR オーバーレイ、x64 のみ）
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| F-V1 | Float の窓（URL バーと枠を除いた表示部分）を Windows.Graphics.Capture で D3D11 テクスチャとして受け取る。CPU へのコピーはせず、コマが届いたときだけ更新する。VR を使わない間は D3D11・WinRT・SteamVR の DLL を読み込まない | self（vr_capture） |
+| F-V2 | メニュー「VR（SteamVR）に表示」・`--vr`・`VrOverlay=1` で、F-V1 のテクスチャを SteamVR のオーバーレイ（`IVROverlay`、アプリ種別 Overlay）として目の前（`VrDistance` cm 先、幅 `VrWidth` cm、向きは頭の左右の向きだけ）に表示する。不透明度は窓の不透明度に合わせる（20% 未満にはしない）。「VR：目の前に移動」で置き直す。SteamVR が終了したら VR 表示も止める。SteamVR が動いていなければ理由を表示して何もしない | 手動（SteamVR の実機） |
+
+### 2.6 再生専用の制限とセキュリティ
 
 | ID | 要件 | 検証 |
 |---|---|---|
@@ -135,6 +142,9 @@ CI が各項目を自動で検証する（7 章）。
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
 | `MaxVideoHeight` | 720 | ページに「再生できる」と答える動画の高さの上限（縦長の動画は短い辺）。YouTube では超えた画質をプレイヤーの画質設定でも抑える。0 で無制限、最大 4320 |
+| `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する（F-V2）。メニューで切り替えると保存される |
+| `VrWidth` | 80 | VR に表示する幅（cm、10〜1000） |
+| `VrDistance` | 150 | 目の前に置くときの距離（cm、30〜1000） |
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | `%s` が検索語 |
 | `BrowserArguments` | （空） | 追加の Chromium 引数。`--enable-features` / `--disable-features` は既定と合成し、同じ機能は後の指定が優先 |
@@ -159,11 +169,20 @@ CI が各項目を自動で検証する（7 章）。
 --disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess
 ```
 
+VR 表示（F-V2）を有効にして起動したとき追加（窓が他の窓に隠れても WebView2 が描画をやめないように）：
+
+```
+--disable-features=CalculateNativeWinOcclusion
+```
+
 ## 6. 既知の制約
 
 - DRM 保護されたサイトが再生できるかは WebView2 ランタイム次第（未検証）。
 - 閉じた Shadow DOM の中の動画は検出できない。
 - 広告ブロックは持たない（厳格なトラッキング防止で広告・計測用フレームの多くは読み込まれない）。
+- VR 表示は SteamVR（OpenVR）だけに対応する。Oculus ランタイムや Virtual Desktop（VDXR）だけで動かしているときは表示されない。
+  窓を最小化すると VR 側の更新も止まる（キャプチャは表示中の窓だけを取る）。起動後にメニューで VR を有効にしたときは、
+  5 章の引数は次の起動から効くので、それまでは窓が他の窓に完全に隠れると更新が止まることがある（既定の最前面なら隠れない）。CI には SteamVR がないので、オーバーレイは実機で確認する。
 - CI には GPU がない。YouTube は CI に動画を配信せず、Vimeo は CI を遮断するので、
   これらの再生時の値は実機で測る必要がある。
 

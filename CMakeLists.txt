@@ -5,6 +5,7 @@ project(Float VERSION 1.0.0 LANGUAGES CXX RC)
 # Options
 # ---------------------------------------------------------------------------
 option(FLOAT_SELFTEST "Build with --selftest support (CI only)" OFF)
+option(FLOAT_VR "SteamVR overlay (x64 only; SteamVR has no ARM64 client)" ON)
 option(FLOAT_STATIC_LOADER
   "MSVC: link WebView2LoaderStatic.lib so Float.exe is a single file" ON)
 
@@ -55,7 +56,21 @@ add_executable(Float WIN32
   src/browser.cpp
   src/config.cpp
   src/util.cpp
+  src/vr.cpp
   src/Float.rc)
+
+# SteamVR overlay: Windows.Graphics.Capture + OpenVR, all loaded only when used.
+if(FLOAT_VR AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WV2_ARCH STREQUAL "arm64")
+  include(cmake/openvr.cmake)
+  float_fetch_openvr()   # -> OPENVR_INCLUDE_DIR, OPENVR_LICENSE
+  target_compile_definitions(Float PRIVATE FLOAT_VR=1)
+  target_include_directories(Float SYSTEM PRIVATE ${OPENVR_INCLUDE_DIR})
+  add_custom_command(TARGET Float POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENVR_LICENSE} $<TARGET_FILE_DIR:Float>/OpenVR-LICENSE.txt)
+  message(STATUS "SteamVR overlay: on (OpenVR ${OPENVR_TAG} header)")
+else()
+  message(STATUS "SteamVR overlay: off")
+endif()
 
 if(FLOAT_SELFTEST)
   target_sources(Float PRIVATE src/selftest.cpp)

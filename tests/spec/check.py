@@ -6,8 +6,8 @@
 - Chapter 3: the budget table matches tests/budget.json.
 - Chapter 4: Float.ini defaults from src/config.cpp and Config in src/app.h
   match the table, and the table has no unknown keys.
-- Chapter 5: the browser arguments match kBaseArgs / kSaverArgs in
-  src/browser.cpp.
+- Chapter 5: the browser arguments match kBaseArgs / kSaverArgs / kVrArgs
+  in src/browser.cpp.
 Exits 1 (with GitHub annotations) on any mismatch.
 """
 import json
@@ -101,7 +101,7 @@ def cpp_args(name):
 
 
 blocks = [b.split() for b in re.findall(r'^```\n(.*?)^```', chapter(spec, 5), re.M | re.S)]
-for i, name in enumerate(('kBaseArgs', 'kSaverArgs')):
+for i, name in enumerate(('kBaseArgs', 'kSaverArgs', 'kVrArgs')):
     got = blocks[i] if i < len(blocks) else []
     have = cpp_args(name)
     if got != have:

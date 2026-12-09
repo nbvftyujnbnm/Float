@@ -66,6 +66,7 @@ Float.exe（ホスト。単一スレッド STA、メッセージループのみ�
  ├─ browser.cpp  WebView2 の生成・設定・イベント処理
  ├─ config.cpp   Float.ini（UTF-16）の読み書き
  ├─ util.cpp     入力 → URL / 検索 URL 変換 など
+ ├─ vr.cpp       VR 表示：窓のキャプチャ（D3D11 テクスチャ）→ SteamVR のオーバーレイ（x64）
  └─ リソース     float.js（全ページ・全 iframe に注入） / home.html（スタートページ）
                  / アイコン / マニフェスト（Per-Monitor V2 DPI）
         │ COM
@@ -158,12 +159,29 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | 描画 | 不透明度 100% では Layered ウィンドウにしない。最小化中は WebView を非表示にしてメモリ目標 LOW |
 | 機能 | ダウンロード、通知、パスワード管理、ステータスバーなど再生に不要なものを無効化 |
 
-### 4.5 操作
+### 4.5 VR 表示（SteamVR オーバーレイ）
+
+PCVR（特に VRChat）の中で Float を見るための表示先。Float の窓をそのまま VR に映すので、
+フィット・プレイヤーページ・メモリの対策は VR でもそのまま効く。
+
+| 部分 | 内容 |
+|---|---|
+| キャプチャ | Windows.Graphics.Capture で Float の窓を取る。`CreateFreeThreaded` のフレームプールを 11 ms ごとに覗き、届いた最新のコマだけを自前の D3D11 テクスチャへ GPU 上でコピーする（CPU へのコピーなし）。カーソルと黄色い枠は出さない。WinRT の型は C++/WinRT を使わずに ABI のインターフェースを手で宣言し（MSVC と MinGW の両方で同じコード）、`d3d11.dll`・`dxgi.dll`・`combase.dll` の関数は VR を始めたときに `GetProcAddress` で取る（VR を使わなければ読み込まない） |
+| GPU | テクスチャは SteamVR が使う GPU（`IVRSystem::GetDXGIOutputInfo`）の上に作る。ノート PC など GPU が 2 つあるときに GPU 間のコピーを避ける |
+| SteamVR | `openvr_api.dll` を同梱せず、SteamVR 自身の `vrclient_x64.dll` を、`openvr_api.dll` と同じ手順（`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` の `runtime` → `VRClientCoreFactory`）で読み込む。ビルドに使うのは OpenVR SDK のヘッダー `openvr.h` だけ（CMake が SHA-256 検証付きで取得、BSD-3-Clause） |
+| オーバーレイ | アプリ種別 `VRApplication_Overlay`（ゲームと並んで動き、SteamVR のアプリ一覧を奪わない）。ワールド固定のオーバーレイを、頭の位置から `VrDistance` cm 先、頭の左右の向きだけに合わせて置く（首をかしげていても水平）。幅は `VrWidth` cm、高さはテクスチャの縦横比、不透明度は窓の不透明度（20% 以上）。`SetOverlayTextureBounds` で URL バーと枠を除いた部分だけを見せる |
+| 終了 | SteamVR の終了（`VREvent_Quit`）を受けたら VR 表示を止めて DLL を解放する。Float は動き続ける |
+| 隠れた窓 | VR 中は Float の窓がゲームの窓の後ろになりやすい。Chromium は隠れた窓の描画をやめるので、VR を有効にして起動したときは `CalculateNativeWinOcclusion` を無効にする |
+
+キャプチャは窓の合成結果を取る方式なので、WebView2 を窓ではなくビジュアルとして載せる構成（V-3 の入力のため）に
+変えなくても動く。入力を VR から渡すとき（V-3）に構成を見直す。
+
+### 4.6 操作
 
 | 操作 | 内容 |
 |---|---|
 | Alt + ドラッグ / Alt + ホイール | 窓の移動 / 拡大縮小（±10%） |
-| 右クリック | Float のメニュー（URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、設定ファイル、閉じる） |
+| 右クリック | Float のメニュー（URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、VR（SteamVR）に表示・目の前に移動、設定ファイル、閉じる） |
 | Ctrl+L / Alt+D / F6 | URL バー（URL でない入力は `SearchUrl` で検索）。Ctrl+Shift+V はクリップボードの URL を開く |
 | F11 / Ctrl+F | 動画フィット。Esc で解除（URL バー・全画面も Esc で戻る） |
 | Ctrl+T / Ctrl+M / Alt+Enter | 最前面 / ミュート / 全画面 |
@@ -173,7 +191,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | Ctrl+W / Ctrl+Q | 閉じる（位置・サイズ・URL を保存） |
 | フィット中のキー | Space/K 再生・一時停止、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M ミュート、< > 速度、0〜9 位置（%）。画面に表示（OSD） |
 
-### 4.6 セキュリティ
+### 4.7 セキュリティ
 
 - ページからホストへのメッセージは `drag` などの決まった文字列だけを受け付ける。
   さらにホスト側で**物理的なキー／マウスの状態**（Alt、Shift、左ボタン）を確認するので、
@@ -181,7 +199,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 - `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。
 - 新しいウィンドウ要求は http/https のときだけ、同じ窓で開く。
 
-### 4.7 設定ファイル（Float.ini）
+### 4.8 設定ファイル（Float.ini）
 
 `%LOCALAPPDATA%\Float\Float.ini`（UTF-16）。exe と同じフォルダーに `Float.ini` を置くと
 **ポータブルモード**になり、設定と WebView2 のデータ（Cookie など）を `Float.data\` に保存する。
@@ -208,6 +226,8 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
 | `BufferAhead` | 30 | 先読みの上限（秒、0 で無制限、最大 3600） |
 | `MaxVideoHeight` | 720 | 画質の上限（動画の高さ、0 で無制限） |
+| `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する（4.5 参照） |
+| `VrWidth` / `VrDistance` | 80 / 150 | VR に表示する幅と、目の前に置く距離（cm） |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
 | `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |
@@ -230,7 +250,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | テスト | 内容 |
 |---|---|
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
-| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。結果 JSON とスクリーンショットを出力 |
+| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）も確認する。結果 JSON とスクリーンショットを出力 |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 | `tests/memory/run.ps1` / 開発版の `bench.cmd` | 再生中のメモリ計測（CI と実機）。結果は [MEASUREMENTS.md](MEASUREMENTS.md) |
 

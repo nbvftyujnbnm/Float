@@ -619,7 +619,30 @@ void Step() {
              Next(500);
            });
       return;
-    case 22:
+    case 22: {  // VR: the window capture that feeds the SteamVR overlay (CI has no SteamVR)
+      std::wstring err;
+      if (!VrCaptureTestStart(&err)) {
+        Record(L"vr_capture", false, err.empty() ? L"not built with FLOAT_VR" : err, false);
+        g_step = 23;
+        Next(100);
+        return;
+      }
+      // The capture sends a first frame at once, then one per change: scroll the page for more.
+      Eval(L"(()=>{let n=0;const t=setInterval(()=>{scrollBy(0,n++%2?-40:40);if(n>8)clearInterval(t)},150)})()",
+           [](const std::wstring&) {});
+      Next(2500);
+      return;
+    }
+    case 23: {
+      std::wstring r = VrCaptureTestResult();
+      VrStop();
+      Record(L"vr_capture", r.find(L"\"frames\":0,") == std::wstring::npos, r, false);
+      // SteamVR blends the overlay by the texture's alpha: the page must come out opaque.
+      Record(L"vr_capture_opaque", r.find(L"\"center\":\"ff") != std::wstring::npos, r, false);
+      Next(500);
+      return;
+    }
+    case 24:
       Finish();
       return;
   }
