@@ -24,28 +24,27 @@ $all = @(
   @{ name = 'base' },
   @{ name = 'saver' },
   @{ name = 'saver+trim' },
-  @{ name = 'saver+trim+hw' },
-  @{ name = 'saver+trim+hw+strict' },
-  @{ name = 'saver+trim+hw+low-end'; args = '--enable-low-end-device-mode' },
+  @{ name = 'default' },  # Float's defaults: saver + trim + hw + strict
+  @{ name = 'default+v8-size'; args = '--js-flags=--optimize-for-size' },
+  @{ name = 'default+v8-semi2'; args = '--js-flags=--max-semi-space-size=2' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 # Parts of a name turn on: saver = MemorySaver flags, trim = TrimInFit,
-# hw = HardwareDecodeOnly, strict = StrictTracking.
+# hw = HardwareDecodeOnly, strict = StrictTracking; default = all four.
 foreach ($c in $all) {
-  $c.saver = $c.name -match 'saver'; $c.trim = $c.name -match 'trim'
-  $c.hw = $c.name -match '\bhw\b'; $c.strict = $c.name -match 'strict'
+  $d = $c.name -match 'default'
+  $c.saver = $d -or $c.name -match 'saver'; $c.trim = $d -or $c.name -match 'trim'
+  $c.hw = $d -or $c.name -match '\bhw\b'; $c.strict = $d -or $c.name -match 'strict'
 }
-$siteConfigs = @('base', 'saver', 'saver+trim', 'saver+trim+hw', 'saver+trim+hw+strict', 'saver+trim+hw+low-end')
+$siteConfigs = @('base', 'saver+trim', 'default', 'default+v8-size', 'default+v8-semi2')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = @('base', 'saver', 'saver+trim', 'ref:single-process')
+$localConfigs = @('base', 'saver', 'default', 'default+v8-size', 'ref:single-process')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'saver', 'saver+trim') }
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
-  $scenarios += @{ name = 'commons'; url = 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm'; configs = $siteConfigs }
-  $scenarios += @{ name = 'archive'; url = 'https://archive.org/details/BigBuckBunny_124'; configs = $siteConfigs }
 }
 
 $rows = @()
@@ -73,7 +72,7 @@ foreach ($s in $scenarios) {
       scenario = $s.name; config = $c.name; playing = $j.playing
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
-      video = '{0}x{1} {5} t={2} dropped={3}/{4}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime
+      video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS
       types = $types; args = $j.args
     }
     $rows += $row

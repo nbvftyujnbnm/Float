@@ -486,6 +486,9 @@ const wchar_t kPlayJs[] =
     L"return {playing:!v.paused&&v.readyState>=2&&v.currentTime>0.5,t:Math.round(v.currentTime*10)/10,"
     L"w:v.videoWidth,h:v.videoHeight,dropped:q.droppedVideoFrames,frames:q.totalVideoFrames,"
     L"title:document.title.slice(0,60),text:v.paused||v.readyState<2?text():'',"
+    L"heapMB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null,"
+    L"nodes:document.getElementsByTagName('*').length,canvases:document.getElementsByTagName('canvas').length,"
+    L"bufferedS:v.buffered.length?Math.round(v.buffered.end(v.buffered.length-1)-v.currentTime):0,"
     L"mime:((performance.getEntriesByType('resource').map(e=>e.name)"
     L".filter(n=>/[?&]mime=video/.test(n)).pop()||'').match(/[?&]mime=([^&]*)/)||[])[1]}})()";
 
