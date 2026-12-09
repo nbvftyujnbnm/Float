@@ -21,6 +21,8 @@ namespace {
 
 const UINT kStepTimer = 42, kWatchdogTimer = 43;
 int g_step = 0;
+bool g_failNextLightHome = false;
+bool g_lightHome404 = false;
 float g_vrDpr = 1;           // the VR test page's devicePixelRatio
 std::wstring g_vrKeyboard;   // what SteamVR's keyboard was asked for
 int g_failures = 0;
@@ -585,6 +587,7 @@ void Step() {
            });
       return;
     case 17:  // YouTube's search opens Float's light page, which lists results from YouTube's API
+      g_failNextLightHome = true;
       Navigate(L"https://www.youtube.com/results?search_query=lofi+hip+hop");
       Next(8000);
       return;
@@ -594,7 +597,7 @@ void Step() {
            L"!!document.getElementById('list'),items:n,href:location.href,title:document.title,"
            L"note:(document.querySelector('.note')||{}).textContent||''}})()",
            [](const std::wstring& r) {
-             Record(L"youtube_light_page", Passed(r), r);
+             Record(L"youtube_light_page", g_lightHome404 && Passed(r), r + (g_lightHome404 ? L" initial HTTP 404" : L""));
              // Needs YouTube's API to answer this machine: not a build failure if it does not.
              Record(L"youtube_light_results", r.find(L"\"items\":0") == std::wstring::npos &&
                                                  r.find(L"\"items\":") != std::wstring::npos, r, false);
@@ -1153,6 +1156,15 @@ void SelfTestStart() {
   SetForegroundWindow(g.hwnd);
   SetTimer(g.hwnd, kWatchdogTimer, 180000, nullptr);
   g.wv->NavigateToString(LoadTextResource(IDR_TEST_HTML).c_str());
+}
+
+// Give the search page one HTTP 404, then let the ordinary page handler answer
+// the retry. This exercises recovery without depending on YouTube's response.
+bool SelfTestLightHome404() {
+  if (!g_failNextLightHome) return false;
+  g_failNextLightHome = false;
+  g_lightHome404 = true;
+  return true;
 }
 
 void SelfTestOnNavigation() {
