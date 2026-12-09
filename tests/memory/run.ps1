@@ -136,7 +136,8 @@ foreach ($s in $scenarios) {
     if ($row.main) { Write-Host "   page main thread % (task / script / layout / style): $($row.main)" }
     $prof = Join-Path $dir 'profile.json'
     if (Test-Path $prof) { $profiles += @{ name = "$($s.name) / $($c.name)"; lines = (Summarize-Profile $prof) } }
-    if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | t=$($j.playback.t) progress=$($j.playback.progress) frames | $($j.playback.text)" }
+    if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | t=$($j.playback.t) progress=$($j.playback.progress) frames | $($j.playback.text)"
+      if ($j.playback.diag) { Write-Host "   diag: $($j.playback.diag | ConvertTo-Json -Compress -Depth 3)" } }
   }
 }
 
