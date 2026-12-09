@@ -138,7 +138,7 @@ UINT32 fitSequence = 0;
 UINT32 activeFitRequest = 0;
 
 void RequestFit(bool wait) {
-  if (!g.wv || navigating) return;
+  if (!g.wv) return;
   if (++fitSequence == 0) ++fitSequence;
   activeFitRequest = fitSequence;
   const auto script = std::wstring(L"window.__float&&__float.fit(true,") +
@@ -172,7 +172,7 @@ void OnWebMessage(const std::wstring& m) {
     }
     return;
   }
-  if (!g.fit || navigating || !activeFitRequest) return;
+  if (!g.fit || !activeFitRequest) return;
   const auto prefix = std::to_wstring(activeFitRequest) + L":";
   if (m.compare(0, prefix.size(), prefix) != 0) return;
   const auto status = m.substr(prefix.size());
