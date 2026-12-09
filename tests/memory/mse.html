@@ -44,7 +44,7 @@ p{position:fixed;top:0;left:0;margin:4px}
       return b.length ? b.end(b.length - 1) - v.currentTime : 0;
     };
     const feed = () => {
-      if (sb.updating || retry || ms.readyState !== 'open' || (pos > 0 && ahead() >= AHEAD)) return;
+      if (sb.updating || retry || ms.readyState !== 'open' || ahead() >= AHEAD) return;
       const end = Math.min(pos + PIECE, data.length);
       try {
         sb.appendBuffer(data.subarray(pos, end));

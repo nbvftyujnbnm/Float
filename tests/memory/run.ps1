@@ -45,14 +45,15 @@ $all = @(
   @{ name = 'default+maxh0'; defaults = $true; maxh = 0 },  # no MaxVideoHeight cap
   @{ name = 'default+ythome0'; defaults = $true; ythome = 0 },  # YouTube's own home / results, not Float's light page
   @{ name = 'default+trim0'; defaults = $true; trim = 0 },  # no working-set trims (TrimInFit, TrimInBackground, TrimAfterLoad)
+  # Chromium keeps played MSE data until 150 MB (video) / 12 MB (audio) per buffer; smaller limits evict it sooner.
+  @{ name = 'default+cap'; defaults = $true; args = '--mse-video-buffer-size-limit-mb=64 --mse-audio-buffer-size-limit-mb=8' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
 if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' }  # on request: the profiler costs CPU
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = @('base', 'default')
-if ($Configs -contains 'default+trim0') { $localConfigs += 'default+trim0' }
+$localConfigs = if ($Configs) { $Configs } else { @('base', 'default') }  # local videos: any configuration asked for
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 # The same video through Media Source Extensions, as streaming sites play it
 # (needs media-v.webm / media-a.webm, made by CI next to media.webm).
@@ -75,7 +76,7 @@ if ($Online) {
   $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
   $scenarios += @{ name = 'yt-channel'; url = 'https://www.youtube.com/@LofiGirl/videos'; configs = @('base', 'default'); page = $true }
 }
-if ($Url) { $scenarios += @{ name = 'custom'; url = $Url; configs = @('default', 'default+trim0') } }
+if ($Url) { $scenarios += @{ name = 'custom'; url = $Url; configs = $(if ($Configs) { $Configs } else { @('default') }) } }
 if ($Scenarios) { $scenarios = @($scenarios | Where-Object { $Scenarios -contains $_.name }) }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
