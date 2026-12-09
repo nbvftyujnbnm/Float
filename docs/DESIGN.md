@@ -133,6 +133,9 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | ランタイム | OS 同梱の WebView2 を共有するので追加ダウンロードなし |
 | 待機中 | タイマーもポーリングもない（フィット中の 1 秒ごとの確認のみ）。ページへの注入スクリプトもイベントを待つだけ |
 | ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`（Edge 独自 UI と SmartScreen 照会を停止） |
+| プロセス統合（`MemorySaver`） | GPU・ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`--in-process-gpu`、`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 5 個。戻る／進むキャッシュと予備レンダラーも止める。ページを描くレンダラーのサンドボックスはそのまま |
+| フィット中の解放（`TrimInFit`） | 動画だけを表示して 5 秒たったら WebView2 のメモリ目標を LOW にし、隠れているページ部分のメモリを手放させる。フィット解除・ページ移動・最小化からの復帰で NORMAL に戻す |
+| 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |
 | 起動時 | 既定背景を黒にして白いフラッシュを防ぐ |
 | 描画 | 不透明度 100% では Layered ウィンドウにしない。最小化中は WebView を非表示にしてメモリ目標 LOW |
 | 機能 | ダウンロード、通知、パスワード管理、ステータスバーなど再生に不要なものを無効化 |
@@ -160,7 +163,11 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | URL でない入力の検索先（`%s` が語句） |
 | `FullscreenToMonitor` | 0 | サイトの全画面をモニター全体にする |
-| `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数 |
+| `MemorySaver` | 1 | WebView2 の補助プロセスをまとめて省メモリ（4.4 参照） |
+| `TrimInFit` | 1 | フィット中は隠れたページ部分のメモリを手放す |
+| `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
+| `StrictTracking` | 0 | トラッキング防止を「厳格」にする（広告・計測用の読み込みが減る） |
+| `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |
 | `[Sites]` | YouTube ほか | メニューとスタートページに出すサイト（`名前=URL`） |
 
