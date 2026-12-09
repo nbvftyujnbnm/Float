@@ -17,7 +17,7 @@ jobs:
       matrix:
         arch: [x64, ARM64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Configure
         run: cmake -S . -B build -A ${{ matrix.arch }}
       - name: Build
@@ -29,7 +29,7 @@ jobs:
           New-Item -ItemType Directory $out | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $out
           Get-ChildItem $out | Format-Table Name, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: float-win-${{ matrix.arch }}
           path: float-win-*
@@ -38,7 +38,7 @@ jobs:
     name: Self-test (Windows, real WebView2)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build with --selftest
         run: |
           cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON
@@ -66,20 +66,34 @@ jobs:
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'self-test timed out' }
           Get-Content (Join-Path $dir 'selftest.json')
           exit $p.ExitCode
-      - uses: actions/upload-artifact@v4
+      - name: Screenshots as PNG (also printed as base64 for log-only viewers)
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem selftest-out\*.bmp | ForEach-Object {
+            $png = [IO.Path]::ChangeExtension($_.FullName, '.screen.png')
+            $img = [Drawing.Bitmap]::new($_.FullName)
+            $img.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            Remove-Item $_.FullName
+            "::group::$([IO.Path]::GetFileName($png)) (base64)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($png), 'InsertLineBreaks')
+            '::endgroup::'
+          }
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: selftest-results
           path: |
             selftest-out/*.json
             selftest-out/*.png
-            selftest-out/*.bmp
 
   mingw:
     name: MinGW-w64 cross build (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install toolchain
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix ninja-build
       - name: Build
@@ -95,8 +109,8 @@ jobs:
       run:
         working-directory: tests/fit
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund

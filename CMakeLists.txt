@@ -60,6 +60,7 @@ add_executable(Float WIN32
 if(FLOAT_SELFTEST)
   target_sources(Float PRIVATE src/selftest.cpp)
   target_compile_definitions(Float PRIVATE FLOAT_SELFTEST=1)
+  target_link_libraries(Float PRIVATE psapi)
 endif()
 
 target_include_directories(Float PRIVATE ${GEN_DIR} ${WV2_INCLUDE_DIR} src res)

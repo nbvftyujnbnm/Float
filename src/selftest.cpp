@@ -3,6 +3,7 @@
 // -DFLOAT_SELFTEST=ON (CI); release builds do not contain this file.
 #include "app.h"
 
+#include <psapi.h>
 #include <shlwapi.h>
 
 #include <algorithm>
@@ -133,6 +134,59 @@ void Preview(const wchar_t* name) {
                        }).Get());
 }
 
+struct Mem { SIZE_T ws = 0, priv = 0; };
+
+Mem ProcessMem(HANDLE p) {
+  PROCESS_MEMORY_COUNTERS_EX pmc{};
+  pmc.cb = sizeof(pmc);
+  Mem m;
+  if (GetProcessMemoryInfo(p, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+    m.ws = pmc.WorkingSetSize;
+    m.priv = pmc.PrivateUsage;
+  }
+  return m;
+}
+
+// Memory of Float itself and of all WebView2 processes it uses, while a
+// video is playing. Informational (never fails the run).
+void RecordMemory() {
+  Mem host = ProcessMem(GetCurrentProcess());
+  Mem wv;
+  UINT count = 0;
+  std::wstring kinds;
+  if (auto e8 = g.env.As<ICoreWebView2Environment8>()) {
+    ComPtr<ICoreWebView2ProcessInfoCollection> list;
+    if (SUCCEEDED(e8->GetProcessInfos(list.Put())) && list) {
+      list->get_Count(&count);
+      for (UINT i = 0; i < count; ++i) {
+        ComPtr<ICoreWebView2ProcessInfo> info;
+        if (FAILED(list->GetValueAtIndex(i, info.Put())) || !info) continue;
+        INT32 pid = 0;
+        COREWEBVIEW2_PROCESS_KIND kind = COREWEBVIEW2_PROCESS_KIND_BROWSER;
+        info->get_ProcessId(&pid);
+        info->get_Kind(&kind);
+        kinds += std::to_wstring((int)kind) + L" ";
+        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid)) {
+          Mem m = ProcessMem(h);
+          wv.ws += m.ws;
+          wv.priv += m.priv;
+          CloseHandle(h);
+        }
+      }
+    }
+  }
+  auto mb = [](SIZE_T b) {
+    wchar_t t[32];
+    swprintf(t, 32, L"%.1f MB", b / 1048576.0);
+    return std::wstring(t);
+  };
+  Record(L"memory_info", true,
+         L"Float.exe: working set " + mb(host.ws) + L", private " + mb(host.priv) +
+             L" | WebView2: " + std::to_wstring(count) + L" processes (kinds " + kinds +
+             L"), working set " + mb(wv.ws) + L", private " + mb(wv.priv),
+         false);
+}
+
 POINT WindowCenter() {
   RECT r;
   GetWindowRect(g.hwnd, &r);
@@ -201,6 +255,7 @@ void Step() {
              Record(L"window_follows_video_aspect", std::fabs(ratio - 4.0 / 3.0) < 0.03, d);
              g_shot100 = ScreenShot(L"02-fit", &g_px100);
              Preview(L"02-fit");
+             RecordMemory();
              Next(200);
            });
       return;

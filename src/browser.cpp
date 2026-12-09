@@ -142,8 +142,10 @@ void OnWebMessage(const std::wstring& m) {
   } else if (m == L"fit:0") {
     g.fit = false;
   } else if (m.compare(0, 7, L"aspect:") == 0) {
-    unsigned w = 0, h = 0;
-    if (g.fit && swscanf(m.c_str() + 7, L"%u:%u", &w, &h) == 2 && w > 0 && h > 0) {
+    wchar_t* end = nullptr;
+    unsigned long w = wcstoul(m.c_str() + 7, &end, 10), h = 0;
+    if (end && *end == L':') h = wcstoul(end + 1, nullptr, 10);
+    if (g.fit && w > 0 && h > 0) {
       g.aspect = (double)w / h;
       PostMessageW(g.hwnd, WM_APP_CMD, IDM_APPLY_ASPECT, 0);
     }
@@ -408,6 +410,7 @@ void Navigate(const std::wstring& input) {
 
 void NavigateHome() {
   if (!g.wv) return;
+  g.fit = false;  // the start page has no video
   if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
   else g.wv->NavigateToString(HomeHtml().c_str());
 }
@@ -427,7 +430,10 @@ void SetMuted(bool on) {
 }
 
 void RunScript(const wchar_t* js) {
-  if (g.wv) g.wv->ExecuteScript(js, nullptr);
+  if (!g.wv) return;
+  static ComPtr<ICoreWebView2ExecuteScriptCompletedHandler> ignore =
+      Callback<ICoreWebView2ExecuteScriptCompletedHandler>([](HRESULT, LPCWSTR) { return S_OK; });
+  g.wv->ExecuteScript(js, ignore.Get());
 }
 
 std::wstring HomeHtml() {
