@@ -482,15 +482,15 @@ void Step() {
       }
       {
         struct { const wchar_t* in; const wchar_t* out; } yt[] = {
-            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
-            {L"https://youtu.be/aqz-KE-bpKQ?t=1m30s", L"https://float.example/watch?v=aqz-KE-bpKQ&t=90"},
-            {L"https://m.youtube.com/shorts/aqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
-            {L"https://www.youtube.com/live/aqz-KE-bpKQ?si=x", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ", L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ"},
+            {L"https://youtu.be/aqz-KE-bpKQ?t=1m30s", L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ&t=90"},
+            {L"https://m.youtube.com/shorts/aqz-KE-bpKQ", L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ"},
+            {L"https://www.youtube.com/live/aqz-KE-bpKQ?si=x", L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ"},
             {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&index=2&t=15s",
-             L"https://float.example/watch?v=aqz-KE-bpKQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&t=15"},
-            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=RDaqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+             L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&t=15"},
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=RDaqz-KE-bpKQ", L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ"},
             {L"https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
-             L"https://float.example/watch?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"},
+             L"https://www.youtube.com/float/watch?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"},
             {L"https://www.youtube.com/results?search_query=a", L""},
             {L"https://www.youtube.com/watch?v=short", L""},
             {L"https://example.com/watch?v=aqz-KE-bpKQ", L""},
@@ -506,7 +506,7 @@ void Step() {
           }
         }
         YouTubeRef back;
-        if (!ParseYouTube(L"https://float.example/watch?v=aqz-KE-bpKQ&t=90", &back) ||
+        if (!ParseYouTube(L"https://www.youtube.com/float/watch?v=aqz-KE-bpKQ&t=90", &back) ||
             WatchUrl(back) != L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=90") {
           ok = false;
           d += L"player page -> " + WatchUrl(back);
@@ -537,7 +537,7 @@ void Step() {
       return;
     case 16:
       Eval(L"(()=>{const f=document.querySelector('iframe');"
-           L"return {pass:location.href==='https://float.example/watch?v=aqz-KE-bpKQ&t=90'&&!!f&&"
+           L"return {pass:location.href==='https://www.youtube.com/float/watch?v=aqz-KE-bpKQ&t=90'&&!!f&&"
            L"f.src.startsWith('https://www.youtube.com/embed/aqz-KE-bpKQ?')&&f.src.includes('start=90'),"
            L"href:location.href,src:f&&f.src,title:document.title}})()",
            [](const std::wstring& r) {
@@ -911,6 +911,7 @@ void SelfTestConfig() {
       g.cfg.youtubeClean = false;
       g.cfg.blockAds = false;
       g.cfg.trimInBackground = false;
+      g.cfg.trimAfterLoad = false;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;

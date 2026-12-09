@@ -103,6 +103,7 @@ void ConfigInit() {
   c.trimInFit = ReadInt(L"TrimInFit", c.trimInFit) != 0;
   c.throttleInFit = ReadInt(L"ThrottleInFit", c.throttleInFit) != 0;
   c.trimInBackground = ReadInt(L"TrimInBackground", c.trimInBackground) != 0;
+  c.trimAfterLoad = ReadInt(L"TrimAfterLoad", c.trimAfterLoad) != 0;
   c.youtubePlayer = ReadInt(L"YouTubePlayer", c.youtubePlayer) != 0;
   c.youtubeClean = ReadInt(L"YouTubeClean", c.youtubeClean) != 0;
   c.blockAds = ReadInt(L"BlockAds", c.blockAds) != 0;
@@ -130,6 +131,8 @@ void ConfigInit() {
     WriteInt(L"ThrottleInFit", c.throttleInFit);
   if (GetPrivateProfileIntW(kSec, L"TrimInBackground", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"TrimInBackground", c.trimInBackground);
+  if (GetPrivateProfileIntW(kSec, L"TrimAfterLoad", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"TrimAfterLoad", c.trimAfterLoad);
   if (GetPrivateProfileIntW(kSec, L"YouTubePlayer", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"YouTubePlayer", c.youtubePlayer);
   if (GetPrivateProfileIntW(kSec, L"YouTubeClean", -1, g.iniPath.c_str()) == (UINT)-1)

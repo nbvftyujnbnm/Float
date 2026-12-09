@@ -158,7 +158,7 @@ unsigned ReadDimension(const wchar_t*& p) {
 }
 
 // ---- YouTube: videos play in Float's player page (player.html) ----------------
-// A YouTube video URL is sent to https://float.example/watch?v=ID instead of
+// A YouTube video URL is sent to https://www.youtube.com/float/watch?v=ID instead of
 // the watch page, unless the user asked for the watch page of that video (menu,
 // or the player refused the embed). Back / forward keep whatever is in history.
 std::wstring pendingNavigation;  // queued from an event handler
@@ -215,7 +215,7 @@ ComPtr<ICoreWebView2WebResourceResponse> EmptyResponse() {
 ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri) {
   ComPtr<ICoreWebView2WebResourceResponse> r;
   if (!g.env) return r;
-  bool page = uri.compare(0, wcslen(kPlayerOrigin) + 7, std::wstring(kPlayerOrigin) + L"/watch?") == 0;
+  bool page = StartsWithI(uri, (std::wstring(kPlayerPrefix) + L"watch?").c_str());
   std::string body;
   if (page) {
     std::wstring html = LoadTextResource(IDR_PLAYER_HTML);
@@ -229,6 +229,14 @@ ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri)
       L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store", r.Put());
   if (stream) stream->Release();
   return r;
+}
+
+// TrimAfterLoad: once a page has loaded, the browser process, GPU process and
+// utilities keep tens of MB of working set they touched while loading. 10 s
+// later (restarted by every navigation) they are trimmed; the page's own
+// renderer is left alone so scrolling and the player stay responsive.
+void ScheduleSettledTrim() {
+  if (g.hwnd && g.cfg.trimAfterLoad) SetTimer(g.hwnd, kSettleTimer, 10000, nullptr);
 }
 
 // Gesture messages need physical input. Fit messages belong to a request
@@ -351,10 +359,9 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
 
   EventRegistrationToken t;
-  // The player page is served from the exe; nothing for float.example goes out.
+  // The player page is served from the exe; nothing for its path goes out.
   // Blocked ad / tracking requests (BlockAds) are answered here too.
-  g.wv->AddWebResourceRequestedFilter((std::wstring(kPlayerOrigin) + L"/*").c_str(),
-                                      COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  AddRequestFilter((std::wstring(kPlayerPrefix) + L"*").c_str());
   if (g.cfg.blockAds)
     for (const wchar_t* p : kBlocked) AddRequestFilter(p);
   g.wv->add_WebResourceRequested(
@@ -437,8 +444,9 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             // that history entry with the player page.
             BOOL newDocument = TRUE;
             YouTubeRef ref;
-            if (w == g.wv.Get() && SUCCEEDED(a->get_IsNewDocument(&newDocument)) && !newDocument &&
-                WantsPlayer(g.url, &ref)) {
+            if (w == g.wv.Get() && SUCCEEDED(a->get_IsNewDocument(&newDocument)) && !newDocument)
+              ScheduleSettledTrim();  // YouTube changed page without loading a document
+            if (w == g.wv.Get() && !newDocument && WantsPlayer(g.url, &ref)) {
               std::wstring js = L"location.replace('" + PlayerUrl(ref) + L"')";
               RunScript(js.c_str());
             }
@@ -482,6 +490,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
                 navigation != committedNavigation) return S_OK;
             BOOL ok = FALSE;
             if (g.fit && !activeFitRequest && SUCCEEDED(a->get_IsSuccess(&ok)) && ok) RequestFit();
+            ScheduleSettledTrim();
 #ifdef FLOAT_SELFTEST
             SelfTestOnNavigation();
 #endif

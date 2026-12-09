@@ -406,6 +406,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       BrowserInit();
       return 0;
     case WM_TIMER:
+      if (wp == kSettleTimer) {
+        KillTimer(hwnd, kSettleTimer);
+        if (g.cfg.trimAfterLoad && !g.memLow) TrimProcessTree();
+        return 0;
+      }
       if (wp == kIdleTimer) {
         KillTimer(hwnd, kIdleTimer);
         g.background = !g_active;

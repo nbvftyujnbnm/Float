@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<!-- Float's YouTube player page (https://float.example/watch?v=ID[&t=S][&list=L]).
+<!-- Float's YouTube player page (https://www.youtube.com/float/watch?v=ID[&t=S][&list=L]).
      Only the embedded player, without the watch page around it: a fraction of
-     the watch page's DOM and script. Served by browser.cpp from this resource;
-     the https origin gives the embed the referrer it requires. -->
+     the watch page's DOM and script. Served by browser.cpp from this resource
+     (the path does not exist on YouTube): on YouTube's own origin the embed is
+     same-site, shares the page's renderer and sees the signed-in cookies. -->
 <html lang="ja"><head><meta charset="utf-8"><title>YouTube</title>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>

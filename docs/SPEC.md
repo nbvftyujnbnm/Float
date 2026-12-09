@@ -63,7 +63,7 @@ CI が各項目を自動で検証する（7 章）。
 
 | ID | 要件 | 検証 |
 |---|---|---|
-| F-Y1 | `YouTubePlayer` が有効なら、YouTube の動画・再生リストの URL（`watch`・`youtu.be`・`shorts`・`live`・`embed`・`playlist`。開始時刻 `t` と再生リスト `list` を引き継ぐ）は、Float のプレイヤーページ `https://float.example/watch` で開く。このページは exe 内から返し、外部に通信しない | self（youtube_urls, youtube_player_page） |
+| F-Y1 | `YouTubePlayer` が有効なら、YouTube の動画・再生リストの URL（`watch`・`youtu.be`・`shorts`・`live`・`embed`・`playlist`。開始時刻 `t` と再生リスト `list` を引き継ぐ）は、Float のプレイヤーページ `https://www.youtube.com/float/watch` で開く。このページは exe 内から返し（YouTube にないパス）、外部に通信しない | self（youtube_urls, youtube_player_page） |
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
 | F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
 | F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |
@@ -123,6 +123,7 @@ CI が各項目を自動で検証する（7 章）。
 | `DevTools` | 0 | F12 で DevTools |
 | `MemorySaver` | 1 | 補助プロセスをまとめる起動引数（5 章）を使う |
 | `TrimInFit` | 1 | フィットから 5 秒後に WebView2 のメモリ目標を LOW にする。フィット対象が切り替わったときも 5 秒後に再適用する |
+| `TrimAfterLoad` | 1 | ページの読み込み（YouTube 内の画面遷移を含む）から 10 秒後に、ホストと WebView2 の補助プロセス（ページのレンダラー以外）のワーキングセットを解放する |
 | `TrimInBackground` | 1 | 別の窓が 15 秒以上アクティブなら、最小化中と同じく WebView2 のメモリ目標を LOW にし、補助プロセスのワーキングセットを解放する。Float がアクティブになったら NORMAL に戻す |
 | `ThrottleInFit` | 1 | フィット中は、動画を表示している文書の `requestAnimationFrame` を 1 秒に 1 回にまとめる（隠れたコメント層・UI・広告の描画を止める） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーページで開く（F-Y1〜3） |

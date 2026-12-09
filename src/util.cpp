@@ -183,7 +183,10 @@ std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts) {
 
 // ---- YouTube URLs ------------------------------------------------------------
 
-const wchar_t kPlayerOrigin[] = L"https://float.example";
+// The player page lives on YouTube's own origin, at a path YouTube does not
+// use: the embedded player is then same-site (one renderer process instead
+// of two, and the signed-in cookies are first-party).
+const wchar_t kPlayerPrefix[] = L"https://www.youtube.com/float/";
 
 static std::wstring Lower(std::wstring s) {
   for (auto& c : s) c = (wchar_t)std::towlower(c);
@@ -266,11 +269,10 @@ bool ParseYouTube(const std::wstring& url, YouTubeRef* ref) {
   };
   bool youtube = host == L"youtube.com" || host == L"www.youtube.com" || host == L"m.youtube.com" ||
                  host == L"youtube-nocookie.com" || host == L"www.youtube-nocookie.com";
-  bool player = (proto + L"://" + host) == kPlayerOrigin;
   if (host == L"youtu.be") {
     r.id = segment(L"/");
-  } else if (youtube || player) {
-    if (path == L"/watch") r.id = QueryValue(query, L"v");
+  } else if (youtube) {
+    if (path == L"/watch" || path == L"/float/watch") r.id = QueryValue(query, L"v");
     else if (!(r.id = segment(L"/shorts/")).empty() || !(r.id = segment(L"/live/")).empty() ||
              !(r.id = segment(L"/embed/")).empty() || !(r.id = segment(L"/v/")).empty()) {
     } else if (path != L"/playlist") return false;
@@ -289,9 +291,7 @@ bool ParseYouTube(const std::wstring& url, YouTubeRef* ref) {
 }
 
 bool IsPlayerUrl(const std::wstring& url) {
-  std::wstring o = kPlayerOrigin;
-  return url.size() > o.size() && _wcsnicmp(url.c_str(), o.c_str(), o.size()) == 0 &&
-         url[o.size()] == L'/';
+  return StartsWithI(url, kPlayerPrefix);
 }
 
 static std::wstring RefQuery(const YouTubeRef& r, bool first) {
@@ -306,7 +306,7 @@ static std::wstring RefQuery(const YouTubeRef& r, bool first) {
 }
 
 std::wstring PlayerUrl(const YouTubeRef& r) {
-  return std::wstring(kPlayerOrigin) + L"/watch" + RefQuery(r, true);
+  return std::wstring(kPlayerPrefix) + L"watch" + RefQuery(r, true);
 }
 
 std::wstring WatchUrl(const YouTubeRef& r) {

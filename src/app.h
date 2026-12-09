@@ -32,6 +32,7 @@ struct Config {
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
   bool trimInBackground = true;     // memory target LOW once another window has the focus for 15 s
+  bool trimAfterLoad = true;        // trim the helper processes 10 s after a page has loaded
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   bool youtubePlayer = true;        // YouTube videos in Float's player-only page (player.html)
   bool youtubeClean = true;         // YouTube pages: no ads/promos/Shorts shelves, no hover previews
@@ -106,6 +107,7 @@ enum : UINT {
 };
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
+const UINT kSettleTimer = 9;  // WM_TIMER id: a page finished loading a while ago -> trim helpers
 
 // ---- config.cpp ----
 void ConfigInit();            // resolves paths and loads Float.ini
@@ -144,6 +146,7 @@ void SwitchYouTubePage();      // player page <-> YouTube watch page for the sam
 void NavigatePending();        // a navigation queued from inside an event handler
 void OnFitShown(bool shown);   // the page fitted (or released) a video
 void UpdateMemoryTarget();     // LOW while minimized or fitted, else NORMAL
+void TrimProcessTree();        // working sets of Float and the WebView2 helpers
 std::wstring HomeHtml();
 std::wstring BrowserArguments();  // the WebView2 command line Float uses
 
@@ -154,7 +157,7 @@ struct YouTubeRef {
   std::wstring list;  // playlist id (PL..., UU..., OLAK..., FL...), may be empty
   int start = 0;      // seconds
 };
-extern const wchar_t kPlayerOrigin[];  // https://float.example
+extern const wchar_t kPlayerPrefix[];  // https://www.youtube.com/float/
 bool ParseYouTube(const std::wstring& url, YouTubeRef* ref);  // watch, youtu.be, shorts, live, embed, playlist, player page
 bool IsPlayerUrl(const std::wstring& url);
 std::wstring PlayerUrl(const YouTubeRef& r);
