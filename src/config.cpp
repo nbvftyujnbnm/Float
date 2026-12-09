@@ -114,6 +114,8 @@ void ConfigInit() {
   c.vrOverlay = ReadInt(L"VrOverlay", c.vrOverlay) != 0;
   c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth), 10, 1000);
   c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance), 30, 1000);
+  c.vrAttach = Clamp(ReadInt(L"VrAttach", c.vrAttach), 0, 2);
+  c.vrHandWidth = Clamp(ReadInt(L"VrHandWidth", c.vrHandWidth), 5, 100);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
@@ -156,6 +158,8 @@ void ConfigInit() {
     WriteInt(L"VrWidth", c.vrWidth);
   if (GetPrivateProfileIntW(kSec, L"VrDistance", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrDistance", c.vrDistance);
+  if (GetPrivateProfileIntW(kSec, L"VrHandWidth", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrHandWidth", c.vrHandWidth);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
@@ -183,5 +187,7 @@ void ConfigSave() {
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
   WriteInt(L"VrOverlay", c.vrOverlay);
   WriteInt(L"VrWidth", c.vrWidth);  // the VR toolbar's smaller / larger
+  WriteInt(L"VrHandWidth", c.vrHandWidth);
+  WriteInt(L"VrAttach", c.vrAttach);  // ... and its hand button
   if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

@@ -397,8 +397,10 @@ std::wstring RuntimePath() {
 }
 
 // The dashboard tab's toolbar, left to right.
-enum Tool { kToolFront, kToolSmaller, kToolLarger, kToolBack, kToolSearch, kToolEnd, kTools };
-const wchar_t* const kToolNames[kTools] = {L"目の前へ", L"小さく", L"大きく", L"戻る", L"検索", L"VR終了"};
+enum Tool { kToolFront, kToolHand, kToolSmaller, kToolLarger, kToolBack, kToolSearch, kToolEnd, kTools };
+const wchar_t* const kToolNames[kTools] = {L"目の前へ", nullptr, L"小さく", L"大きく", L"戻る", L"検索", L"VR終了"};
+// The hand button: where it goes next (room -> left hand -> right hand -> room).
+const wchar_t* const kHandNames[3] = {L"左手へ", L"右手へ", L"空間へ"};
 // What SteamVR's keyboard is open for (its user value).
 enum : uint64_t { kKeyNone, kKeyNavigate, kKeyEdit };
 
@@ -418,6 +420,7 @@ struct Vr {
   bool pressed = false;      // the laser's trigger is held (a drag, e.g. on the seek bar)
   float lastX = 0, lastY = 0;  // where the laser last pointed, in CSS pixels
   vr::VROverlayHandle_t pressOn = vr::k_ulOverlayHandleInvalid;  // where the trigger was last pulled
+  vr::TrackedDeviceIndex_t onHand = vr::k_unTrackedDeviceIndexInvalid;  // the controller it is on
   ULONGLONG pressTick = 0;     // ... and when (a text field it focuses gets the keyboard)
   ID3D11Texture2D* dashTex = nullptr;  // the tab's picture: the page, the toolbar under it
   SIZE dashTexSize{};
@@ -465,6 +468,7 @@ void UnloadRuntime() {
   g_vr.dashTexSize = SIZE{};
   g_vr.hover = g_vr.barDown = -1;
   g_vr.pressOn = vr::k_ulOverlayHandleInvalid;
+  g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.keyboard = kKeyNone;
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
@@ -502,9 +506,37 @@ void PlaceInFront() {
   g_vr.overlay->SetOverlayTransformAbsolute(g_vr.handle, vr::TrackingUniverseStanding, &t);
 }
 
+// On a hand (VrAttach): above the controller, tilted toward the eyes like a
+// watch. Controller axes: -Z where it points, +Y up, +Z toward the wrist.
+bool AttachToHand() {
+  vr::TrackedDeviceIndex_t dev = g_vr.system->GetTrackedDeviceIndexForControllerRole(
+      g.cfg.vrAttach == 1 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+  if (dev == vr::k_unTrackedDeviceIndexInvalid) return false;
+  const float c = 0.643f, s = 0.766f;  // 50 degrees about X: facing up and back
+  vr::HmdMatrix34_t t{};
+  t.m[0][0] = 1; t.m[0][1] = 0;  t.m[0][2] = 0; t.m[0][3] = 0;
+  t.m[1][0] = 0; t.m[1][1] = c;  t.m[1][2] = s; t.m[1][3] = 0.08f;
+  t.m[2][0] = 0; t.m[2][1] = -s; t.m[2][2] = c; t.m[2][3] = 0.05f;
+  if (g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.handle, dev, &t) != vr::VROverlayError_None)
+    return false;
+  g_vr.onHand = dev;
+  return true;
+}
+
+// Where VrAttach says; in front in the room while that hand's controller is
+// not there (it moves to the hand when the controller connects).
+void Place() {
+  if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  if (g.cfg.vrAttach && AttachToHand()) return;
+  g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
+  PlaceInFront();
+}
+
+int& ActiveWidth() { return g.cfg.vrAttach ? g.cfg.vrHandWidth : g.cfg.vrWidth; }
+
 void ApplyLook() {
   if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
-  g_vr.overlay->SetOverlayWidthInMeters(g_vr.handle, std::max(0.1f, g.cfg.vrWidth / 100.0f));
+  g_vr.overlay->SetOverlayWidthInMeters(g_vr.handle, std::max(0.05f, ActiveWidth() / 100.0f));
   g_vr.overlay->SetOverlayAlpha(g_vr.handle, std::min(1.0f, std::max(0.2f, g.cfg.opacity / 100.0f)));
   g_vr.alphaOpacity = g.cfg.opacity;
 }
@@ -648,7 +680,8 @@ void DrawBar() {
       RECT r{w * i / kTools, 0, w * (i + 1) / kTools, h};
       RECT f{r.left + 2, 2, r.right - 2, h - 2};
       if (i == g_vr.hover) FillRect(dc, &f, hi);
-      DrawTextW(dc, kToolNames[i], -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      const wchar_t* name = i == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[i];
+      DrawTextW(dc, name, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     GdiFlush();
     uint8_t* p = static_cast<uint8_t*>(bits);
@@ -797,11 +830,21 @@ void KeyboardDone(const vr::VREvent_t& e) {
 void UseTool(int i) {
   switch (i) {
     case kToolFront: VrRecenter(); break;
+    case kToolHand:
+      g.cfg.vrAttach = (g.cfg.vrAttach + 1) % 3;
+      Place();
+      ApplyLook();
+      DrawBar();  // the button's name
+      SetDashTexture();
+      break;
     case kToolSmaller:
-    case kToolLarger:
-      g.cfg.vrWidth = std::min(400, std::max(20, i == kToolLarger ? g.cfg.vrWidth * 5 / 4 : g.cfg.vrWidth * 4 / 5));
+    case kToolLarger: {
+      int& w = ActiveWidth();
+      int lo = g.cfg.vrAttach ? 5 : 20, hi = g.cfg.vrAttach ? 100 : 400;
+      w = std::min(hi, std::max(lo, i == kToolLarger ? std::max(w + 1, w * 5 / 4) : w * 4 / 5));
       ApplyLook();
       break;
+    }
     case kToolBack: PostMessageW(g.hwnd, WM_APP_CMD, IDM_BACK, 0); break;
     case kToolSearch: ShowKeyboard(kKeyNavigate, L"", true); break;
     case kToolEnd: PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_TOGGLE, 0); break;  // not from inside the timer
@@ -903,7 +946,7 @@ bool VrStart(std::wstring* error) {
   }
   TakeInput(g_vr.handle);
   ApplyLook();
-  PlaceInFront();
+  Place();
   g_vr.overlay->ShowOverlay(g_vr.handle);
   // The dashboard tab: where the laser always works (optional: Float runs without it).
   if (g_vr.overlay->CreateDashboardOverlay("float.dashboard", "Float", &g_vr.dash, &g_vr.thumb) ==
@@ -918,9 +961,16 @@ bool VrStart(std::wstring* error) {
   return true;
 }
 
+// In front, in the room (off the hand, if it was on one).
 void VrRecenter() {
-  PlaceInFront();
+  bool wasOnHand = g.cfg.vrAttach != 0;
+  g.cfg.vrAttach = 0;
+  Place();
   ApplyLook();
+  if (wasOnHand) {
+    DrawBar();  // the hand button's name
+    SetDashTexture();
+  }
 }
 
 // The picture without the window's resize border: what WebView2 shows.
@@ -942,6 +992,16 @@ bool VrTimer(UINT id) {
   if (g_vr.system) {
     vr::VREvent_t e;
     while (g_vr.system && g_vr.system->PollNextEvent(&e, sizeof(e))) {
+      // The hand's controller is there (again), or the hands were swapped: onto it.
+      // Not found: it stays where it is (another device connecting does not move it).
+      if (g.cfg.vrAttach && g_vr.overlay &&
+          ((e.eventType == vr::VREvent_TrackedDeviceActivated && g_vr.onHand == vr::k_unTrackedDeviceIndexInvalid) ||
+           e.eventType == vr::VREvent_TrackedDeviceRoleChanged))
+        AttachToHand();
+      if (e.eventType == vr::VREvent_TrackedDeviceDeactivated && e.trackedDeviceIndex == g_vr.onHand) {
+        g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
+        PlaceInFront();  // its controller is gone: in front until it is back
+      }
       if (e.eventType == vr::VREvent_Quit) {  // SteamVR is closing: let it go, keep Float
         g_vr.system->AcknowledgeQuit_Exiting();
         VrStop();

@@ -170,7 +170,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | キャプチャ | Windows.Graphics.Capture で Float の窓を取る。`CreateFreeThreaded` のフレームプールを 11 ms ごとに覗き、届いた最新のコマだけを自前の D3D11 テクスチャへ GPU 上でコピーする（CPU へのコピーなし）。カーソルと黄色い枠は出さない。WinRT の型は C++/WinRT を使わずに ABI のインターフェースを手で宣言し（MSVC と MinGW の両方で同じコード）、`d3d11.dll`・`dxgi.dll`・`combase.dll` の関数は VR を始めたときに `GetProcAddress` で取る（VR を使わなければ読み込まない） |
 | GPU | テクスチャは SteamVR が使う GPU（`IVRSystem::GetDXGIOutputInfo`）の上に作る。ノート PC など GPU が 2 つあるときに GPU 間のコピーを避ける |
 | SteamVR | `openvr_api.dll` を同梱せず、SteamVR 自身の `vrclient_x64.dll` を、`openvr_api.dll` と同じ手順（`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` の `runtime` → `VRClientCoreFactory`）で読み込む。ビルドに使うのは OpenVR SDK のヘッダー `openvr.h` だけ（CMake が SHA-256 検証付きで取得、BSD-3-Clause） |
-| オーバーレイ | アプリ種別 `VRApplication_Overlay`（ゲームと並んで動き、SteamVR のアプリ一覧を奪わない）。ワールド固定のオーバーレイを、頭の位置から `VrDistance` cm 先、頭の左右の向きだけに合わせて置く（首をかしげていても水平）。幅は `VrWidth` cm、高さはテクスチャの縦横比、不透明度は窓の不透明度（20% 以上）。`SetOverlayTextureBounds` で URL バーと枠を除いた部分だけを見せる |
+| オーバーレイ | アプリ種別 `VRApplication_Overlay`（ゲームと並んで動き、SteamVR のアプリ一覧を奪わない）。ワールド固定のオーバーレイを、頭の位置から `VrDistance` cm 先、頭の左右の向きだけに合わせて置く（首をかしげていても水平）。幅は `VrWidth` cm、高さはテクスチャの縦横比、不透明度は窓の不透明度（20% 以上）。`SetOverlayTextureBounds` で URL バーと枠を除いた部分だけを見せる。手に付けるとき（`VrAttach`）は `SetOverlayTransformTrackedDeviceRelative` でそのコントローラーに付ける：コントローラーの 8 cm 上・5 cm 手首寄りに、X 軸まわりに 50° 起こして顔へ向ける（腕時計を見る姿勢）。コントローラーがつながる／役割が変わる（`VREvent_TrackedDeviceActivated` / `RoleChanged`）たびに付け直し、外れたら（`Deactivated`）戻るまで目の前に置く |
 | ダッシュボード | `CreateDashboardOverlay` で SteamVR のダッシュボードに「Float」のタブを作り、同じテクスチャを映す（タブを開いている間だけ更新する。開いた瞬間に最後のコマを渡す）。タブのアイコンは `IDI_APP` を 64×64 で描いて `SetOverlayRaw` で渡す |
 | レーザー操作 | 両方のオーバーレイに `VROverlayInputMethod_Mouse` と `SetOverlayMouseScale`（＝ページの実ピクセルの大きさ）を設定し、`PollNextOverlayEvent` で `VREvent_Mouse*`・`VREvent_ScrollDiscrete` を受ける。SteamVR の座標は左下原点なので上下を返し、`RasterizationScale × ZoomFactor` で割って CSS px にする。ページへは DevTools プロトコルの `Input.dispatchMouseEvent`（`CallDevToolsProtocolMethod`）で渡す：ブラウザーの入力経路を通るので `isTrusted` で、WebView2 を窓のまま載せた今の構成でも動き、実際のマウスカーソルは動かさない。トリガー（左ボタン）だけを使い、他のボタンは SteamVR に残す。目の前のオーバーレイは SteamVR がレーザーを出している間（ダッシュボードを開いている間）だけ操作できる |
 | 操作バー | OpenVR 2.x にはオーバーレイを別のオーバーレイに相対して置く API が無いので、タブ用に別のテクスチャ（ページ＋その下の操作バー）を作る。ページはキャプチャの最後のコマから GPU 上でコピー（タブを開いている間だけ）、操作バーは GDI で描いて `UpdateSubresource`（大きさが変わったときとレーザーが乗るボタンが変わったときだけ）。文字はユーザーの UI フォント（`lfMessageFont`）。タブのマウス座標はページの実ピクセル＋その下の操作バーの高さで、下端から操作バーの高さまでが操作バー。ボタンはトリガーを離したときに動く。「戻る」「VR終了」はタイマーの外で動かすため窓へのコマンドとして送る |
@@ -251,6 +251,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | `MaxVideoHeight` | 720 | 画質の上限（動画の高さ、0 で無制限） |
 | `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する（4.5 参照） |
 | `VrWidth` / `VrDistance` | 80 / 150 | VR に表示する幅と、目の前に置く距離（cm） |
+| `VrAttach` / `VrHandWidth` | 0 / 24 | VR の置き場所（0 空間・1 左手・2 右手）と、手に付けたときの幅（cm） |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
 | `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |
