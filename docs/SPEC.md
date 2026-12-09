@@ -11,12 +11,12 @@ CI が各項目を自動で検証する（7 章）。
 
 | 項目 | 内容 |
 |---|---|
-| 目的 | YouTube を画面の隅の小窓（PiP）で見るための、**最も軽い**再生専用ブラウザ（2026-12-09 に YouTube 特化へ転換。どのサイトでも動く汎用版はブランチ `general-1.x`） |
+| 目的 | 動画サイトを画面の隅の小窓（PiP）で見るための、**最も軽い**再生専用ブラウザ（汎用版、ブランチ `general-1.x`。YouTube 特化版の軽量化を取り込む。違いはスタートページだけ） |
 | 対応 OS | Windows 10 / 11（x64・ARM64） |
 | エンジン | OS 同梱の Microsoft Edge WebView2 Runtime（Evergreen）。Chromium は同梱しない |
 | 想定機 | 一般的なノート PC（4〜8 コア、8〜16 GB、内蔵 GPU、バッテリー駆動あり） |
 | 配布物 | `Float.exe` 1 本（MSVC 版）。MinGW 版は `WebView2Loader.dll` が付く |
-| 優先順位 | 軽さ ＞ YouTube での使いやすさ ＞ 他のサイトでも動くこと ＞ 機能の多さ |
+| 優先順位 | 軽さ ＞ どのサイトでも動くこと ＞ 機能の多さ |
 
 ## 2. 機能要件
 
@@ -67,7 +67,7 @@ CI が各項目を自動で検証する（7 章）。
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
 | F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
 | F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |
-| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL と起動時の開始ページは、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く | self（youtube_urls, youtube_light_page）、fit（light） |
+| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL は、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く | self（youtube_urls, youtube_light_page）、fit（light） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
 ### 2.5 再生専用の制限とセキュリティ
@@ -128,7 +128,7 @@ CI が各項目を自動で検証する（7 章）。
 | `TrimInBackground` | 1 | 別の窓が 15 秒以上アクティブなら、最小化中と同じく WebView2 のメモリ目標を LOW にし、補助プロセスのワーキングセットを解放する。Float がアクティブになったら NORMAL に戻す |
 | `ThrottleInFit` | 1 | フィット中は、動画を表示している文書の `requestAnimationFrame` を 1 秒に 1 回にまとめる（隠れたコメント層・UI・広告の描画を止める） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーページで開く（F-Y1〜3） |
-| `YouTubeHome` | 1 | YouTube のホームと検索を Float の軽量ページで開く（F-Y6） |
+| `YouTubeHome` | 1 | YouTube のホームと検索を Float の軽量ページで開く（F-Y6）。汎用版のスタートページは `[Sites]` の一覧のまま |
 | `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす（F-Y4） |
 | `BlockAds` | 1 | 広告と追跡の通信に空の応答を返す（F-Y5） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
