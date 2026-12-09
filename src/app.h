@@ -76,6 +76,7 @@ struct App {
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testHw = false;       // --hw-only: keep HardwareDecodeOnly on in --memtest runs
   int testAhead = -1;        // --ahead N: optional BufferAhead override
+  bool testProfile = false;  // --profile: CPU profile of the page while sampling
   int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args

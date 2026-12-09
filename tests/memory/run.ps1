@@ -32,9 +32,10 @@ $all = @(
   @{ name = 'default'; defaults = $true },
   @{ name = 'default+ahead0'; defaults = $true; ahead = 0 },
   @{ name = 'default+throttle0'; defaults = $true; throttle = 0 },  # page animation frames not slowed
+  @{ name = 'default+profile'; defaults = $true; profile = $true },  # where the page's main thread spends time
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
+$siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0', 'default+profile')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
@@ -47,7 +48,43 @@ if ($Online) {
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
 }
 
+# Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
+function Summarize-Profile([string]$path) {
+  $p = (Get-Content $path -Raw | ConvertFrom-Json).profile
+  if (-not $p) { return @('(no profile)') }
+  $nodes = @{}
+  foreach ($n in $p.nodes) { $nodes[[int]$n.id] = $n.callFrame }
+  $self = @{}
+  $total = 0.0
+  for ($i = 0; $i -lt $p.samples.Count; $i++) {
+    $d = [double]$p.timeDeltas[$i]
+    $id = [int]$p.samples[$i]
+    $self[$id] = $self[$id] + $d
+    $total += $d
+  }
+  if ($total -le 0) { return @('(empty profile)') }
+  $fn = @{}; $script = @{}
+  foreach ($id in $self.Keys) {
+    $cf = $nodes[$id]
+    $file = if ($cf.url) { ($cf.url -split '[?#]')[0] -replace '^.*/', '' } else { '' }
+    $name = if ($cf.functionName) { $cf.functionName } else { '(anonymous)' }
+    $k = if ($file) { "$name ($($file):$($cf.lineNumber + 1))" } else { $name }
+    $fn[$k] = $fn[$k] + $self[$id]
+    $sk = if ($cf.url) { ($cf.url -split '[?#]')[0] } else { $name }
+    $script[$sk] = $script[$sk] + $self[$id]
+  }
+  $out = @("profile $([math]::Round($total / 1e6, 1)) s; self time, % of the profile")
+  $out += '  by function:'
+  $fn.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 20 |
+    ForEach-Object { $out += ('    {0,5:N1}%  {1}' -f (100 * $_.Value / $total), $_.Key) }
+  $out += '  by script:'
+  $script.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 12 |
+    ForEach-Object { $out += ('    {0,5:N1}%  {1}' -f (100 * $_.Value / $total), $_.Key) }
+  return $out
+}
+
 $rows = @()
+$profiles = @()
 $localFailures = @()
 foreach ($s in $scenarios) {
   foreach ($c in ($all | Where-Object { $s.configs -contains $_.name })) {
@@ -59,6 +96,7 @@ foreach ($s in $scenarios) {
     if ($c.saver) { $line += ' --saver' }
     if ($c.ContainsKey('ahead')) { $line += " --ahead $($c.ahead)" }
     if ($c.ContainsKey('throttle')) { $line += " --throttle $($c.throttle)" }
+    if ($c.profile) { $line += ' --profile' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -84,12 +122,16 @@ foreach ($s in $scenarios) {
       dropped_pct = if ($j.playback.frames -gt 0) { [math]::Round(100.0 * $j.playback.dropped / $j.playback.frames, 2) } else { $null }
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
       video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10} progress={11}{12}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src, $j.playback.progress, $(if ($j.playback.switched) { ' (switched)' } else { '' })
+      main = if ($j.page_main) { '{0} / {1} / {2} / {3}' -f $j.page_main.task_pct, $j.page_main.script_pct, $j.page_main.layout_pct, $j.page_main.style_pct } else { '' }
       types = $types; args = $j.args
     }
     $rows += $row
     Write-Host ("   playing={0} ws={1} MB private_ws={2} MB commit={3} MB procs={4} cpu={5}%" -f `
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
+    if ($row.main) { Write-Host "   page main thread % (task / script / layout / style): $($row.main)" }
+    $prof = Join-Path $dir 'profile.json'
+    if (Test-Path $prof) { $profiles += @{ name = "$($s.name) / $($c.name)"; lines = (Summarize-Profile $prof) } }
     if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | t=$($j.playback.t) progress=$($j.playback.progress) frames | $($j.playback.text)" }
   }
 }
@@ -103,16 +145,27 @@ if ($machine) {
          "GPU: $($machine.gpus -join ' / '), $($machine.dpi) DPI"
   $md += ''
 }
-$md += @('| scenario | config | playing | BufferAhead (s) | samples fitted / LOW / total | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
-        '|---|---|---|---|---|---|---|---|---|---|---|')
+$md += @('| scenario | config | playing | BufferAhead (s) | samples fitted / LOW / total | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | page main thread % (task / script / layout / style) | video |',
+        '|---|---|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in $rows) {
-  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ahead) | $($r.fitted_samples) / $($r.low_memory_samples) / $($r.samples) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
+  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ahead) | $($r.fitted_samples) / $($r.low_memory_samples) / $($r.samples) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.main) | $($r.video) |"
 }
 $md += ''
 $md += '<details><summary>per-process working set (last sample) and command line</summary>'
 $md += ''
 foreach ($r in $rows) { $md += "- **$($r.scenario) / $($r.config)**: $($r.types)  ``$($r.args)``" }
 $md += '</details>'
+foreach ($pr in $profiles) {
+  $md += ''
+  $md += "<details><summary>CPU profile of the page: $($pr.name)</summary>"
+  $md += ''
+  $md += '```'
+  $md += $pr.lines
+  $md += '```'
+  $md += '</details>'
+  Write-Host "== CPU profile: $($pr.name)"
+  $pr.lines | ForEach-Object { Write-Host $_ }
+}
 
 # ---- spec budgets ----------------------------------------------------------
 $failed = 0

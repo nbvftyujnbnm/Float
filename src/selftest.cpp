@@ -302,6 +302,18 @@ POINT WindowCenter() {
   return POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
 }
 
+void WriteUtf8(const std::wstring& path, const std::wstring& text) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0, nullptr, nullptr);
+  std::string u(n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), &u[0], n, nullptr, nullptr);
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (f != INVALID_HANDLE_VALUE) {
+    DWORD w = 0;
+    WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr);
+    CloseHandle(f);
+  }
+}
+
 void Finish() {
   KillTimer(g.hwnd, kStepTimer);
   KillTimer(g.hwnd, kWatchdogTimer);
@@ -311,16 +323,7 @@ void Finish() {
                       L",\n  \"runtime\": " + JsonStr(ver.Get()) +
                       L",\n  \"dpi\": " + std::to_wstring(g.dpi) +
                       L",\n  \"results\": [\n" + g_results + L"\n  ]\n}\n";
-  int n = WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), nullptr, 0, nullptr, nullptr);
-  std::string u(n, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), &u[0], n, nullptr, nullptr);
-  std::wstring path = g.selftestDir + L"\\selftest.json";
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  if (f != INVALID_HANDLE_VALUE) {
-    DWORD w = 0;
-    WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr);
-    CloseHandle(f);
-  }
+  WriteUtf8(g.selftestDir + L"\\selftest.json", json);
   g_selftestExit = g_failures ? 1 : 0;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
@@ -590,6 +593,48 @@ std::wstring MachineJson() {
          L"], \"dpi\": " + std::to_wstring(g.dpi) + L"}";
 }
 
+// DevTools protocol on the top document's renderer.
+void Cdp(const wchar_t* method, const wchar_t* params, std::function<void(const std::wstring&)> cb) {
+  HRESULT hr = g.wv->CallDevToolsProtocolMethod(
+      method, params,
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [cb](HRESULT hr, LPCWSTR r) -> HRESULT {
+            cb(SUCCEEDED(hr) && r ? std::wstring(r) : L"null");
+            return S_OK;
+          }).Get());
+  if (FAILED(hr)) cb(L"null");
+}
+
+// Performance.getMetrics at the start and end of sampling: how busy the
+// page's main thread was (script, layout, style; all tasks) in % of the time.
+std::wstring metricsStart, metricsEnd;
+
+double Metric(const std::wstring& m, const wchar_t* name) {
+  size_t p = m.find(std::wstring(L"\"name\":\"") + name + L"\"");
+  if (p == std::wstring::npos) return -1;
+  p = m.find(L"\"value\":", p);
+  return p == std::wstring::npos ? -1 : wcstod(m.c_str() + p + 8, nullptr);
+}
+
+std::wstring PageMainJson() {
+  double wall = Metric(metricsEnd, L"Timestamp") - Metric(metricsStart, L"Timestamp");
+  if (wall <= 0) return L"null";
+  std::wstring out = L"{";
+  const wchar_t* names[][2] = {{L"task", L"TaskDuration"}, {L"script", L"ScriptDuration"},
+                               {L"layout", L"LayoutDuration"}, {L"style", L"RecalcStyleDuration"}};
+  for (auto& n : names) {
+    wchar_t v[48];
+    swprintf(v, 48, L"\"%ls_pct\": %.1f, ", n[0],
+             (Metric(metricsEnd, n[1]) - Metric(metricsStart, n[1])) / wall * 100.0);
+    out += v;
+  }
+  wchar_t v[96];
+  swprintf(v, 96, L"\"layouts\": %.0f, \"style_recalcs\": %.0f}",
+           Metric(metricsEnd, L"LayoutCount") - Metric(metricsStart, L"LayoutCount"),
+           Metric(metricsEnd, L"RecalcStyleCount") - Metric(metricsStart, L"RecalcStyleCount"));
+  return out + v;
+}
+
 void Finish(const std::wstring& play) {
   KillTimer(g.hwnd, kStepTimer);
   KillTimer(g.hwnd, kWatchdogTimer);
@@ -612,20 +657,14 @@ void Finish(const std::wstring& play) {
       L",\n  \"low_memory_samples\": " + std::to_wstring(lowMemorySamples) +
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
       Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
+      L",\n  \"page_main\": " + PageMainJson() +
       L",\n  \"last\": " + (samples.empty() ? L"null" : SnapshotJson(samples.back())) + L"\n}\n";
-  int n = WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), nullptr, 0, nullptr, nullptr);
-  std::string u(n, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, json.c_str(), (int)json.size(), &u[0], n, nullptr, nullptr);
-  std::wstring path = g.selftestDir + L"\\memtest.json";
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  if (f != INVALID_HANDLE_VALUE) {
-    DWORD w = 0;
-    WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr);
-    CloseHandle(f);
-  }
+  WriteUtf8(g.selftestDir + L"\\memtest.json", json);
   g_selftestExit = playing ? 0 : 3;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
+
+void Done();
 
 void Step() {
   switch (phase) {
@@ -644,23 +683,44 @@ void Step() {
       });
       return;
     case 5:
-      if (samples.empty()) RunScript(kMarkJs);
+      if (samples.empty()) {
+        RunScript(kMarkJs);
+        Cdp(L"Performance.enable", L"{}", [](const std::wstring&) {
+          Cdp(L"Performance.getMetrics", L"{}", [](const std::wstring& r) { metricsStart = r; });
+        });
+        if (g.testProfile)
+          Cdp(L"Profiler.enable", L"{}", [](const std::wstring&) {
+            Cdp(L"Profiler.start", L"{}", [](const std::wstring&) {});
+          });
+      }
       fittedSamples += g.fitShown;
       lowMemorySamples += g.memLow;
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
       if (samples.size() < 30) return Tick(1000);
-      Preview(L"memtest", [] {  // what the page showed, then the final playback state
-        Eval(kPlayJs, [](const std::wstring& r) {
-          playing = r.find(L"\"playing\":true") != std::wstring::npos;
-          size_t p = r.find(L"\"progress\":");
-          long frames = p == std::wstring::npos ? 0 : wcstol(r.c_str() + p + 11, nullptr, 10);
-          if (frames < kMinProgressFrames) playing = false;  // stalled while "playing"
-          Finish(r);
+      Cdp(L"Performance.getMetrics", L"{}", [](const std::wstring& r) {
+        metricsEnd = r;
+        if (!g.testProfile) return Done();
+        Cdp(L"Profiler.stop", L"{}", [](const std::wstring& p) {
+          WriteUtf8(g.selftestDir + L"\\profile.json", p);  // summarized by run.ps1
+          Done();
         });
       });
       return;
   }
+}
+
+// What the page showed, then the final playback state.
+void Done() {
+  Preview(L"memtest", [] {
+    Eval(kPlayJs, [](const std::wstring& r) {
+      playing = r.find(L"\"playing\":true") != std::wstring::npos;
+      size_t p = r.find(L"\"progress\":");
+      long frames = p == std::wstring::npos ? 0 : wcstol(r.c_str() + p + 11, nullptr, 10);
+      if (frames < kMinProgressFrames) playing = false;  // stalled while "playing"
+      Finish(r);
+    });
+  });
 }
 
 void Start() {
