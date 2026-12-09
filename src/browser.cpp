@@ -142,6 +142,7 @@ void Replace(std::wstring& s, const wchar_t* key, const std::wstring& value) {
 UINT64 committedNavigation = 0;
 UINT64 lightHomeNavigation = 0;
 std::wstring lightHomeRetryUrl;
+int lightHomeReloads = 0;  // self-test: how often a 404 sent the light page back
 UINT32 fitSequence = 0;
 UINT32 activeFitRequest = 0;
 
@@ -231,9 +232,11 @@ bool RecoverLightHome(ICoreWebView2* w, ICoreWebView2NavigationCompletedEventArg
     return false;
   if (status >= 200 && status < 300) lightHomeRetryUrl.clear();
   if (status != 404 || lightHomeRetryUrl == g.url) return false;
-  // Some existing profiles receive YouTube's 404 before WebView2 calls our
-  // resource handler. A hard reload gives the bundled page another chance.
+  // YouTube's 404, not Float's page: in profiles where YouTube's service worker
+  // was registered, it answers the navigation itself (see StartWithoutYouTubeWorker).
+  // A hard reload goes around the worker. Kept as a fallback.
   lightHomeRetryUrl = g.url;
+  ++lightHomeReloads;
   return SUCCEEDED(w->CallDevToolsProtocolMethod(
       L"Page.reload", L"{\"ignoreCache\":true}",
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
@@ -331,7 +334,31 @@ void OnWebMessage(const std::wstring& m) {
   }
 }
 
+// YouTube's service worker (registered in profiles that opened YouTube's own
+// pages: the general 1.x build, `float=off`, older builds) answers navigations
+// under www.youtube.com itself, Float's light pages included, with YouTube's
+// 404. Float needs nothing from it (no notifications, no offline pages) and
+// it is one more worker to start for each YouTube page: its registration and
+// caches are removed before the first navigation (cookies stay: sign-in is
+// kept), and YouTube's pages cannot register it again (kNoServiceWorker).
+const wchar_t kNoServiceWorker[] =
+    L"if(location.hostname==='www.youtube.com'&&window.ServiceWorkerContainer)try{"
+    L"Object.defineProperty(ServiceWorkerContainer.prototype,'register',{value:function(){"
+    L"return Promise.reject(new DOMException('Float: no service worker','NotSupportedError'))}})}catch(e){}";
+std::wstring noServiceWorkerScript;  // its id, for the self-test
+
+void StartNavigation();
+
+void StartWithoutYouTubeWorker() {
+  ClearYouTubeWorker(StartNavigation);
+}
+
 void InitialNavigation() {
+  StartWithoutYouTubeWorker();
+}
+
+void StartNavigation() {
+  if (!g.wv) return;
 #ifdef FLOAT_SELFTEST
   if (!g.selftestDir.empty()) {
     SelfTestStart();
@@ -402,6 +429,8 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   if (g.cfg.throttleInFit) Replace(js, L"/*{{THROTTLE}}*/false", L"true");
   if (g.cfg.youtubeClean) Replace(js, L"/*{{YTCLEAN}}*/false", L"true");
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
+  noServiceWorkerScript.clear();  // a new WebView2 (after a crash): add it again
+  BlockYouTubeWorker(true);
 
   EventRegistrationToken t;
   // The player page is served from the exe; nothing for its path goes out.
@@ -649,6 +678,39 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
 }
 
 }  // namespace
+
+void ClearYouTubeWorker(void (*then)()) {
+  HRESULT hr = E_FAIL;
+  if (g.wv)
+    hr = g.wv->CallDevToolsProtocolMethod(
+        L"Storage.clearDataForOrigin",
+        L"{\"origin\":\"https://www.youtube.com\",\"storageTypes\":\"service_workers,cache_storage\"}",
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([then](HRESULT, LPCWSTR) -> HRESULT {
+          if (then) then();
+          return S_OK;
+        }).Get());
+  if (FAILED(hr) && then) then();
+}
+
+void BlockYouTubeWorker(bool on) {
+  if (!g.wv) return;
+  if (!on) {
+    if (!noServiceWorkerScript.empty()) g.wv->RemoveScriptToExecuteOnDocumentCreated(noServiceWorkerScript.c_str());
+    noServiceWorkerScript.clear();
+    return;
+  }
+  if (!noServiceWorkerScript.empty()) return;
+  g.wv->AddScriptToExecuteOnDocumentCreated(
+      kNoServiceWorker,
+      Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([](HRESULT hr, LPCWSTR id) -> HRESULT {
+        if (SUCCEEDED(hr) && id) noServiceWorkerScript = id;
+        return S_OK;
+      }).Get());
+}
+
+#ifdef FLOAT_SELFTEST
+int SelfTestLightHomeReloads() { return lightHomeReloads; }
+#endif
 
 void BrowserInit() {
   // Black instead of a white flash while the first page loads.

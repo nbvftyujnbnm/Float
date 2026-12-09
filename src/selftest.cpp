@@ -25,6 +25,16 @@ bool g_failNextLightHome = false;
 bool g_lightHome404 = false;
 float g_vrDpr = 1;           // the VR test page's devicePixelRatio
 std::wstring g_vrKeyboard;   // what SteamVR's keyboard was asked for
+std::wstring g_swPage, g_swBefore, g_swCleared, g_swAfter;  // YouTube's service worker registrations
+int g_swReloads = 0;         // light-page reloads after a 404, before the navigation under test
+// The service worker registrations of the page's origin, into window.__swr (read in the next step).
+const wchar_t kSwList[] =
+    L"(()=>{window.__swr=null;if(!navigator.serviceWorker)return window.__swr=['no api'];"
+    L"navigator.serviceWorker.getRegistrations().then(r=>{window.__swr=r.map(x=>x.scope)},"
+    L"e=>{window.__swr=['error '+e]});return location.href})()";
+const wchar_t kLightHome[] = L"https://www.youtube.com/_float/home";
+const wchar_t kLightShown[] =
+    L"(()=>({pass:location.pathname==='/_float/home'&&!!document.getElementById('q'),title:document.title}))()";
 int g_failures = 0;
 std::wstring g_results;
 std::wstring g_aspectMsg;
@@ -661,7 +671,7 @@ void Step() {
 #else
       Record(L"vr_input", false, L"not built with FLOAT_VR", false);
       Record(L"vr_keyboard", false, L"not built with FLOAT_VR", false);
-      g_step = 29;
+      g_step = 29;  // on to YouTube's service worker
       Next(100);
 #endif
       return;
@@ -712,11 +722,64 @@ void Step() {
              Next(500);
            });
       return;
-    case 30:  // the update check, against the real GitHub releases (informational: network)
+    case 30:  // YouTube's service worker: as in a profile from before, YouTube's own page may register it
+      BlockYouTubeWorker(false);
+      Next(500);
+      return;
+    case 31:
+    case 37:
+      g.wv->Navigate(L"https://www.youtube.com/?float=off");
+      Next(12000);
+      return;
+    case 32:
+    case 38:
+      Eval(kSwList, [](const std::wstring& r) {
+        if (g_step == 32) g_swPage = r;
+        Next(1500);
+      });
+      return;
+    case 33:
+    case 39:
+      Eval(L"window.__swr", [](const std::wstring& r) {
+        (g_step == 33 ? g_swBefore : g_swAfter) = r;
+        g_swReloads = SelfTestLightHomeReloads();
+        g.wv->Navigate(kLightHome);
+        Next(6000);
+      });
+      return;
+    case 34:  // what that worker did to Float's light page (informational: YouTube decides)
+      Eval(kLightShown, [](const std::wstring& r) {
+        Record(L"youtube_worker_before", Passed(r),
+               L"registered " + g_swBefore + L" on " + g_swPage + L", light page reloaded after a 404: " +
+                   std::to_wstring(SelfTestLightHomeReloads() - g_swReloads) + L" | " + r,
+               false);
+        ClearYouTubeWorker([] { Next(300); });  // what Float does at every start
+      });
+      return;
+    case 35:  // the registrations right after clearing
+      Eval(kSwList, [](const std::wstring&) { Next(1000); });
+      return;
+    case 36:  // gone; and with Float's block, YouTube's page cannot register it again
+      Eval(L"window.__swr", [](const std::wstring& r) {
+        g_swCleared = r;
+        BlockYouTubeWorker(true);
+        Next(500);
+      });
+      return;
+    case 40:
+      Eval(kLightShown, [](const std::wstring& r) {
+        int reloads = SelfTestLightHomeReloads() - g_swReloads;
+        Record(L"youtube_no_worker", g_swCleared == L"[]" && g_swAfter == L"[]" && reloads == 0 && Passed(r),
+               L"after clearing " + g_swCleared + L", after YouTube's page again " + g_swAfter +
+                   L", light page reloaded after a 404: " + std::to_wstring(reloads) + L" | " + r);
+        Next(500);
+      });
+      return;
+    case 41:  // the update check, against the real GitHub releases (informational: network)
       UpdateCheckStart(0);
       Next(12000);
       return;
-    case 31: {
+    case 42: {
       const std::wstring& st = UpdateStatus();
       bool answered = st.rfind(L"none", 0) == 0 || st.rfind(L"newer", 0) == 0;
       Record(L"update_check", answered,
@@ -724,7 +787,7 @@ void Step() {
       Next(500);
       return;
     }
-    case 32:
+    case 43:
       Finish();
       return;
   }
@@ -1154,7 +1217,7 @@ void SelfTestStart() {
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
-  SetTimer(g.hwnd, kWatchdogTimer, 180000, nullptr);
+  SetTimer(g.hwnd, kWatchdogTimer, 240000, nullptr);
   g.wv->NavigateToString(LoadTextResource(IDR_TEST_HTML).c_str());
 }
 

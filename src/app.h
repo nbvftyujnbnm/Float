@@ -170,6 +170,10 @@ void BrowserInit();
 void BrowserShutdown();
 void Navigate(const std::wstring& input);  // URL, path or search words
 void NavigateHome();
+// YouTube's service worker: removed (with its caches, not cookies), then `then`
+// runs; and whether YouTube's pages may register it (no, except in a self-test).
+void ClearYouTubeWorker(void (*then)());
+void BlockYouTubeWorker(bool on);
 void GoBack();
 void GoForward();
 void Reload();
@@ -218,6 +222,7 @@ void SelfTestConfig();        // redirects ini/data into the test folder
 void SelfTestStart();
 void SelfTestOnNavigation();
 bool SelfTestLightHome404();
+int SelfTestLightHomeReloads();   // light pages reloaded after a 404 (browser.cpp)
 void SelfTestOnMessage(const std::wstring& msg);
 void SelfTestTimer(UINT id);
 extern int g_selftestExit;
