@@ -150,6 +150,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | 背面での解放（`TrimInBackground`） | PiP では、ほとんどの時間ユーザーは別の窓で作業し、Float はアクティブでない。別の窓が 15 秒以上アクティブなら、フィットしていない閲覧ページでもメモリ目標を LOW にして補助プロセスを解放する。Float をクリックすれば NORMAL に戻る |
 | フィット中の描画（`ThrottleInFit`） | 動画以外は隠れているのに、サイトの `requestAnimationFrame` ループ（コメント層、プレイヤー UI、広告）は毎フレーム描き続ける。フィットした文書ではそのコールバックを 1 秒に 1 回まとめて実行する。動画の再生はこれを使わず、プレイヤーはフレームが来ないバックグラウンドタブでも動くよう作られているので、再生は止まらない |
 | 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |
+| 画質の上限（`MaxVideoHeight`、既定 720） | `isTypeSupported` / `canPlayType` / `decodingInfo` の問い合わせのうち、上限より高い解像度を含むものに「非対応」と答え、サイトの自動画質を上限以下に留める。YouTube（視聴ページと埋め込み）では、それでも高い画質が流れたとき（`video` の `resize`）にプレイヤーの `setPlaybackQualityRange` で上限以下の最高画質に固定する |
 | 先読み上限（`BufferAhead`、既定 30 秒） | 同じ文書で動画への対応を確認できた MSE バッファに限り、設定秒数より先までバッファ済みの追加時に `QuotaExceededError` を返す。再試行時の挙動はプレイヤーに依存する |
 | YouTube のプレイヤーページ（`YouTubePlayer`） | YouTube の動画 URL は、視聴ページ（DOM 約 4,700 要素・JS ヒープ約 95 MB）ではなく、exe 内の `player.html` を `https://float.example/watch` として返し、その中の埋め込みプレイヤーで再生する（`WebResourceRequested` で応答し、外部には通信しない。https のページなので埋め込みに必要な参照元が付く。YouTube 自身のオリジン上に置くと、埋め込みはエラー 152 で再生を拒んだ）。CI のページだけの計測で合計 WS 211 → 80 MB、専有 138 → 32 MB。遷移は読み込み前に差し替え（`NavigationStarting`）、YouTube 内の画面遷移（`SourceChanged` で新しい文書でないもの）は `location.replace` で履歴ごと置き換える。埋め込み禁止（IFrame API の `onError` 101/150/152/153）は視聴ページへ切り替える |
 | 起動時 | 既定背景を黒にして白いフラッシュを防ぐ |
@@ -204,6 +205,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーだけのページで開く（4.4 参照） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
 | `BufferAhead` | 30 | 先読みの上限（秒、0 で無制限、最大 3600） |
+| `MaxVideoHeight` | 720 | 画質の上限（動画の高さ、0 で無制限） |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
 | `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |

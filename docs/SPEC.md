@@ -132,6 +132,7 @@ CI が各項目を自動で検証する（7 章）。
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
+| `MaxVideoHeight` | 720 | ページに「再生できる」と答える動画の高さの上限（縦長の動画は短い辺）。YouTube では超えた画質をプレイヤーの画質設定でも抑える。0 で無制限、最大 4320 |
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | `%s` が検索語 |
 | `BrowserArguments` | （空） | 追加の Chromium 引数。`--enable-features` / `--disable-features` は既定と合成し、同じ機能は後の指定が優先 |

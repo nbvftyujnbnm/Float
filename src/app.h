@@ -29,6 +29,7 @@ struct Config {
   bool strictTracking = true;       // tracking prevention: strict (fewer ad/tracker frames)
   int bufferAhead = 30;             // seconds of video ahead (0 = no limit)
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
+  int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
   bool trimInBackground = true;     // memory target LOW once another window has the focus for 15 s
@@ -88,6 +89,7 @@ struct App {
   int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
   int testYouTubePlayer = -1;  // --yt-player 0|1: optional YouTubePlayer override
   int testBrowse = -1;       // --browse-opt 0|1: optional YouTubeClean + BlockAds override
+  int testMaxHeight = -1;    // --max-height N: optional MaxVideoHeight override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif

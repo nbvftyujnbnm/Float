@@ -35,7 +35,8 @@ $all = @(
   @{ name = 'default+profile'; defaults = $true; profile = $true },
   @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },
   @{ name = 'default+browse0'; defaults = $true; browse = 0 },  # no YouTubeClean / BlockAds
-  @{ name = 'default+background'; defaults = $true; background = $true },  # page left alone in the background  # YouTube watch page instead of the player page  # where the page's main thread spends time
+  @{ name = 'default+background'; defaults = $true; background = $true },  # page left alone in the background
+  @{ name = 'default+maxh0'; defaults = $true; maxh = 0 },  # no MaxVideoHeight cap
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -47,7 +48,10 @@ $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $l
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
   # default: Float's player page (YouTubePlayer=1); default+watchpage: the watch page.
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+watchpage') }
+  # default+maxh0 (on request): no MaxVideoHeight cap; CI gets no video, so it shows nothing there.
+  $ytConfigs = @('base', 'default', 'default+watchpage')
+  if ($Configs -contains 'default+maxh0') { $ytConfigs += 'default+maxh0' }
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $ytConfigs }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
   # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
   $pageConfigs = @('base', 'default', 'default+browse0', 'default+background')
@@ -106,6 +110,7 @@ foreach ($s in $scenarios) {
     if ($c.profile) { $line += ' --profile' }
     if ($c.ContainsKey('ytplayer')) { $line += " --yt-player $($c.ytplayer)" }
     if ($c.ContainsKey('browse')) { $line += " --browse-opt $($c.browse)" }
+    if ($c.ContainsKey('maxh')) { $line += " --max-height $($c.maxh)" }
     if ($s.page) { $line += ' --page' }
     if ($c.background) { $line += ' --background' }
     $line += " `"$($s.url)`""

@@ -7,16 +7,20 @@
   const HWONLY = /*{{HWONLY}}*/false;  // HardwareDecodeOnly in Float.ini (set by browser.cpp)
   const TOP = window === window.top;
 
-  // ---- codec choice -------------------------------------------------------
+  // ---- codec choice and resolution cap -------------------------------------
   // Video sites stream VP9 or AV1 whenever the browser says it can play them.
   // Where the GPU has no decoder for those, the CPU decodes every frame: the
   // biggest cost of playback on a laptop. Float asks Chromium which of them
   // the GPU decodes (MediaCapabilities "powerEfficient") and tells the page
   // the others are unsupported, so the site sends H.264, which every laptop
   // GPU decodes. Until the answer is in (a few ms), they count as not
-  // hardware-decoded. Only the questions change: a file the page plays
-  // directly still plays whatever its codec.
-  if (HWONLY) {
+  // hardware-decoded.
+  // The same questions carry the size: a stream taller than MAXH is answered
+  // "unsupported" too, so the site's automatic quality stays at or below it
+  // (a small window needs no 1080p; decoding and buffers scale with pixels).
+  // Only the questions change: a file the page plays directly still plays.
+  const MAXH = /*{{MAXH}}*/0;  // MaxVideoHeight in Float.ini (set by browser.cpp)
+  if (HWONLY || MAXH > 0) {
     const hw = { av1: false, vp9: false };
     const MC = window.MediaCapabilities && MediaCapabilities.prototype;
     const decodingInfo = MC && MC.decodingInfo;
@@ -27,12 +31,17 @@
           .then((r) => { hw[key] = !!(r && r.supported && r.powerEfficient); }, () => {});
       } catch (_) { /* no MediaCapabilities: stay with H.264 */ }
     };
-    if (decodingInfo) {
+    if (HWONLY && decodingInfo) {
       probe('av1', 'video/mp4; codecs="av01.0.08M.08"');
       probe('vp9', 'video/webm; codecs="vp09.00.40.08"');
     }
+    // The shorter side counts (a portrait 1080x1920 video is "1080p").
+    const tooBig = (w, h) => MAXH > 0 && Math.min(w || h || 0, h || w || 0) > MAXH;
     const blocked = (t) => {
       if (typeof t !== 'string' || !/codecs\s*=/i.test(t)) return false;
+      if (tooBig(+(/\bwidth\s*=\s*(\d+)/i.exec(t) || [])[1], +(/\bheight\s*=\s*(\d+)/i.exec(t) || [])[1]))
+        return true;
+      if (!HWONLY) return false;
       if (/\bav01\b/i.test(t)) return !hw.av1;
       if (/\bvp0?9\b/i.test(t)) return !hw.vp9;
       return false;
@@ -51,10 +60,27 @@
     wrap(window.HTMLMediaElement && HTMLMediaElement.prototype, 'canPlayType', (o) =>
       function canPlayType(t) { return blocked(t) ? '' : o.call(this, t); });
     wrap(MC, 'decodingInfo', (o) => function decodingInfo(c) {
-      return blocked(c && c.video && c.video.contentType)
+      const v = c && c.video;
+      return v && (blocked(v.contentType) || tooBig(v.width, v.height))
         ? Promise.resolve({ configuration: c, supported: false, smooth: false, powerEfficient: false })
         : o.call(this, c);
     });
+
+    // YouTube (watch page and embed): if the player still picks a taller
+    // stream, its own quality setting caps it at the best level <= MAXH.
+    if (MAXH > 0 && /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+      const LEVELS = { hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480,
+        medium: 360, small: 240, tiny: 144 };
+      const cap = (e) => {
+        const v = e.target;
+        if (!(v instanceof HTMLVideoElement) || !tooBig(v.videoWidth, v.videoHeight)) return;
+        const p = v.closest('.html5-video-player');
+        if (!p || typeof p.getAvailableQualityLevels !== 'function') return;
+        const q = p.getAvailableQualityLevels().find((l) => LEVELS[l] && LEVELS[l] <= MAXH);
+        try { if (q) p.setPlaybackQualityRange(q, q); } catch (_) { /* player API changed */ }
+      };
+      document.addEventListener('resize', cap, true);  // the stream's size changed
+    }
   }
 
   // ---- YouTube browsing pages (YouTubeClean) ---------------------------------

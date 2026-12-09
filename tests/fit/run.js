@@ -210,6 +210,29 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('codec: hw-only keeps VP8, Opus and other queries', h.vp8 && h.opus && hwInfo, h);
   await ctx2.close();
 
+  // 8b. MaxVideoHeight: streams taller than the cap are "unsupported", others untouched
+  const ctx2b = await browser.newContext({ viewport: { width: 640, height: 360 } });
+  await ctx2b.addInitScript(STUB);
+  await ctx2b.addInitScript(FLOAT_JS.replace('/*{{MAXH}}*/0', '720'));
+  const p2b = await ctx2b.newPage();
+  await p2b.goto('http://127.0.0.1:8801/selftest.html'); await sleep(300);
+  const cap = await p2b.evaluate(async () => {
+    const ts = (t) => MediaSource.isTypeSupported(t);
+    const di = async (w, h) => (await navigator.mediaCapabilities.decodingInfo({ type: 'media-source',
+      video: { contentType: 'video/webm; codecs="vp8"', width: w, height: h, bitrate: 1e6, framerate: 30 } })).supported;
+    return {
+      h1080: ts('video/webm; codecs="vp8"; width=1920; height=1080'),
+      h720: ts('video/webm; codecs="vp8"; width=1280; height=720'),
+      portrait1080: ts('video/webm; codecs="vp8"; width=1080; height=1920'),
+      portrait720: ts('video/webm; codecs="vp8"; width=720; height=1280'),
+      plain: ts('video/webm; codecs="vp8"'),
+      di1080: await di(1920, 1080), di720: await di(1280, 720),
+    };
+  });
+  check('cap: 1080p hidden (MSE and MediaCapabilities), 720p and plain queries kept',
+    !cap.h1080 && cap.h720 && !cap.portrait1080 && cap.portrait720 && cap.plain && !cap.di1080 && cap.di720, cap);
+  await ctx2b.close();
+
   // 10. ThrottleInFit: hidden page's animation frames run about once a second while fitted
   for (const throttle of [false, true]) {
     const c4 = await browser.newContext();

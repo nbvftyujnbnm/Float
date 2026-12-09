@@ -821,6 +821,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"hw_decode_only\": " + (g.cfg.hwDecodeOnly ? L"true" : L"false") +
       L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
       L",\n  \"buffer_ahead_s\": " + std::to_wstring(g.cfg.bufferAhead) +
+      L",\n  \"max_video_height\": " + std::to_wstring(g.cfg.maxVideoHeight) +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
       L",\n  \"fitted_samples\": " + std::to_wstring(fittedSamples) +
@@ -956,11 +957,13 @@ void SelfTestConfig() {
       g.cfg.blockAds = false;
       g.cfg.trimInBackground = false;
       g.cfg.trimAfterLoad = false;
+      g.cfg.maxVideoHeight = 0;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;
     if (g.testYouTubePlayer >= 0) g.cfg.youtubePlayer = g.testYouTubePlayer != 0;
     if (g.testBrowse >= 0) g.cfg.youtubeClean = g.cfg.blockAds = g.testBrowse != 0;
+    if (g.testMaxHeight >= 0) g.cfg.maxVideoHeight = std::min(g.testMaxHeight, 4320);
     g.cfg.browserArgs = g.testArgs;
   }
 }
