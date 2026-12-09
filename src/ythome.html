@@ -105,7 +105,10 @@ button:hover{border-color:#4ea1ff}
   // takes the few kinds it knows, skipping ads and Shorts.
   const SKIP = new Set(['adSlotRenderer', 'searchPyvRenderer', 'promotedVideoRenderer', 'promotedSparklesWebRenderer',
     'displayAdRenderer', 'inFeedAdLayoutRenderer', 'reelShelfRenderer', 'reelItemRenderer', 'shortsLockupViewModel',
-    'gridShelfViewModel', 'richShelfRenderer', 'frameworkUpdates', 'responseContext']);
+    'gridShelfViewModel', 'richShelfRenderer', 'frameworkUpdates', 'responseContext',
+    // Around the list, not in it: a channel's header holds a continuation for its
+    // "about" panel, which must not be taken for the list's.
+    'header', 'engagementPanels', 'topbar', 'metadata', 'microformat', 'sidebar']);
   const text = (x) => !x ? '' : typeof x === 'string' ? x : x.simpleText ?? x.content ??
     (x.runs ? x.runs.map((r) => r.text).join('') : '');
   const find = (o, key, depth = 0) => {  // first value under `key` anywhere below o
@@ -158,7 +161,8 @@ button:hover{border-color:#4ea1ff}
           by: text(v.shortBylineText) || text(v.longBylineText), ch: channelPath(find(v.shortBylineText, 'browseEndpoint')),
           len: `${text(v.videoCountShortText) || text(v.videoCount) || v.videoCount || ''} 本`, meta: '' };
       else if (k === 'continuationItemRenderer') {
-        state.next = find(v, 'continuationCommand')?.token || state.next;
+        // The list's own continuation is its last item; the first one met wins.
+        state.next ||= find(v, 'continuationCommand')?.token || '';
         continue;
       } else { collect(v, out, state); continue; }
       const key = item && (item.list || item.id);

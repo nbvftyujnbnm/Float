@@ -433,13 +433,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       const u = r.request().url();
       if (u.includes('/_float/home')) return r.fulfill({ contentType: 'text/html', body: LIGHT });
       const b = r.request().postData() ? JSON.parse(r.request().postData()) : {};
-      calls.push([u.split('/youtubei/v1/')[1]?.split('?')[0], b.url || b.browseId, b.params || '']);
+      calls.push([u.split('/youtubei/v1/')[1]?.split('?')[0], b.url || b.browseId, b.params || ''].concat(b.continuation ? [b.continuation] : []));
       if (u.includes('/navigation/resolve_url'))
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ endpoint: { browseEndpoint: { browseId: UCID } } }) });
       const top = { metadata: { channelMetadataRenderer: { title: 'Channel One' } }, contents: { twoColumnBrowseResultsRenderer: {
         tabs: [tab('featured', 'ホーム', 'P0'), tab('videos', '動画', 'P1'), tab('shorts', 'ショート', 'P2'), tab('streams', 'ライブ', 'P3')] } } };
+      // As YouTube answers: the grid's continuation, and one for the "about" panel in the header.
       const grid = { contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [
-        { richItemRenderer: { content: vr('eeeeeeeeeee', b.params === 'P3' ? 'stream' : 'upload') } }] } } } }] } } };
+        { richItemRenderer: { content: vr('eeeeeeeeeee', b.params === 'P3' ? 'stream' : 'upload') } },
+        { continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: 'GRID' } } } }] } } } }] } },
+        header: { pageHeaderRenderer: { content: { attribution: { showEngagementPanelEndpoint: { engagementPanel: {
+          continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: 'ABOUT' } } } } } } } } } };
+      const page2 = { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [
+        { richItemRenderer: { content: vr('fffffffffff', 'older') } }] } }] };
+      if (b.continuation) return r.fulfill({ contentType: 'application/json', body: JSON.stringify(b.continuation === 'GRID' ? page2 : { about: 1 }) });
       return r.fulfill({ contentType: 'application/json', body: JSON.stringify(b.params ? grid : top) });
     });
     await c8.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 404, body: '' }));
@@ -457,6 +464,11 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('light channel: only video tabs offered', JSON.stringify(r4.tabs) === JSON.stringify([
       ['動画', '/_float/home?ch=%2F%40ch&tab=videos', 'on'], ['ライブ', '/_float/home?ch=%2F%40ch&tab=streams', '']]), r4.tabs);
     check('light channel: own name not repeated on its videos', r4.by === '1万 回視聴 · 1 日前', r4.by);
+    await p9.click('#more button');
+    await p9.waitForFunction(() => document.querySelectorAll('[data-float-item]').length === 2, null, { timeout: 5000 }).catch(() => {});
+    const more2 = await p9.evaluate(() => [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent).join());
+    check('light channel: more continues the list, not the header', more2 === 'upload,older' &&
+      calls.some((c) => c[0] === 'browse' && c[3] === 'GRID') && !JSON.stringify(calls).includes('ABOUT'), { more2, calls });
     await p9.goto('https://www.youtube.com/_float/home?ch=%2F%40ch&tab=streams');
     await p9.waitForSelector('[data-float-item]', { timeout: 5000 }).catch(() => {});
     const r5 = await p9.evaluate(() => [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent).join());
