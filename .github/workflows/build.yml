@@ -120,15 +120,7 @@ jobs:
           cmake --build build --config MinSizeRel
       - name: Test video (VP9 + Opus, 1280x720, 60 s)
         shell: pwsh
-        run: |
-          python -m pip install --quiet imageio-ffmpeg
-          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
-          & $ff -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30 `
-                -f lavfi -i sine=frequency=440:sample_rate=48000 -t 60 `
-                -c:v libvpx-vp9 -b:v 1500k -deadline realtime -cpu-used 8 -row-mt 1 `
-                -c:a libopus -b:a 96k tests/memory/media.webm
-          if ($LASTEXITCODE) { throw "ffmpeg failed: $LASTEXITCODE" }
-          Get-Item tests/memory/media.webm | Select-Object Name, Length
+        run: pwsh tests/memory/media.ps1
       - name: Measure
         shell: pwsh
         run: |
@@ -146,8 +138,8 @@ jobs:
           $d = 'float-dev-x64'
           New-Item -ItemType Directory -Force "$d/tests/memory" | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, README.md $d
-          Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/README-dev.txt $d
-          Copy-Item tests/memory/media.html, tests/memory/media.webm "$d/tests/memory"
+          Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/long.cmd, tests/memory/dev/README-dev.txt $d
+          Copy-Item tests/memory/media.html, tests/memory/mse.html, tests/memory/media*.webm "$d/tests/memory"
           Copy-Item tests/budget.json "$d/tests"
           # Windows PowerShell 5.1 reads a .ps1 without BOM in the ANSI code page
           $ps = Get-Content tests/memory/run.ps1 -Raw -Encoding utf8
@@ -172,6 +164,7 @@ jobs:
             memtest-out/results.*
             memtest-out/*/memtest.json
             memtest-out/*/memtest.png
+            memtest-out/*/series.csv
 
   mingw:
     name: MinGW-w64 cross build (Linux)

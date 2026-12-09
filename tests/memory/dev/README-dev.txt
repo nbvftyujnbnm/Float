@@ -18,6 +18,18 @@ Float 開発版（計測機能付き）
 一部だけ計測する例（コマンドプロンプトで）：
     bench.cmd -Configs default
 
+■ 再生を続けたときのメモリ（long.cmd）
+
+1 本の動画を再生し続け、10 秒ごとにメモリを記録します。最初の 1 分（Float がメモリを
+整理し終わるまで）より後にどれだけ増えたかを、プロセスの種類（画面描画・GPU・
+ブラウザー本体など）ごとに表にします。
+
+    long.cmd                    YouTube（Big Buck Bunny）を 9 分
+    long.cmd 30 "URL"           URL の動画を 30 分（増えるのに気づいた動画で）
+
+終わるとメモ帳で results-long\results.md が開きます。results-long フォルダーの中の
+series.csv（10 秒ごとの全記録）も一緒に共有してもらえると、原因を絞り込めます。
+
 ■ 注意
 
 - 計測ごとに新しい空のプロファイルで起動するので、普段の Float の設定・ログイン状態には触れません。
@@ -31,7 +43,9 @@ Float 開発版（計測機能付き）
 
     Float.exe                 計測機能付きのビルド（x64）
     bench.cmd                 計測の実行
+    long.cmd                  再生を続けたときのメモリの計測
     tests\memory\run.ps1      計測スクリプト（CI と同じもの）
     tests\memory\media.html   ローカル動画のページ
-    tests\memory\media.webm   テスト動画（VP9 + Opus、1280x720、60 秒）
+    tests\memory\mse.html     同じ動画を動画サイトと同じ方式（MSE）で再生するページ
+    tests\memory\media*.webm  テスト動画（VP9 + Opus、1280x720、60 秒。映像だけ・音声だけも）
     tests\budget.json         仕様の性能予算（docs/SPEC.md 3 章）

@@ -56,6 +56,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testProfile = true;
     } else if (a == L"--strict") {
       g.testStrict = true;
+    } else if (a == L"--trim" && i + 1 < argc) {
+      g.testTrim = _wtoi(argv[++i]);
+    } else if (a == L"--minutes" && i + 1 < argc) {
+      g.testMinutes = _wtoi(argv[++i]);
 #endif
     } else if (!a.empty()) {
       if (!g.startUrl.empty()) g.startUrl += L' ';

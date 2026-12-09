@@ -101,6 +101,8 @@ struct App {
   int testYouTubeHome = -1;  // --yt-home 0|1: optional YouTubeHome override
   int testMaxHeight = -1;    // --max-height N: optional MaxVideoHeight override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
+  int testTrim = -1;         // --trim 0|1: optional TrimInFit + TrimInBackground + TrimAfterLoad override
+  int testMinutes = 0;       // --minutes N: a long --memtest run, one sample every 10 s for N minutes
   std::wstring testArgs;     // --browser-args
 #endif
 };
