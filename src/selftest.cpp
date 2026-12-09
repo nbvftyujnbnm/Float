@@ -1273,6 +1273,7 @@ void SelfTestConfig() {
     if (g.testBrowse >= 0) g.cfg.youtubeClean = g.cfg.blockAds = g.testBrowse != 0;
     if (g.testYouTubeHome >= 0) g.cfg.youtubeHome = g.testYouTubeHome != 0;
     if (g.testMaxHeight >= 0) g.cfg.maxVideoHeight = std::min(g.testMaxHeight, 4320);
+    if (g.testHwDecode >= 0) g.cfg.hwDecodeOnly = g.testHwDecode != 0;
     if (g.testMediaBuffer >= 0) g.cfg.mediaBufferMb = std::min(g.testMediaBuffer, 1024);
     if (g.testTrim >= 0) g.cfg.trimInFit = g.cfg.trimInBackground = g.cfg.trimAfterLoad = g.testTrim != 0;
     g.cfg.browserArgs = g.testArgs;

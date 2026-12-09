@@ -58,7 +58,8 @@ $plan = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localC
 # (needs media-v.webm / media-a.webm, made by CI next to media.webm).
 $mse = Join-Path (Split-Path -Parent $Media) 'mse.html'
 if ((Test-Path $mse) -and (Test-Path (Join-Path (Split-Path -Parent $Media) 'media-v.webm'))) {
-  $plan += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = $localConfigs; args = '--allow-file-access-from-files' }
+  # HardwareDecodeOnly off: without a GPU (CI) the page would be told VP9 is not supported.
+  $plan += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = $localConfigs; args = '--allow-file-access-from-files'; hw = 0 }
 }
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
@@ -185,6 +186,7 @@ foreach ($s in $plan) {
     if ($c.ContainsKey('ythome')) { $line += " --yt-home $($c.ythome)" }
     if ($c.ContainsKey('trim')) { $line += " --trim $($c.trim)" }
     if ($c.ContainsKey('mediabuf')) { $line += " --media-buffer $($c.mediabuf)" }
+    if ($s.ContainsKey('hw')) { $line += " --hw-decode $($s.hw)" }
     if ($Minutes -gt 0) { $line += " --minutes $Minutes" }
     if ($s.page) { $line += ' --page' }
     if ($c.background) { $line += ' --background' }

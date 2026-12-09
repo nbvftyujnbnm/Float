@@ -56,6 +56,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testProfile = true;
     } else if (a == L"--strict") {
       g.testStrict = true;
+    } else if (a == L"--hw-decode" && i + 1 < argc) {
+      g.testHwDecode = _wtoi(argv[++i]);
     } else if (a == L"--media-buffer" && i + 1 < argc) {
       g.testMediaBuffer = _wtoi(argv[++i]);
     } else if (a == L"--trim" && i + 1 < argc) {
