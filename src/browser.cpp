@@ -175,7 +175,9 @@ void OnWebMessage(const std::wstring& m) {
   if (m.compare(0, prefix.size(), prefix) != 0) return;
   const auto status = m.substr(prefix.size());
   if (status == L"fit:1") {
-    if (!g.fitShown) OnFitShown(true);
+    // A replacement player can report fit again under the same request.
+    // Let it finish loading, then trim the working set for the new player.
+    OnFitShown(true);
   } else if (status == L"fit:0") {
     activeFitRequest = 0;
     g.fit = false;

@@ -111,7 +111,7 @@ CI が各項目を自動で検証する（7 章）。
 | `FullscreenToMonitor` | 0 | サイトの全画面をモニター全体にする |
 | `DevTools` | 0 | F12 で DevTools |
 | `MemorySaver` | 1 | 補助プロセスをまとめる起動引数（5 章）を使う |
-| `TrimInFit` | 1 | フィットして 5 秒後に WebView2 のメモリ目標を LOW にし、使われないページを手放す |
+| `TrimInFit` | 1 | フィットから 5 秒後に WebView2 のメモリ目標を LOW にする。フィット対象が切り替わったときも 5 秒後に再適用する |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
@@ -159,7 +159,7 @@ CI が各項目を自動で検証する（7 章）。
 | MinGW-w64 cross build | Linux からのクロスビルド | ビルド失敗 |
 | Video-fit script | 2 章の fit 検証 | テスト失敗 |
 | Self-test | Windows 実機の WebView2 で 2 章の self 検証 | テスト失敗 |
-| Playback memory benchmark | 3 章の計測。結果表と予算の判定をジョブのサマリーに出す | ローカル動画の再生・採取失敗、必須予算の超過 |
+| Playback memory benchmark | 3 章の計測。結果表と予算の判定をジョブのサマリーに出す。計測機能付きの開発版（`float-dev-x64`）を作り、Windows PowerShell 5.1 で動くことを確かめる | ローカル動画の再生・採取失敗、必須予算の超過、開発版の計測の失敗 |
 
 レビューでは加えて次を確認する（プルリクエストのテンプレートにチェック欄がある）。
 

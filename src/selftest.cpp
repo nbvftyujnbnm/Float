@@ -417,7 +417,29 @@ void Step() {
              Next(100);
            });
       return;
-    case 9: {
+    case 9:
+      SetFit(true);
+      Next(6500);
+      return;
+    case 10:
+      Record(L"initial_trim", g.fitShown && g.trimNow && g.memLow, L"");
+      RunScript(L"(()=>{const old=document.querySelector('video');const v=document.createElement('video');"
+                L"v.muted=true;v.srcObject=old.srcObject;old.replaceWith(v);v.play().catch(()=>{});})()");
+      Next(2500);
+      return;
+    case 11:
+      Eval(L"document.querySelector('video').hasAttribute('data-float-target')",
+           [](const std::wstring& r) {
+             Record(L"replacement_resets_trim", r == L"true" && g.fitShown && !g.trimNow && !g.memLow, r);
+             Next(5000);
+           });
+      return;
+    case 12:
+      Record(L"replacement_trims_again", g.fitShown && g.trimNow && g.memLow, L"");
+      SetFit(false);
+      Next(100);
+      return;
+    case 13: {
       struct { const wchar_t* in; const wchar_t* out; } cases[] = {
           {L"https://www.youtube.com/watch?v=x", L"https://www.youtube.com/watch?v=x"},
           {L"  twitch.tv/foo ", L"https://twitch.tv/foo"},
@@ -450,7 +472,7 @@ void Step() {
       Next(1500);
       return;
     }
-    case 10:
+    case 14:
       Eval(L"(()=>{const n=document.querySelectorAll('nav a').length;"
            L"return {pass:n>=3&&!!document.getElementById('q'),links:n}})()",
            [](const std::wstring& r) {
@@ -460,7 +482,7 @@ void Step() {
              Next(500);
            });
       return;
-    case 11:
+    case 15:
       Finish();
       return;
   }
