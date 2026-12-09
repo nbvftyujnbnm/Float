@@ -358,7 +358,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   {
     const LIGHT = fs.readFileSync(path.join(ROOT, 'src/ythome.html'), 'utf8');
     const vr = (id, title) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: title }] },
-      ownerText: { runs: [{ text: 'ch' }] }, lengthText: { simpleText: '3:21' },
+      ownerText: { runs: [{ text: 'ch', navigationEndpoint: { browseEndpoint: { browseId: 'UC0123456789012345678901',
+        canonicalBaseUrl: '/@ch' } } }] }, lengthText: { simpleText: '3:21' },
       shortViewCountText: { simpleText: '1万 回視聴' }, publishedTimeText: { simpleText: '1 日前' } } });
     const lockup = (id, title) => ({ lockupViewModel: { contentId: id, contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
       contentImage: { thumbnailViewModel: { overlays: [{ thumbnailBottomOverlayViewModel: { badges: [
@@ -396,8 +397,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     await p7.goto('https://www.youtube.com/_float/home?q=lofi+hip+hop');
     await p7.waitForSelector('[data-float-item]', { timeout: 5000 }).catch(() => {});
     const items = () => p7.evaluate(() => [...document.querySelectorAll('[data-float-item]')].map((a) =>
-      [a.getAttribute('href'), a.querySelector('h3').textContent, a.querySelector('.t span')?.textContent || '',
-       a.querySelector('.m').textContent]));
+      [a.querySelector('a').getAttribute('href'), a.querySelector('h3').textContent, a.querySelector('.t span')?.textContent || '',
+       a.querySelector('.m').textContent, a.querySelector('.m a')?.getAttribute('href') || '']));
     const r1 = await items();
     check('light: query sent to the search API', bodies[0] && bodies[0].query === 'lofi hip hop' &&
       bodies[0].context.client.clientName === 'WEB', bodies[0]);
@@ -406,13 +407,14 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
         'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/watch?v=ccccccccccc&list=PLxyz123']), r1);
     check('light: duration and metadata shown', r1[0] && r1[0][2] === '3:21' && r1[0][3] === 'ch · 1万 回視聴 · 1 日前' &&
       r1[1][2] === '10:00' && r1[1][3] === 'ch2 · 5 回視聴 · 2 日前', r1);
+    check('light: channel name links to the channel in the light page', r1[0] && r1[0][4] === '/_float/home?ch=%2F%40ch', r1);
     await p7.click('#more button');
     await p7.waitForFunction(() => document.querySelectorAll('[data-float-item]').length === 4, null, { timeout: 5000 }).catch(() => {});
     const r2 = await items();
     check('light: more loads the continuation', bodies[1] && bodies[1].continuation === 'TOKEN1' && r2.length === 4 &&
       r2[3][1] === 'four', { bodies, r2 });
     // A click is remembered for "recent" (the navigation itself goes to youtube.com/watch).
-    await p7.evaluate(() => { document.querySelector('[data-float-item]').click(); });
+    await p7.evaluate(() => { document.querySelector('[data-float-item] a').click(); });
     await p7.waitForLoadState();
     const p8 = await c7.newPage();
     await p8.goto('https://www.youtube.com/_float/home');
@@ -420,6 +422,46 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       items: [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent) }));
     check('light: signed out home shows recent videos', r3.tabs.join() === '最近見た' && r3.items.join() === 'one', r3);
     await c7.close();
+
+    // A channel: resolved to its id, its tabs offered, the videos tab listed.
+    const calls = [];
+    const UCID = 'UC0123456789012345678901';
+    const tab = (key, title, params) => ({ tabRenderer: { title, endpoint: { browseEndpoint: { browseId: UCID, params },
+      commandMetadata: { webCommandMetadata: { url: `/@ch/${key}` } } } } });
+    const c8 = await browser.newContext();
+    await c8.route('https://www.youtube.com/**', async (r) => {
+      const u = r.request().url();
+      if (u.includes('/_float/home')) return r.fulfill({ contentType: 'text/html', body: LIGHT });
+      const b = r.request().postData() ? JSON.parse(r.request().postData()) : {};
+      calls.push([u.split('/youtubei/v1/')[1]?.split('?')[0], b.url || b.browseId, b.params || '']);
+      if (u.includes('/navigation/resolve_url'))
+        return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ endpoint: { browseEndpoint: { browseId: UCID } } }) });
+      const top = { metadata: { channelMetadataRenderer: { title: 'Channel One' } }, contents: { twoColumnBrowseResultsRenderer: {
+        tabs: [tab('featured', 'ホーム', 'P0'), tab('videos', '動画', 'P1'), tab('shorts', 'ショート', 'P2'), tab('streams', 'ライブ', 'P3')] } } };
+      const grid = { contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { richGridRenderer: { contents: [
+        { richItemRenderer: { content: vr('eeeeeeeeeee', b.params === 'P3' ? 'stream' : 'upload') } }] } } } }] } } };
+      return r.fulfill({ contentType: 'application/json', body: JSON.stringify(b.params ? grid : top) });
+    });
+    await c8.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 404, body: '' }));
+    await c8.addInitScript(STUB);
+    const p9 = await c8.newPage();
+    await p9.goto('https://www.youtube.com/_float/home?ch=/@ch');
+    await p9.waitForSelector('[data-float-item]', { timeout: 5000 }).catch(() => {});
+    const r4 = await p9.evaluate(() => ({ name: document.querySelector('h2.ch')?.textContent, title: document.title,
+      tabs: [...document.querySelectorAll('#tabs a')].map((a) => [a.textContent, a.getAttribute('href'), a.className]),
+      items: [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent),
+      by: document.querySelector('[data-float-item] .m')?.textContent }));
+    check('light channel: resolved, named, videos tab listed', r4.name === 'Channel One' && r4.items.join() === 'upload' &&
+      JSON.stringify(calls.slice(0, 3)) === JSON.stringify([['navigation/resolve_url', 'https://www.youtube.com/@ch', ''],
+        ['browse', UCID, ''], ['browse', UCID, 'P1']]), { r4, calls });
+    check('light channel: only video tabs offered', JSON.stringify(r4.tabs) === JSON.stringify([
+      ['動画', '/_float/home?ch=%2F%40ch&tab=videos', 'on'], ['ライブ', '/_float/home?ch=%2F%40ch&tab=streams', '']]), r4.tabs);
+    check('light channel: own name not repeated on its videos', r4.by === '1万 回視聴 · 1 日前', r4.by);
+    await p9.goto('https://www.youtube.com/_float/home?ch=%2F%40ch&tab=streams');
+    await p9.waitForSelector('[data-float-item]', { timeout: 5000 }).catch(() => {});
+    const r5 = await p9.evaluate(() => [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent).join());
+    check('light channel: streams tab', r5 === 'stream', r5);
+    await c8.close();
   }
 
   await browser.close();

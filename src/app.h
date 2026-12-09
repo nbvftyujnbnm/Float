@@ -168,7 +168,7 @@ std::wstring PlayerUrl(const YouTubeRef& r);
 std::wstring WatchUrl(const YouTubeRef& r);
 extern const wchar_t kLightPrefix[];  // https://www.youtube.com/_float/
 bool IsLightUrl(const std::wstring& url);
-// YouTube's home, search results or subscriptions -> Float's light page; else "".
+// YouTube's home, search results, subscriptions or a channel -> Float's light page; else "".
 std::wstring LightUrl(const std::wstring& url);
 std::wstring Trim(const std::wstring& s);
 std::wstring NormalizeInput(const std::wstring& input, const std::wstring& searchUrl);

@@ -345,7 +345,30 @@ std::wstring LightUrl(const std::wstring& url) {
       if (c == L'&' || c == L'#' || c <= L' ') return home;
     return q.empty() ? home : home + L"?q=" + q;
   }
-  return L"";
+  // Channels: /@handle, /channel/UC…, /c/name, /user/name, then an optional
+  // tab the light page shows (videos, streams, playlists; featured = videos).
+  size_t a = path.find(L'/', 1);
+  std::wstring first = path.substr(1, a == std::wstring::npos ? std::wstring::npos : a - 1);
+  std::wstring base, tab;
+  if (first.size() > 1 && first[0] == L'@') {
+    base = L"/" + first;
+  } else if (first == L"channel" || first == L"c" || first == L"user") {
+    if (a == std::wstring::npos) return L"";
+    size_t b = path.find(L'/', a + 1);
+    std::wstring name = path.substr(a + 1, b == std::wstring::npos ? std::wstring::npos : b - a - 1);
+    if (name.empty() || (first == L"channel" && (name.size() != 24 || !StartsWithI(name, L"UC"))))
+      return L"";
+    base = L"/" + first + L"/" + name;
+    a = b;
+  } else {
+    return L"";
+  }
+  for (wchar_t c : base)  // goes into a query: nothing that would end or change it
+    if (c == L'&' || c == L'+' || c == L'?' || c == L'#' || c <= L' ') return L"";
+  std::wstring sub = a == std::wstring::npos ? L"" : path.substr(a);
+  if (sub == L"/videos" || sub == L"/streams" || sub == L"/playlists") tab = sub.substr(1);
+  else if (!sub.empty() && sub != L"/" && sub != L"/featured") return L"";  // shorts, community, about…
+  return home + L"?ch=" + base + (tab.empty() ? L"" : L"&tab=" + tab);
 }
 
 std::wstring WatchUrl(const YouTubeRef& r) {

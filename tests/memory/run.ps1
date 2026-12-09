@@ -59,6 +59,7 @@ if ($Online) {
   $pageConfigs = @('base', 'default', 'default+ythome0', 'default+background')
   $scenarios += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
   $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
+  $scenarios += @{ name = 'yt-channel'; url = 'https://www.youtube.com/@LofiGirl/videos'; configs = @('base', 'default'); page = $true }
 }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
