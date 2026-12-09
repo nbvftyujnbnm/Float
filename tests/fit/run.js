@@ -403,7 +403,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       bodies[0].context.client.clientName === 'WEB', bodies[0]);
     check('light: videos, lockups and playlists listed once; no ads or Shorts',
       JSON.stringify(r1.map((x) => x[0])) === JSON.stringify(['https://www.youtube.com/watch?v=aaaaaaaaaaa',
-        'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/playlist?list=PLxyz123']), r1);
+        'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/watch?v=ccccccccccc&list=PLxyz123']), r1);
     check('light: duration and metadata shown', r1[0] && r1[0][2] === '3:21' && r1[0][3] === 'ch · 1万 回視聴 · 1 日前' &&
       r1[1][2] === '10:00' && r1[1][3] === 'ch2 · 5 回視聴 · 2 日前', r1);
     await p7.click('#more button');

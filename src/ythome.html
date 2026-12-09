@@ -159,8 +159,10 @@ button:hover{border-color:#4ea1ff}
     const a = document.createElement('a');
     a.className = 'v';
     a.dataset.floatItem = '';
-    a.href = item.list ? `https://www.youtube.com/playlist?list=${item.list}`
-                       : `https://www.youtube.com/watch?v=${item.id}`;
+    // A playlist starts at its first video (mixes, RD…, play only that video in
+    // the player page); without one, YouTube's playlist URL.
+    a.href = !item.id ? `https://www.youtube.com/playlist?list=${item.list}`
+           : `https://www.youtube.com/watch?v=${item.id}${item.list ? `&list=${item.list}` : ''}`;
     const t = document.createElement('div');
     t.className = 't';
     if (item.id) {
