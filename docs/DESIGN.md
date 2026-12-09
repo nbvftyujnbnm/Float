@@ -166,7 +166,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | `MemorySaver` | 1 | WebView2 の補助プロセスをまとめて省メモリ（4.4 参照） |
 | `TrimInFit` | 1 | フィット中は隠れたページ部分のメモリを手放す |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
-| `StrictTracking` | 0 | トラッキング防止を「厳格」にする（広告・計測用の読み込みが減る） |
+| `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
 | `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |
 | `[Sites]` | YouTube ほか | メニューとスタートページに出すサイト（`名前=URL`） |

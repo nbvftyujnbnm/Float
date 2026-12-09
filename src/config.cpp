@@ -102,7 +102,7 @@ void ConfigInit() {
   c.memorySaver = ReadInt(L"MemorySaver", 1) != 0;
   c.trimInFit = ReadInt(L"TrimInFit", 1) != 0;
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", 1) != 0;
-  c.strictTracking = ReadInt(L"StrictTracking", 0) != 0;
+  c.strictTracking = ReadInt(L"StrictTracking", 1) != 0;
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
