@@ -67,7 +67,7 @@ CI が各項目を自動で検証する（7 章）。
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
 | F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
 | F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |
-| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL は、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く | self（youtube_urls, youtube_light_page）、fit（light） |
+| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL は、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く。YouTube の Service Worker は使わない：起動時に www.youtube.com の Service Worker とそのキャッシュを消し（Cookie は残すのでログインは保たれる）、YouTube のページに登録させない（YouTube の 404 が軽量ページの代わりに出る原因になるため）。それでも軽量ページが 404 で終わったら、キャッシュを使わずに 1 回だけ読み直す | self（youtube_urls, youtube_light_page, youtube_no_worker）、fit（light） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
 ### 2.5 更新の確認

@@ -77,7 +77,7 @@ jobs:
           $dir = Join-Path $env:GITHUB_WORKSPACE 'selftest-out'
           $p = Start-Process build\MinSizeRel\Float.exe -ArgumentList '--selftest', "`"$dir`"" -PassThru
           $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'self-test timed out' }
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw 'self-test timed out' }
           Get-Content (Join-Path $dir 'selftest.json')
           exit $p.ExitCode
       - name: Screenshots as PNG (also printed as base64 for log-only viewers)
