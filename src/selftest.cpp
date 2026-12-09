@@ -512,13 +512,35 @@ void Step() {
           ok = false;
           d += L"player page -> " + WatchUrl(back);
         }
+        struct { const wchar_t* in; const wchar_t* out; } light[] = {
+            {L"https://www.youtube.com/", L"https://www.youtube.com/_float/home"},
+            {L"https://youtube.com", L"https://www.youtube.com/_float/home"},
+            {L"https://www.youtube.com/results?search_query=lofi+hip+hop&sp=x",
+             L"https://www.youtube.com/_float/home?q=lofi+hip+hop"},
+            {L"https://m.youtube.com/results?search_query=%E3%81%82", L"https://www.youtube.com/_float/home?q=%E3%81%82"},
+            {L"https://www.youtube.com/feed/subscriptions", L"https://www.youtube.com/_float/home?tab=subs"},
+            {L"https://www.youtube.com/?float=off", L""},
+            {L"https://www.youtube.com/results?search_query=a&float=off", L""},
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ", L""},
+            {L"https://www.youtube.com/@channel", L""},
+            {L"https://example.com/", L""},
+        };
+        for (auto& c : light) {
+          std::wstring got = LightUrl(c.in);
+          if (got != c.out) {
+            ok = false;
+            d += std::wstring(L"light ") + c.in + L" -> " + got + L"; ";
+          }
+        }
         Record(L"youtube_urls", ok, d);
       }
       Record(L"shortcut_map", KeyToCommand(VK_F11, false) == IDM_FIT &&
                                   KeyToCommand(VK_F5, false) == IDM_RELOAD &&
                                   KeyToCommand(VK_F11, true) == IDM_NONE,
              L"");
+      g.cfg.youtubeHome = false;  // the built-in start page; the light page is tested below
       NavigateHome();
+      g.cfg.youtubeHome = true;
       Next(1500);
       return;
     }
@@ -548,7 +570,26 @@ void Step() {
              Next(500);
            });
       return;
-    case 17:
+    case 17:  // YouTube's search opens Float's light page, which lists results from YouTube's API
+      Navigate(L"https://www.youtube.com/results?search_query=lofi+hip+hop");
+      Next(8000);
+      return;
+    case 18:
+      Eval(L"(()=>{const n=document.querySelectorAll('[data-float-item]').length;"
+           L"return {pass:location.href==='https://www.youtube.com/_float/home?q=lofi+hip+hop'&&"
+           L"!!document.getElementById('list'),items:n,href:location.href,title:document.title,"
+           L"note:(document.querySelector('.note')||{}).textContent||''}})()",
+           [](const std::wstring& r) {
+             Record(L"youtube_light_page", Passed(r), r);
+             // Needs YouTube's API to answer this machine: not a build failure if it does not.
+             Record(L"youtube_light_results", r.find(L"\"items\":0") == std::wstring::npos &&
+                                                 r.find(L"\"items\":") != std::wstring::npos, r, false);
+             ScreenShot(L"07-youtube-light", nullptr);
+             Preview(L"07-youtube-light");
+             Next(500);
+           });
+      return;
+    case 19:
       Finish();
       return;
   }
@@ -632,11 +673,13 @@ const wchar_t kPageJs[] =
     L"ads:document.querySelectorAll(ad).length,adsShown:[...document.querySelectorAll(ad)].filter(shown).length,"
     L"shorts:[...document.querySelectorAll('ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]')].filter(shown).length,"
     L"requests:performance.getEntriesByType('resource').length,"
+    L"floatItems:document.querySelectorAll('[data-float-item]').length,"
+    L"note:((document.querySelector('.note')||{}).textContent||'').slice(0,80),"
     L"hovered:window.__mtHovered||0}})()";
 
 // The center of the n-th thumbnail in view (YouTube), for a mouse hover.
 const wchar_t kThumbJs[] =
-    L"(n=>{const t=[...document.querySelectorAll('ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail')]"
+    L"(n=>{const t=[...document.querySelectorAll('ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail,[data-float-item] .t')]"
     L".map(e=>{const r=e.getBoundingClientRect(),l=Math.max(r.left,0),t=Math.max(r.top,0);"
     L"return {left:l,top:t,width:Math.min(r.right,innerWidth)-l,height:Math.min(r.bottom,innerHeight)-t}})"
     L".filter(r=>r.width>40&&r.height>30);if(!t.length)return '';"
@@ -953,6 +996,7 @@ void SelfTestConfig() {
       g.cfg.trimInFit = g.testMemLow;
       g.cfg.throttleInFit = false;
       g.cfg.youtubePlayer = false;
+      g.cfg.youtubeHome = false;
       g.cfg.youtubeClean = false;
       g.cfg.blockAds = false;
       g.cfg.trimInBackground = false;
@@ -963,6 +1007,7 @@ void SelfTestConfig() {
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;
     if (g.testYouTubePlayer >= 0) g.cfg.youtubePlayer = g.testYouTubePlayer != 0;
     if (g.testBrowse >= 0) g.cfg.youtubeClean = g.cfg.blockAds = g.testBrowse != 0;
+    if (g.testYouTubeHome >= 0) g.cfg.youtubeHome = g.testYouTubeHome != 0;
     if (g.testMaxHeight >= 0) g.cfg.maxVideoHeight = std::min(g.testMaxHeight, 4320);
     g.cfg.browserArgs = g.testArgs;
   }

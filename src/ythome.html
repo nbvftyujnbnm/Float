@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<!-- Float's light YouTube home and search (https://www.youtube.com/_float/home[?q=…][&tab=…]).
+     Served by browser.cpp from this resource in place of YouTube's own home and
+     results pages: a search box and a plain list, without YouTube's app (its
+     scripts, previews, ads and Shorts). On YouTube's origin, so the page asks
+     YouTube's own API (youtubei/v1) with the user's sign-in for feeds.
+     Videos open in Float's player page (the host redirects /watch). -->
+<html lang="ja"><head><meta charset="utf-8"><title>YouTube - Float</title>
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#0f0f0f;color:#e8e8e8;font:13px/1.45 "Segoe UI","Yu Gothic UI","Meiryo UI",sans-serif}
+header{position:sticky;top:0;z-index:1;display:flex;gap:8px;align-items:center;padding:8px 10px;background:#0f0f0fee}
+header a.logo{color:#fff;font-weight:600;text-decoration:none;white-space:nowrap}
+header a.logo b{color:#ff4e45}
+form{flex:1;min-width:0}
+input{width:100%;padding:6px 12px;border-radius:999px;border:1px solid #333;background:#1b1b1b;color:#fff;font:inherit;outline:none}
+input:focus{border-color:#4ea1ff}
+nav{display:flex;gap:6px;padding:0 10px 6px;flex-wrap:wrap}
+nav a{padding:3px 11px;border-radius:999px;background:#222;color:#ddd;text-decoration:none;font-size:12px}
+nav a.on{background:#eee;color:#111}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px 10px;padding:6px 10px 16px}
+a.v{display:block;color:inherit;text-decoration:none;min-width:0}
+a.v:focus{outline:2px solid #4ea1ff;outline-offset:2px;border-radius:8px}
+.t{position:relative;aspect-ratio:16/9;background:#222;border-radius:8px;overflow:hidden}
+.t img{width:100%;height:100%;object-fit:cover;display:block}
+.t span{position:absolute;right:4px;bottom:4px;padding:0 4px;border-radius:4px;background:#000c;color:#fff;font-size:11px}
+.t span.live{background:#c00}
+h3{margin:6px 0 2px;font-size:13px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+p.m{margin:0;color:#aaa;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note{grid-column:1/-1;color:#aaa;text-align:center;padding:24px 8px}
+.note a,footer a{color:#4ea1ff}
+footer{text-align:center;padding:0 10px 18px}
+button{padding:6px 18px;border-radius:999px;border:1px solid #333;background:#1d1d1d;color:#eee;font:inherit;cursor:pointer}
+button:hover{border-color:#4ea1ff}
+</style></head><body>
+<header><a class="logo" href="/_float/home">Float <b>YouTube</b></a>
+<form id="f"><input id="q" placeholder="検索 / URL を貼り付けて Enter" autocomplete="off"></form></header>
+<nav id="tabs"></nav>
+<main id="list"></main>
+<footer id="more"></footer>
+<script>
+'use strict';
+(() => {
+  const params = new URLSearchParams(location.search);
+  const query = (params.get('q') || '').trim();
+  const $ = (id) => document.getElementById(id);
+  const list = $('list'), more = $('more'), box = $('q');
+  box.value = query;
+  if (!query) box.autofocus = true;
+  const site = (path) => `https://www.youtube.com${path}${path.includes('?') ? '&' : '?'}float=off`;
+
+  // ---- search box: words search, a URL opens as it is ------------------------
+  $('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const s = box.value.trim();
+    if (!s) return;
+    if (/^https?:\/\//i.test(s)) location.href = s;
+    else if (!/\s/.test(s) && /^[\w-]+(\.[\w-]+)+(\/|$)/.test(s)) location.href = 'https://' + s;
+    else location.assign('/_float/home?q=' + encodeURIComponent(s));
+  });
+
+  // ---- recently opened (this page's own list, on this machine) ---------------
+  const RECENT = 'float.recent';
+  const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; } };
+  const remember = (item) => {
+    const r = recent().filter((x) => x.id !== item.id);
+    r.unshift(item);
+    try { localStorage.setItem(RECENT, JSON.stringify(r.slice(0, 60))); } catch { /* storage full or off */ }
+  };
+
+  // ---- YouTube's API (what youtube.com's own app calls) ----------------------
+  const SAPISID = (document.cookie.match(/(?:^|;\s*)SAPISID=([^;]+)/) ||
+                   document.cookie.match(/(?:^|;\s*)__Secure-3PAPISID=([^;]+)/) || [])[1];
+  const signedIn = !!SAPISID;
+  async function headers() {
+    const h = { 'Content-Type': 'application/json', 'X-Youtube-Client-Name': '1',
+                'X-Youtube-Client-Version': VERSION, 'X-Origin': location.origin };
+    if (!SAPISID) return h;
+    const ts = Math.floor(Date.now() / 1000);
+    const d = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${SAPISID} ${location.origin}`));
+    const hex = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    h.Authorization = `SAPISIDHASH ${ts}_${hex}`;
+    h['X-Goog-AuthUser'] = '0';
+    return h;
+  }
+  const VERSION = '2.20261201.01.00';
+  const HL = (navigator.language || 'ja').split('-')[0];
+  async function api(endpoint, body) {
+    const r = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
+      method: 'POST', credentials: 'same-origin', headers: await headers(),
+      body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: VERSION, hl: HL } }, ...body }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+
+  // ---- the answer: every video / playlist in it, whatever the layout ---------
+  // YouTube changes its renderers often, so this walks the whole tree and
+  // takes the few kinds it knows, skipping ads and Shorts.
+  const SKIP = new Set(['adSlotRenderer', 'searchPyvRenderer', 'promotedVideoRenderer', 'promotedSparklesWebRenderer',
+    'displayAdRenderer', 'inFeedAdLayoutRenderer', 'reelShelfRenderer', 'reelItemRenderer', 'shortsLockupViewModel',
+    'gridShelfViewModel', 'richShelfRenderer', 'frameworkUpdates', 'responseContext']);
+  const text = (x) => !x ? '' : typeof x === 'string' ? x : x.simpleText ?? x.content ??
+    (x.runs ? x.runs.map((r) => r.text).join('') : '');
+  const find = (o, key, depth = 0) => {  // first value under `key` anywhere below o
+    if (!o || typeof o !== 'object' || depth > 12) return undefined;
+    if (key in o) return o[key];
+    for (const v of Object.values(o)) { const f = find(v, key, depth + 1); if (f !== undefined) return f; }
+    return undefined;
+  };
+  function fromRenderer(v) {
+    if (!/^[\w-]{11}$/.test(v.videoId || '')) return null;
+    const over = (v.thumbnailOverlays || []).map((o) => o.thumbnailOverlayTimeStatusRenderer).find(Boolean);
+    const live = over?.style === 'LIVE' || (v.badges || []).some((b) => b.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW');
+    return { id: v.videoId, title: text(v.title) || text(v.headline),
+      by: text(v.ownerText) || text(v.longBylineText) || text(v.shortBylineText),
+      len: live ? 'ライブ' : text(v.lengthText) || text(over?.text),
+      meta: [text(v.shortViewCountText) || text(v.viewCountText), text(v.publishedTimeText)].filter(Boolean).join(' · '),
+      live };
+  }
+  function fromLockup(v) {
+    const m = v.metadata?.lockupMetadataViewModel;
+    const rows = (find(m, 'metadataRows') || []).map((r) => (r.metadataParts || []).map((p) => text(p.text)).filter(Boolean).join(' · '));
+    const badge = text(find(v.contentImage, 'thumbnailBadgeViewModel')?.text);
+    const type = v.contentType || '';
+    if (type.includes('PLAYLIST')) {
+      const first = find(v, 'watchEndpoint')?.videoId;
+      return /^[\w-]{2,64}$/.test(v.contentId || '') ? { list: v.contentId, id: first, title: text(m?.title),
+        by: rows[0] || '', len: badge, meta: rows.slice(1).join(' · ') } : null;
+    }
+    if (!/^[\w-]{11}$/.test(v.contentId || '') || type.includes('SHORT')) return null;
+    return { id: v.contentId, title: text(m?.title), by: rows[0] || '', len: badge,
+      meta: rows.slice(1).join(' · '), live: /live|ライブ/i.test(badge) };
+  }
+  function collect(node, out, state) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const n of node) collect(n, out, state); return; }
+    for (const [k, v] of Object.entries(node)) {
+      if (SKIP.has(k)) continue;
+      let item = null;
+      if (k === 'videoRenderer' || k === 'gridVideoRenderer' || k === 'compactVideoRenderer') item = fromRenderer(v);
+      else if (k === 'lockupViewModel') item = fromLockup(v);
+      else if (k === 'playlistRenderer' && /^[\w-]{2,64}$/.test(v.playlistId || ''))
+        item = { list: v.playlistId, id: find(v, 'watchEndpoint')?.videoId, title: text(v.title),
+          by: text(v.shortBylineText) || text(v.longBylineText), len: `${text(v.videoCount) || v.videoCount || ''} 本`, meta: '' };
+      else if (k === 'continuationItemRenderer') {
+        state.next = find(v, 'continuationCommand')?.token || state.next;
+        continue;
+      } else { collect(v, out, state); continue; }
+      const key = item && (item.list || item.id);
+      if (item && item.title && !state.seen.has(key)) { state.seen.add(key); out.push(item); }
+    }
+  }
+
+  // ---- the list ---------------------------------------------------------------
+  function card(item) {
+    const a = document.createElement('a');
+    a.className = 'v';
+    a.dataset.floatItem = '';
+    a.href = item.list ? `https://www.youtube.com/playlist?list=${item.list}`
+                       : `https://www.youtube.com/watch?v=${item.id}`;
+    const t = document.createElement('div');
+    t.className = 't';
+    if (item.id) {
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = '';
+      img.src = `https://i.ytimg.com/vi/${item.id}/mqdefault.jpg`;
+      t.append(img);
+    }
+    if (item.len) {
+      const s = document.createElement('span');
+      s.textContent = item.len;
+      if (item.live) s.className = 'live';
+      t.append(s);
+    }
+    const h = document.createElement('h3');
+    h.textContent = item.title;
+    h.title = item.title;
+    const m = document.createElement('p');
+    m.className = 'm';
+    m.textContent = [item.by, item.meta].filter(Boolean).join(' · ');
+    a.append(t, h, m);
+    a.addEventListener('click', () => remember(item));
+    return a;
+  }
+  function note(html) {
+    const d = document.createElement('div');
+    d.className = 'note';
+    d.innerHTML = html;
+    list.append(d);
+  }
+  const state = { seen: new Set(), next: '' };
+  function show(answer) {
+    const items = [];
+    state.next = '';
+    collect(answer, items, state);
+    list.append(...items.map(card));
+    more.textContent = '';
+    if (state.next) {
+      const b = document.createElement('button');
+      b.textContent = 'もっと見る';
+      b.addEventListener('click', () => load({ continuation: state.next }, b));
+      more.append(b);
+    }
+    return items.length;
+  }
+
+  // ---- what to show -------------------------------------------------------------
+  const TABS = signedIn
+    ? [['home', 'ホーム', 'FEwhat_to_watch'], ['subs', '登録チャンネル', 'FEsubscriptions'], ['recent', '最近見た']]
+    : [['recent', '最近見た']];
+  const tab = query ? 'search' : (TABS.find((t) => t[0] === params.get('tab')) || TABS[0])[0];
+  if (!query) {
+    for (const [id, label] of TABS) {
+      const a = document.createElement('a');
+      a.href = `/_float/home?tab=${id}`;
+      a.textContent = label;
+      if (id === tab) a.className = 'on';
+      $('tabs').append(a);
+    }
+  }
+  const endpoint = tab === 'search' ? 'search' : 'browse';
+  async function load(body, button) {
+    if (button) button.disabled = true;
+    try {
+      const n = show(await api(endpoint, body));
+      if (!n && !list.childElementCount) note('見つかりませんでした。');
+      document.title = (query || TABS.find((t) => t[0] === tab)?.[1] || 'YouTube') + ' - Float';
+    } catch (e) {
+      if (button) button.disabled = false;
+      note(`読み込めませんでした（${String(e.message || e).replace(/[<>&]/g, '')}）。<a href="${
+        site(query ? '/results?search_query=' + encodeURIComponent(query) : '/')}">YouTube のページで開く</a>`);
+    }
+  }
+  if (tab === 'search') load({ query });
+  else if (tab === 'recent') {
+    const r = recent();
+    list.append(...r.map(card));
+    if (!r.length) note('ここには Float で開いた動画が並びます。上の欄で検索してください。');
+    document.title = '最近見た - Float';
+  } else load({ browseId: TABS.find((t) => t[0] === tab)[2] });
+
+  const foot = document.createElement('p');
+  foot.innerHTML = `<a href="${site(query ? '/results?search_query=' + encodeURIComponent(query) : '/')}">YouTube のページで開く</a>` +
+    (signedIn ? '' : ` · <a href="https://accounts.google.com/ServiceLogin?service=youtube&continue=${
+      encodeURIComponent('https://www.youtube.com/_float/home')}">ログイン</a>`);
+  document.body.append(Object.assign(document.createElement('footer'), { innerHTML: foot.outerHTML }));
+})();
+</script></body></html>

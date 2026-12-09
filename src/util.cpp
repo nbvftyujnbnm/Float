@@ -309,6 +309,45 @@ std::wstring PlayerUrl(const YouTubeRef& r) {
   return std::wstring(kPlayerPrefix) + L"watch" + RefQuery(r, true);
 }
 
+// Float's light YouTube home and search page. On YouTube's origin, so that it
+// can call YouTube's API with the user's sign-in; "_float" is no YouTube path
+// (custom channel URLs cannot start with "_").
+const wchar_t kLightPrefix[] = L"https://www.youtube.com/_float/";
+
+bool IsLightUrl(const std::wstring& url) {
+  return StartsWithI(url, kLightPrefix);
+}
+
+std::wstring LightUrl(const std::wstring& url) {
+  std::wstring u = Trim(url);
+  size_t scheme = u.find(L"://");
+  if (scheme == std::wstring::npos) return L"";
+  std::wstring proto = Lower(u.substr(0, scheme));
+  if (proto != L"https" && proto != L"http") return L"";
+  size_t hostEnd = u.find_first_of(L"/?#", scheme + 3);
+  std::wstring host = Lower(u.substr(scheme + 3, hostEnd == std::wstring::npos ? std::wstring::npos
+                                                                              : hostEnd - scheme - 3));
+  if (host != L"youtube.com" && host != L"www.youtube.com" && host != L"m.youtube.com") return L"";
+  std::wstring rest = hostEnd == std::wstring::npos ? L"/" : u.substr(hostEnd);
+  size_t hash = rest.find(L'#');
+  if (hash != std::wstring::npos) rest.resize(hash);
+  size_t qm = rest.find(L'?');
+  std::wstring path = qm == std::wstring::npos ? rest : rest.substr(0, qm);
+  std::wstring query = qm == std::wstring::npos ? L"" : rest.substr(qm + 1);
+  if (QueryValue(query, L"float") == L"off") return L"";  // "YouTube のページで開く"
+  std::wstring home = std::wstring(kLightPrefix) + L"home";
+  if (path.empty() || path == L"/") return home;
+  if (path == L"/feed/subscriptions") return home + L"?tab=subs";
+  if (path == L"/results" || path == L"/search") {
+    std::wstring q = QueryValue(query, L"search_query");
+    if (q.empty()) q = QueryValue(query, L"q");
+    for (wchar_t c : q)  // already URL-encoded: keep it, but nothing that ends the query
+      if (c == L'&' || c == L'#' || c <= L' ') return home;
+    return q.empty() ? home : home + L"?q=" + q;
+  }
+  return L"";
+}
+
 std::wstring WatchUrl(const YouTubeRef& r) {
   if (r.id.empty()) return L"https://www.youtube.com/playlist?list=" + r.list;
   return L"https://www.youtube.com/watch" + RefQuery(r, true);

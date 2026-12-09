@@ -4,6 +4,7 @@
 #define IDR_FLOAT_JS   101
 #define IDR_HOME_HTML  102
 #define IDR_PLAYER_HTML 104
+#define IDR_YTHOME_HTML 105
 #ifdef FLOAT_SELFTEST
 #define IDR_TEST_HTML  103
 #endif

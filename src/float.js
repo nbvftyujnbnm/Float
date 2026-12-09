@@ -90,7 +90,7 @@
   // stopped only for the page's scripts: :hover styles and clicks still work.
   const YTCLEAN = /*{{YTCLEAN}}*/false;
   if (YTCLEAN && TOP && /(^|\.)youtube\.com$/.test(location.hostname) &&
-      !location.pathname.startsWith('/embed/')) {
+      !location.pathname.startsWith('/embed/') && !location.pathname.startsWith('/_float/')) {
     const HIDE = [
       'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer', 'ytd-display-ad-renderer',
       'ytd-promoted-video-renderer', 'ytd-promoted-sparkles-web-renderer', 'ytd-banner-promo-renderer',

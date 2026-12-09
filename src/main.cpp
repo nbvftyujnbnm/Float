@@ -42,6 +42,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testYouTubePlayer = _wtoi(argv[++i]);
     } else if (a == L"--browse-opt" && i + 1 < argc) {
       g.testBrowse = _wtoi(argv[++i]);
+    } else if (a == L"--yt-home" && i + 1 < argc) {
+      g.testYouTubeHome = _wtoi(argv[++i]);
     } else if (a == L"--max-height" && i + 1 < argc) {
       g.testMaxHeight = _wtoi(argv[++i]);
     } else if (a == L"--background") {

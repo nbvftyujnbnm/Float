@@ -212,13 +212,21 @@ ComPtr<ICoreWebView2WebResourceResponse> EmptyResponse() {
   return r;
 }
 
-ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri) {
+// Float's own pages: the player (float.example/watch) and the light YouTube
+// home (www.youtube.com/_float/home). Anything else under their prefixes: 404.
+ComPtr<ICoreWebView2WebResourceResponse> PageResponse(const std::wstring& uri) {
   ComPtr<ICoreWebView2WebResourceResponse> r;
   if (!g.env) return r;
-  bool page = StartsWithI(uri, (std::wstring(kPlayerPrefix) + L"watch?").c_str());
+  auto is = [&](const wchar_t* prefix, const wchar_t* page) {
+    std::wstring p = std::wstring(prefix) + page;
+    return StartsWithI(uri, p.c_str()) && (uri.size() == p.size() || uri[p.size()] == L'?' || uri[p.size()] == L'#');
+  };
+  int res = is(kPlayerPrefix, L"watch") ? IDR_PLAYER_HTML
+          : is(kLightPrefix, L"home")   ? IDR_YTHOME_HTML : 0;
+  bool page = res != 0;
   std::string body;
   if (page) {
-    std::wstring html = LoadTextResource(IDR_PLAYER_HTML);
+    std::wstring html = LoadTextResource(res);
     int n = WideCharToMultiByte(CP_UTF8, 0, html.c_str(), (int)html.size(), nullptr, 0, nullptr, nullptr);
     body.resize(n);
     WideCharToMultiByte(CP_UTF8, 0, html.c_str(), (int)html.size(), &body[0], n, nullptr, nullptr);
@@ -366,6 +374,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   // The player page is served from the exe; nothing for its path goes out.
   // Blocked ad / tracking requests (BlockAds) are answered here too.
   AddRequestFilter((std::wstring(kPlayerPrefix) + L"*").c_str());
+  if (g.cfg.youtubeHome) AddRequestFilter((std::wstring(kLightPrefix) + L"*").c_str());
   if (g.cfg.blockAds)
     for (const wchar_t* p : kBlocked) AddRequestFilter(p);
   g.wv->add_WebResourceRequested(
@@ -374,7 +383,8 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             ComPtr<ICoreWebView2WebResourceRequest> req;
             CoStr uri;
             if (FAILED(a->get_Request(req.Put())) || !req || FAILED(req->get_Uri(uri.Put()))) return S_OK;
-            auto resp = IsPlayerUrl(uri.Get()) ? PlayerResponse(uri.Get()) : EmptyResponse();
+            auto resp = IsPlayerUrl(uri.Get()) || IsLightUrl(uri.Get()) ? PageResponse(uri.Get())
+                                                                         : EmptyResponse();
             if (resp) a->put_Response(resp.Get());
             return S_OK;
           }).Get(), &t);
@@ -392,6 +402,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
               COREWEBVIEW2_NAVIGATION_KIND kind;
               if (SUCCEEDED(a3->get_NavigationKind(&kind)) &&
                   kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD) return S_OK;
+            }
+            // YouTube's home and search: Float's light page instead.
+            std::wstring light = g.cfg.youtubeHome ? LightUrl(u) : L"";
+            if (!light.empty()) {
+              a->put_Cancel(TRUE);
+              QueueNavigation(light);
+              return S_OK;
             }
             YouTubeRef ref;
             if (!WantsPlayer(u, &ref)) return S_OK;
@@ -674,6 +691,7 @@ void NavigateHome() {
   if (!g.wv) return;
   SetFit(false);  // the start page has no video
   if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
+  else if (g.cfg.youtubeHome) g.wv->Navigate((std::wstring(kLightPrefix) + L"home").c_str());
   else g.wv->NavigateToString(HomeHtml().c_str());
 }
 

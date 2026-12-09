@@ -353,6 +353,75 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     await c6.close();
   }
 
+  // 12. Float's light YouTube page (ythome.html): lists what YouTube's API answers,
+  //     old and new renderers alike, without ads or Shorts; more on request.
+  {
+    const LIGHT = fs.readFileSync(path.join(ROOT, 'src/ythome.html'), 'utf8');
+    const vr = (id, title) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: title }] },
+      ownerText: { runs: [{ text: 'ch' }] }, lengthText: { simpleText: '3:21' },
+      shortViewCountText: { simpleText: '1万 回視聴' }, publishedTimeText: { simpleText: '1 日前' } } });
+    const lockup = (id, title) => ({ lockupViewModel: { contentId: id, contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+      contentImage: { thumbnailViewModel: { overlays: [{ thumbnailBottomOverlayViewModel: { badges: [
+        { thumbnailBadgeViewModel: { text: '10:00' } }] } }] } },
+      metadata: { lockupMetadataViewModel: { title: { content: title }, metadata: { contentMetadataViewModel: {
+        metadataRows: [{ metadataParts: [{ text: { content: 'ch2' } }] },
+                       { metadataParts: [{ text: { content: '5 回視聴' } }, { text: { content: '2 日前' } }] }] } } } } } });
+    const first = { contents: { twoColumnSearchResultsRenderer: { primaryContents: { sectionListRenderer: { contents: [
+      { itemSectionRenderer: { contents: [
+        { adSlotRenderer: { videoRenderer: { videoId: 'adadadadada', title: { simpleText: 'AD' } } } },
+        vr('aaaaaaaaaaa', 'one'), lockup('bbbbbbbbbbb', 'two'),
+        { reelShelfRenderer: { items: [vr('shortshorts', 'short')] } },
+        { playlistRenderer: { playlistId: 'PLxyz123', title: { simpleText: 'list' }, videoCount: '12',
+          navigationEndpoint: { watchEndpoint: { videoId: 'ccccccccccc' } } } },
+        vr('aaaaaaaaaaa', 'one again') ] } },
+      { continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: 'TOKEN1' } } } } ] } } } } };
+    const second = { onResponseReceivedCommands: [{ appendContinuationItemsAction: { continuationItems: [
+      { itemSectionRenderer: { contents: [vr('ddddddddddd', 'four')] } }] } }] };
+    const bodies = [];
+    const c7 = await browser.newContext();
+    await c7.route('https://www.youtube.com/**', async (r) => {
+      const u = r.request().url();
+      if (u.includes('/youtubei/v1/search')) {
+        const b = JSON.parse(r.request().postData());
+        bodies.push(b);
+        return r.fulfill({ contentType: 'application/json', body: JSON.stringify(b.continuation ? second : first) });
+      }
+      if (u.includes('/_float/home')) return r.fulfill({ contentType: 'text/html', body: LIGHT });
+      return r.fulfill({ contentType: 'text/html', body: 'real youtube' });
+    });
+    await c7.route('https://i.ytimg.com/**', (r) => r.fulfill({ status: 404, body: '' }));
+    await c7.addInitScript(STUB);
+    await c7.addInitScript(FLOAT_JS.replace('/*{{YTCLEAN}}*/false', 'true'));
+    const p7 = await c7.newPage();
+    await p7.goto('https://www.youtube.com/_float/home?q=lofi+hip+hop');
+    await p7.waitForSelector('[data-float-item]', { timeout: 5000 }).catch(() => {});
+    const items = () => p7.evaluate(() => [...document.querySelectorAll('[data-float-item]')].map((a) =>
+      [a.getAttribute('href'), a.querySelector('h3').textContent, a.querySelector('.t span')?.textContent || '',
+       a.querySelector('.m').textContent]));
+    const r1 = await items();
+    check('light: query sent to the search API', bodies[0] && bodies[0].query === 'lofi hip hop' &&
+      bodies[0].context.client.clientName === 'WEB', bodies[0]);
+    check('light: videos, lockups and playlists listed once; no ads or Shorts',
+      JSON.stringify(r1.map((x) => x[0])) === JSON.stringify(['https://www.youtube.com/watch?v=aaaaaaaaaaa',
+        'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/playlist?list=PLxyz123']), r1);
+    check('light: duration and metadata shown', r1[0] && r1[0][2] === '3:21' && r1[0][3] === 'ch · 1万 回視聴 · 1 日前' &&
+      r1[1][2] === '10:00' && r1[1][3] === 'ch2 · 5 回視聴 · 2 日前', r1);
+    await p7.click('#more button');
+    await p7.waitForFunction(() => document.querySelectorAll('[data-float-item]').length === 4, null, { timeout: 5000 }).catch(() => {});
+    const r2 = await items();
+    check('light: more loads the continuation', bodies[1] && bodies[1].continuation === 'TOKEN1' && r2.length === 4 &&
+      r2[3][1] === 'four', { bodies, r2 });
+    // A click is remembered for "recent" (the navigation itself goes to youtube.com/watch).
+    await p7.evaluate(() => { document.querySelector('[data-float-item]').click(); });
+    await p7.waitForLoadState();
+    const p8 = await c7.newPage();
+    await p8.goto('https://www.youtube.com/_float/home');
+    const r3 = await p8.evaluate(() => ({ tabs: [...document.querySelectorAll('#tabs a')].map((a) => a.textContent),
+      items: [...document.querySelectorAll('[data-float-item] h3')].map((h) => h.textContent) }));
+    check('light: signed out home shows recent videos', r3.tabs.join() === '最近見た' && r3.items.join() === 'one', r3);
+    await c7.close();
+  }
+
   await browser.close();
   servers.forEach((s) => s.close());
   let fail = 0;
