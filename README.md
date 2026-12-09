@@ -143,7 +143,9 @@ GitHub Actions が push のたびに上記すべてを実行し、ビルド済�
 Artifacts の `float-dev-x64` は、再生中のメモリを計測する機能を入れたビルドです。
 展開して `bench.cmd` を実行すると、CI と同じ計測（ローカル動画・YouTube・ニコニコ動画）を
 その PC で行い、`results\results.md` に結果の表を出します（約 10 分）。
-GPU のある実機と CI（GPU なし）の比較に使います。詳しくは同梱の `README-dev.txt`。
+GPU のある実機と CI（GPU なし）の比較に使います。`long.cmd` は 1 本の動画を再生し続け、
+メモリが時間とともにどう増えるかを 10 秒ごとに記録します（`long.cmd 30 "URL"` で好きな動画を 30 分）。
+詳しくは同梱の `README-dev.txt`。
 
 ## ライセンスについて
 
