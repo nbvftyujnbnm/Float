@@ -33,12 +33,12 @@ $all = @(
   @{ name = 'ref:no-gpu';       args = '--disable-gpu' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$online = @('base', 'saver', 'saver+low-end', 'saver+low-end+mem-low')
+$youtubeConfigs = @('base', 'saver', 'saver+low-end', 'saver+low-end+mem-low')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $all.name })
 if ($Online) {
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $online }
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $youtubeConfigs }
 }
 
 $rows = @()
