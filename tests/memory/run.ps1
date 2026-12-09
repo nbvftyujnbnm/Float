@@ -47,6 +47,8 @@ if ($Online) {
   # YouTube embed 93 MB / Niconico embed 84 MB working set (watch pages 181 / 243).
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+throttle0') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
+  # Player-only page (ROADMAP 1-4): same video without the watch page around it.
+  $scenarios += @{ name = 'niconico-embed'; url = 'https://embed.nicovideo.jp/watch/sm9'; configs = @('default') }
 }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
