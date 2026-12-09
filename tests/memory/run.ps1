@@ -26,10 +26,10 @@ $all = @(
   @{ name = 'base' },
   @{ name = 'saver'; saver = $true },
   @{ name = 'default'; defaults = $true },
-  @{ name = 'default+ahead30'; defaults = $true; ahead = 30 },
+  @{ name = 'default+ahead0'; defaults = $true; ahead = 0 },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'default', 'default+ahead30')
+$siteConfigs = @('base', 'default', 'default+ahead0')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
@@ -73,6 +73,7 @@ foreach ($s in $scenarios) {
     $types = ($j.last.processes | ForEach-Object { '{0} {1}' -f $_.type, $_.ws_mb }) -join ', '
     $row = [pscustomobject]@{
       scenario = $s.name; config = $c.name; playing = $j.playing; ahead = $j.buffer_ahead_s
+      samples = $j.samples; fitted_samples = $j.fitted_samples; low_memory_samples = $j.low_memory_samples
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       dropped_pct = if ($j.playback.frames -gt 0) { [math]::Round(100.0 * $j.playback.dropped / $j.playback.frames, 2) } else { $null }
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
@@ -96,10 +97,10 @@ if ($machine) {
          "GPU: $($machine.gpus -join ' / '), $($machine.dpi) DPI"
   $md += ''
 }
-$md += @('| scenario | config | playing | BufferAhead (s) | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
-        '|---|---|---|---|---|---|---|---|---|---|')
+$md += @('| scenario | config | playing | BufferAhead (s) | samples fitted / LOW / total | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
+        '|---|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in $rows) {
-  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ahead) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
+  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ahead) | $($r.fitted_samples) / $($r.low_memory_samples) / $($r.samples) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
 }
 $md += ''
 $md += '<details><summary>per-process working set (last sample) and command line</summary>'

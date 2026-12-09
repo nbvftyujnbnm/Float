@@ -92,6 +92,23 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('inline layout conflict: restores the page and reports failure',
     !s.fitAttr && s.header === 'visible' && s.msgs.includes('1:fit:0') && !s.msgs.includes('1:fit:1'), s);
 
+  const setVideoWidth = (width) => page.evaluate(width => {
+    document.querySelector('video').style.setProperty('width', width, 'important');
+  }, width);
+  await setVideoWidth('');
+  await fit();
+  await setVideoWidth('300px');
+  await sleep(1300);
+  await setVideoWidth('');
+  s = await page.evaluate(fitState);
+  check('fit: tolerates a short layout change', s.fitAttr && full(s), s);
+  await sleep(1200);
+  await setVideoWidth('300px');
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-float-fit'),
+    null, {timeout: 5500});
+  s = await page.evaluate(fitState);
+  check('fit: persistent layout conflict restores the page', !s.fitAttr && s.header === 'visible', s);
+
   // 2. cross-origin iframe holding the video
   await page.goto('http://127.0.0.1:8801/parent.html'); await sleep(1200);
   await fit(); await sleep(1500);
@@ -116,6 +133,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => __float.fit(false)); await sleep(300);
   const childLeft = await frame.evaluate(() => document.documentElement.hasAttribute('data-float-fit'));
   check('iframe: unfit propagates', !childLeft, childLeft);
+
+  await page.goto('http://127.0.0.1:8801/parent.html');
+  await page.evaluate(() => {
+    const child = document.querySelector('iframe');
+    child.setAttribute('sandbox', '');
+    child.srcdoc = '<!doctype html><p>Sandboxed player</p>';
+    window.__msgs = [];
+  });
+  await fit();
+  await page.waitForFunction(() => window.__msgs.includes('1:fit:1'), null, {timeout: 16000});
+  s = await page.evaluate(fitState);
+  check('sandboxed iframe: fits outer box without a child response',
+    s.target === 'IFRAME' && full(s) && !s.msgs.includes('1:fit:0'), s);
+  await page.evaluate(() => __float.fit(false));
 
   // 3. video in open shadow DOM under transformed hosts
   await page.goto('http://127.0.0.1:8801/shadow.html'); await sleep(800);

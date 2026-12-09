@@ -476,6 +476,7 @@ int polls = 0;
 bool playing = false;
 std::vector<Snapshot> samples;
 std::vector<ULONGLONG> times;
+unsigned fittedSamples = 0, lowMemorySamples = 0;
 
 const wchar_t kPlayJs[] =
     L"(()=>{const vs=[...document.querySelectorAll('video')];"
@@ -573,6 +574,8 @@ void Finish(const std::wstring& play) {
       L",\n  \"buffer_ahead_s\": " + std::to_wstring(g.cfg.bufferAhead) +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
+      L",\n  \"fitted_samples\": " + std::to_wstring(fittedSamples) +
+      L",\n  \"low_memory_samples\": " + std::to_wstring(lowMemorySamples) +
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
       Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
       L",\n  \"last\": " + (samples.empty() ? L"null" : SnapshotJson(samples.back())) + L"\n}\n";
@@ -607,6 +610,8 @@ void Step() {
       });
       return;
     case 5:
+      fittedSamples += g.fitShown;
+      lowMemorySamples += g.memLow;
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
       if (samples.size() < 30) return Tick(1000);

@@ -45,7 +45,7 @@ CI が各項目を自動で検証する（7 章）。
 | F-F1 | F11 / Ctrl+F で、ページ内の最も大きい動画を窓いっぱいに表示する。Esc または配置失敗時は元の表示に戻す | fit（basic, unfit, inline layout conflict）, self（fit_layout, unfit_restores_page） |
 | F-F2 | サイトごとの個別処理に頼らない。クロスオリジン iframe・開いた Shadow DOM・CSP 制限のあるページで動作し、選択中の iframe が移動したらフィットを再適用する | fit（iframe, shadow, csp） |
 | F-F3 | ページの DOM を移動・削除しない。解除すると完全に元に戻る | fit（unfit: restored） |
-| F-F4 | 動画が後から現れるページでは最大 10 秒待つ。動画が無ければそう伝える | fit（late, none） |
+| F-F4 | 動画が後から現れるページでは最大 10 秒待つ。選択した iframe から応答がない場合は最大 12 秒で iframe 自体の表示に切り替える | fit（late, none, sandboxed iframe） |
 | F-F5 | フィット中のキー：Space/K、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M、< > 速度、0〜9 位置。画面に表示する | fit（keys） |
 | F-F6 | フィットしていないときは、ページ自身のキー操作を奪わない | fit（unfit: page keeps its keys） |
 
@@ -114,7 +114,7 @@ CI が各項目を自動で検証する（7 章）。
 | `TrimInFit` | 1 | フィットして 5 秒後に WebView2 のメモリ目標を LOW にし、使われないページを手放す |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
-| `BufferAhead` | 0 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
+| `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | `%s` が検索語 |
 | `BrowserArguments` | （空） | 追加の Chromium 引数。`--enable-features` / `--disable-features` は既定と合成し、同じ機能は後の指定が優先 |

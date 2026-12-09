@@ -27,7 +27,7 @@ struct Config {
   std::wstring lastUrl;
   std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
   bool strictTracking = true;       // tracking prevention: strict (fewer ad/tracker frames)
-  int bufferAhead = 0;              // opt-in seconds of video ahead (0 = no limit)
+  int bufferAhead = 30;             // seconds of video ahead (0 = no limit)
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)

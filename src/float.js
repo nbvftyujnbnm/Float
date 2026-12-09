@@ -60,8 +60,8 @@
   // ---- forward buffer limit ------------------------------------------------
   // Streaming players keep appending video far ahead of the playhead
   // (Niconico: 3 minutes), all of it held in the page's memory. Past AHEAD
-  // seconds, appendBuffer can report QuotaExceededError. This is opt-in
-  // because players handle buffer pressure differently.
+  // seconds, appendBuffer can report QuotaExceededError. Players handle
+  // buffer pressure differently, so the limit is configurable.
   const AHEAD = /*{{AHEAD}}*/0;  // BufferAhead in Float.ini (set by browser.cpp)
   if (AHEAD > 0 && window.SourceBuffer && window.MediaSource) {
     const urls = new WeakMap();     // MediaSource -> its object URLs
@@ -214,7 +214,7 @@
 
   const S = {
     on: false, request: '', el: null, video: null, frame: null, chain: [],
-    controls: false, aspect: '', tries: 0, retry: 0, timer: 0, lost: 0, idle: 0, frameReply: 0,
+    controls: false, aspect: '', tries: 0, retry: 0, timer: 0, lost: 0, badLayout: 0, idle: 0, frameReply: 0,
   };
 
   function videos() {
@@ -272,11 +272,17 @@
   function requestFrameFit() {
     clearTimeout(S.frameReply);
     S.frame.postMessage({ __float: 'down', cmd: 'fit', on: true, request: S.request }, '*');
-    S.frameReply = setTimeout(() => failFit('動画をフィットできません'), 10000);
+    // Allow the child's full video search plus time for the message round trip.
+    // A sandboxed frame may never reply; its outer box can still be fitted.
+    S.frameReply = setTimeout(() => {
+      if (fillsViewport(S.el)) sendStatus('fit:1');
+      else failFit('動画をフィットできません');
+    }, 12000);
   }
 
   function apply(el) {
     release();
+    S.badLayout = 0;
     S.el = el;
     S.video = el.tagName === 'VIDEO' ? el : null;
     S.frame = el.tagName === 'IFRAME' ? el.contentWindow : null;
@@ -354,10 +360,12 @@
       S.lost = 0;
       adopt(document, DOC_CSS);   // some pages reset adoptedStyleSheets
       if (!document.documentElement.hasAttribute(FIT)) document.documentElement.setAttribute(FIT, '');
-      if (!fillsViewport(el)) { failFit('動画をフィットできません'); return; }
+      if (fillsViewport(el)) S.badLayout = 0;
+      else if (++S.badLayout >= 3) { failFit('動画をフィットできません'); return; }
       if (S.video && !S.video.controls) S.video.controls = true;
       return;
     }
+    S.badLayout = 0;
     const next = pick();
     if (next) {
       if (!apply(next)) failFit('動画をフィットできません');

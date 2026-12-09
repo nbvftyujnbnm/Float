@@ -132,17 +132,15 @@ void Replace(std::wstring& s, const wchar_t* key, const std::wstring& value) {
     s.replace(p, n, value);
 }
 
-UINT64 activeNavigation = 0;
-bool navigating = false;
+UINT64 committedNavigation = 0;
 UINT32 fitSequence = 0;
 UINT32 activeFitRequest = 0;
 
-void RequestFit(bool wait) {
-  if (!g.wv || navigating) return;
+void RequestFit() {
+  if (!g.wv) return;
   if (++fitSequence == 0) ++fitSequence;
   activeFitRequest = fitSequence;
-  const auto script = std::wstring(L"window.__float&&__float.fit(true,") +
-      (wait ? L"true,'" : L"false,'") + std::to_wstring(activeFitRequest) + L"')";
+  const auto script = L"window.__float&&__float.fit(true,true,'" + std::to_wstring(activeFitRequest) + L"')";
   RunScript(script.c_str());
 }
 
@@ -172,7 +170,7 @@ void OnWebMessage(const std::wstring& m) {
     }
     return;
   }
-  if (!g.fit || navigating || !activeFitRequest) return;
+  if (!g.fit || !activeFitRequest) return;
   const auto prefix = std::to_wstring(activeFitRequest) + L":";
   if (m.compare(0, prefix.size(), prefix) != 0) return;
   const auto status = m.substr(prefix.size());
@@ -309,24 +307,43 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             return S_OK;
           }).Get(), &t);
 
-  g.wv->add_NavigationStarting(
-      Callback<ICoreWebView2NavigationStartingEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
-            a->get_NavigationId(&activeNavigation);
-            navigating = true;
+  // A download or an empty response can leave the current document in place.
+  // Retire its fit request only when WebView2 starts loading a replacement.
+  g.wv->add_ContentLoading(
+      Callback<ICoreWebView2ContentLoadingEventHandler>(
+          [](ICoreWebView2* w, ICoreWebView2ContentLoadingEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get()) return S_OK;
+            committedNavigation = 0;
+            BOOL errorPage = FALSE;
+            if (SUCCEEDED(a->get_IsErrorPage(&errorPage)) && !errorPage)
+              a->get_NavigationId(&committedNavigation);
             activeFitRequest = 0;
             if (g.fitShown) OnFitShown(false);  // a new page loads at full speed
             return S_OK;
           }).Get(), &t);
 
+  if (auto w2 = g.wv.As<ICoreWebView2_2>()) {
+    w2->add_DOMContentLoaded(
+        Callback<ICoreWebView2DOMContentLoadedEventHandler>(
+            [](ICoreWebView2* w, ICoreWebView2DOMContentLoadedEventArgs* a) -> HRESULT {
+              if (w != g.wv.Get()) return S_OK;
+              UINT64 navigation = 0;
+              if (g.fit && !activeFitRequest && committedNavigation &&
+                  SUCCEEDED(a->get_NavigationId(&navigation)) && navigation == committedNavigation)
+                RequestFit();
+              return S_OK;
+            }).Get(), &t);
+  }
+
   g.wv->add_NavigationCompleted(
       Callback<ICoreWebView2NavigationCompletedEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
+          [](ICoreWebView2* w, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get()) return S_OK;
             UINT64 navigation = 0;
-            if (FAILED(a->get_NavigationId(&navigation)) || navigation != activeNavigation) return S_OK;
-            navigating = false;
+            if (!committedNavigation || FAILED(a->get_NavigationId(&navigation)) ||
+                navigation != committedNavigation) return S_OK;
             BOOL ok = FALSE;
-            if (g.fit && SUCCEEDED(a->get_IsSuccess(&ok)) && ok) RequestFit(true);
+            if (g.fit && !activeFitRequest && SUCCEEDED(a->get_IsSuccess(&ok)) && ok) RequestFit();
 #ifdef FLOAT_SELFTEST
             SelfTestOnNavigation();
 #endif
@@ -466,8 +483,7 @@ std::wstring BrowserArguments() {
 
 void BrowserShutdown() {
   activeFitRequest = 0;
-  activeNavigation = 0;
-  navigating = false;
+  committedNavigation = 0;
   g.fitShown = g.trimNow = g.memLow = false;
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
@@ -498,7 +514,7 @@ void Reload() { if (g.wv) g.wv->Reload(); }
 
 void SetFit(bool on) {
   g.fit = on;
-  if (on) RequestFit(false);
+  if (on) RequestFit();
   else {
     activeFitRequest = 0;
     OnFitShown(false);
@@ -556,8 +572,8 @@ void UpdateMemoryTarget() {
   auto w19 = g.wv.As<ICoreWebView2_19>();
   if (!w19 || !g.hwnd) return;
   bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow);
-  w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-                                      : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+  if (FAILED(w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                               : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL))) return;
   if (low && !g.memLow && g.cfg.trimInFit) TrimProcessTree();
   g.memLow = low;
 }
