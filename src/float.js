@@ -4,7 +4,37 @@
   'use strict';
   if (window.__float) return;
 
+  const H264 = /*{{H264}}*/false;  // PreferH264 in Float.ini (set by browser.cpp)
   const TOP = window === window.top;
+
+  // ---- codec preference ---------------------------------------------------
+  // Video sites stream VP9 or AV1 when the browser says it can decode them.
+  // Laptop GPUs decode H.264 in hardware almost everywhere, AV1 often not at
+  // all (then the CPU does it). Answering "no" for VP9/AV1 makes the site send
+  // H.264 instead. Only the questions are changed; a file the page plays
+  // directly still plays whatever its codec.
+  if (H264) {
+    const blocked = (t) => typeof t === 'string' && /codecs\s*=.*\b(?:av01|vp0?9)\b/i.test(t);
+    const wrap = (obj, name, make) => {
+      try {
+        const orig = obj && obj[name];
+        if (typeof orig === 'function') obj[name] = make(orig);
+      } catch (_) { /* read-only: leave it */ }
+    };
+    const no = { supported: false, smooth: false, powerEfficient: false };
+    for (const MS of [window.MediaSource, window.ManagedMediaSource]) {
+      wrap(MS, 'isTypeSupported', (o) => function isTypeSupported(t) {
+        return blocked(t) ? false : o.call(this, t);
+      });
+    }
+    wrap(window.HTMLMediaElement && HTMLMediaElement.prototype, 'canPlayType', (o) =>
+      function canPlayType(t) { return blocked(t) ? '' : o.call(this, t); });
+    wrap(window.MediaCapabilities && MediaCapabilities.prototype, 'decodingInfo', (o) =>
+      function decodingInfo(c) {
+        return blocked(c && c.video && c.video.contentType)
+          ? Promise.resolve(Object.assign({ configuration: c }, no)) : o.call(this, c);
+      });
+  }
   const FIT = 'data-float-fit';
   const TARGET = 'data-float-target';
   const CHAIN = 'data-float-chain';

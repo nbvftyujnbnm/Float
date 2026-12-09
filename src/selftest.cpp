@@ -476,7 +476,9 @@ const wchar_t kPlayJs[] =
     L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
     L"return {playing:!v.paused&&v.readyState>=2&&v.currentTime>0.5,t:Math.round(v.currentTime*10)/10,"
     L"w:v.videoWidth,h:v.videoHeight,dropped:q.droppedVideoFrames,frames:q.totalVideoFrames,"
-    L"title:document.title.slice(0,60)}})()";
+    L"title:document.title.slice(0,60),"
+    L"mime:((performance.getEntriesByType('resource').map(e=>e.name)"
+    L".filter(n=>/[?&]mime=video/.test(n)).pop()||'').match(/[?&]mime=([^&]*)/)||[])[1]}})()";
 
 void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
 
@@ -543,6 +545,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"url\": " + JsonStr(g.startUrl) +
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
       L",\n  \"mem_low\": " + (g.testMemLow ? L"true" : L"false") +
+      L",\n  \"prefer_h264\": " + (g.cfg.preferH264 ? L"true" : L"false") +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
@@ -629,6 +632,7 @@ void SelfTestConfig() {
   g.cfg.restoreLastUrl = false;
   if (g.memtest) {  // the benchmark sets every flag itself
     g.cfg.memorySaver = g.testSaver;
+    g.cfg.preferH264 = g.testH264;
     g.cfg.browserArgs = g.testArgs;
   }
 }

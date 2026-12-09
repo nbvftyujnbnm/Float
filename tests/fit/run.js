@@ -137,6 +137,28 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   s = await page.evaluate(() => ({ msgs: window.__msgs, seen: window.__seen }));
   check('gestures: drag/grow/menu sent, page not notified', s.msgs.includes('drag') && s.msgs.includes('grow') && s.msgs.includes('menu') && s.seen === 0, s);
 
+  // 8. PreferH264: VP9 / AV1 are reported as unsupported (also in frames), audio untouched
+  const codecProbe = async (pg) => pg.evaluate(async () => {
+    const t = (c) => MediaSource.isTypeSupported(c);
+    const di = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source',
+      video: { contentType: 'video/webm; codecs="vp09.00.10.08"', width: 1280, height: 720, bitrate: 2e6, framerate: 30 } });
+    return { vp9: t('video/webm; codecs="vp9"'), vp09: t('video/webm; codecs="vp09.00.10.08"'),
+      av1: t('video/mp4; codecs="av01.0.05M.08"'), vp8: t('video/webm; codecs="vp8"'),
+      opus: t('audio/webm; codecs="opus"'), canPlay: document.createElement('video').canPlayType('video/webm; codecs="vp9"'),
+      decoding: di.supported };
+  });
+  const plain = await codecProbe(page);
+  check('codec: default leaves VP9 alone', plain.vp9 && plain.vp09 && plain.decoding, plain);
+  const ctx2 = await browser.newContext({ viewport: { width: 640, height: 360 } });
+  await ctx2.addInitScript(STUB);
+  await ctx2.addInitScript(FLOAT_JS.replace('/*{{H264}}*/false', 'true'));
+  const p2 = await ctx2.newPage();
+  await p2.goto('http://127.0.0.1:8801/selftest.html');
+  const h = await codecProbe(p2);
+  check('codec: PreferH264 hides VP9/AV1', !h.vp9 && !h.vp09 && !h.av1 && h.canPlay === '' && !h.decoding, h);
+  check('codec: PreferH264 keeps VP8 and Opus', h.vp8 && h.opus, h);
+  await ctx2.close();
+
   await browser.close();
   servers.forEach((s) => s.close());
   let fail = 0;

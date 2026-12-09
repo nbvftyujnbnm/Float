@@ -32,10 +32,12 @@ $all = @(
   @{ name = 'saver+low-end';    saver = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'saver+mem-low';    saver = $true; memlow = $true },
   @{ name = 'saver+low-end+mem-low'; saver = $true; memlow = $true; args = '--enable-low-end-device-mode' },
+  @{ name = 'saver+h264';       saver = $true; h264 = $true },
+  @{ name = 'saver+storage+h264'; saver = $true; h264 = $true; args = '--disable-features=StorageServiceOutOfProcess' },
   @{ name = 'ref:no-gpu';       args = '--disable-gpu' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$youtubeConfigs = @('base', 'saver', 'saver+storage', 'saver+low-end', 'saver+low-end+mem-low')
+$youtubeConfigs = @('base', 'saver', 'saver+h264', 'saver+storage+h264', 'saver+low-end', 'saver+low-end+mem-low')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $all.name })
@@ -52,6 +54,7 @@ foreach ($s in $scenarios) {
     if ($c.args) { $line += " --browser-args `"$($c.args)`"" }
     if ($c.saver) { $line += ' --saver' }
     if ($c.memlow) { $line += ' --mem-low' }
+    if ($c.h264) { $line += ' --h264' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -66,7 +69,7 @@ foreach ($s in $scenarios) {
       scenario = $s.name; config = $c.name; playing = $j.playing
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       ws_min = $j.ws_mb.min; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
-      video = '{0}x{1} t={2} dropped={3}/{4}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames
+      video = '{0}x{1} {5} t={2} dropped={3}/{4}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime
       types = $types; args = $j.args
     }
     $rows += $row
