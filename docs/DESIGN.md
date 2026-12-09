@@ -172,7 +172,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | テスト | 内容 |
 |---|---|
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
-| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、結果 JSON とスクリーンショットを出力 |
+| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。結果 JSON とスクリーンショットを出力 |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 
 ## 7. 既知の制約と今後
