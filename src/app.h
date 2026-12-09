@@ -202,6 +202,7 @@ std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts);
 void SelfTestConfig();        // redirects ini/data into the test folder
 void SelfTestStart();
 void SelfTestOnNavigation();
+bool SelfTestLightHome404();
 void SelfTestOnMessage(const std::wstring& msg);
 void SelfTestTimer(UINT id);
 extern int g_selftestExit;
