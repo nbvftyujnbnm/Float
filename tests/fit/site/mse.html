@@ -1,10 +1,11 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>MSE buffer limit</title>
-<video id="v" muted autoplay playsinline></video>
+<video id="v" muted playsinline></video>
 <script>
 // Appends the same 20 s clip twice through Media Source Extensions and
 // records what the second append does (Float limits the forward buffer).
+// With ?paused the video is never started: players buffer before playback.
 window.__mse = { state: 'start' };
 const v = document.getElementById('v');
 const ms = new MediaSource();
@@ -14,7 +15,7 @@ ms.addEventListener('sourceopen', async () => {
   const data = await (await fetch('clip.webm')).arrayBuffer();
   const done = () => new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
   sb.appendBuffer(data); await done();
-  await v.play().catch(() => {});
+  if (!location.search.includes('paused')) await v.play().catch(() => {});
   await new Promise((ok) => setTimeout(ok, 300));
   window.__mse.first = sb.buffered.end(0);
   try {

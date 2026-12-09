@@ -175,15 +175,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   if (!ffmpegOk) {
     console.log('SKIP buffer limit tests (no ffmpeg)');
   } else {
-    for (const [ahead, want] of [[0, 'appended'], [10, 'QuotaExceededError']]) {
+    for (const [ahead, want, q] of [[0, 'appended', ''], [10, 'QuotaExceededError', ''], [10, 'QuotaExceededError', '?paused']]) {
       const c3 = await browser.newContext();
       await c3.addInitScript(STUB);
       await c3.addInitScript(FLOAT_JS.replace('/*{{AHEAD}}*/0', String(ahead)));
       const p3 = await c3.newPage();
-      await p3.goto('http://127.0.0.1:8801/mse.html');
+      await p3.goto('http://127.0.0.1:8801/mse.html' + q);
       await p3.waitForFunction(() => window.__mse && window.__mse.state !== 'start', null, { timeout: 15000 }).catch(() => {});
       const m = await p3.evaluate(() => window.__mse);
-      check(`buffer: ahead=${ahead} -> ${want}`, m.state === want, m);
+      check(`buffer: ahead=${ahead}${q} -> ${want}`, m.state === want, m);
       await c3.close();
     }
   }

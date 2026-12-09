@@ -42,10 +42,10 @@ $localConfigs = @('base', 'default')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
+  # Player-only pages (embed) were measured once and do not autoplay here:
+  # YouTube embed 93 MB / Niconico embed 84 MB working set (watch pages 181 / 243).
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default') }
-  $scenarios += @{ name = 'youtube-embed'; url = 'https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1'; configs = @('default') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
-  $scenarios += @{ name = 'niconico-embed'; url = 'https://embed.nicovideo.jp/watch/sm9?autoplay=1'; configs = @('default', 'default+ahead30') }
 }
 
 $rows = @()
@@ -74,7 +74,7 @@ foreach ($s in $scenarios) {
       scenario = $s.name; config = $c.name; playing = $j.playing
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
-      video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS
+      video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src
       types = $types; args = $j.args
     }
     $rows += $row

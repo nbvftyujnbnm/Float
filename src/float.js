@@ -67,12 +67,17 @@
   if (AHEAD > 0 && window.SourceBuffer) {
     const SB = SourceBuffer.prototype;
     const append = SB.appendBuffer;
+    // Position of the MSE-fed videos: the playing ones if any, else the
+    // paused ones (players fill the buffer before playback starts too).
     const playhead = () => {
-      let t = null;
+      let play = null, all = null;
       for (const v of document.querySelectorAll('video')) {
-        if (v.src && v.src.startsWith('blob:') && !v.paused) t = t === null ? v.currentTime : Math.min(t, v.currentTime);
+        if (!v.src || !v.src.startsWith('blob:')) continue;
+        const t = v.currentTime;
+        all = all === null ? t : Math.min(all, t);
+        if (!v.paused) play = play === null ? t : Math.min(play, t);
       }
-      return t;
+      return play !== null ? play : all;
     };
     SB.appendBuffer = function appendBuffer(data) {
       try {
