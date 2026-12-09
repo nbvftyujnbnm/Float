@@ -40,6 +40,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testThrottle = _wtoi(argv[++i]);
     } else if (a == L"--yt-player" && i + 1 < argc) {
       g.testYouTubePlayer = _wtoi(argv[++i]);
+    } else if (a == L"--browse-opt" && i + 1 < argc) {
+      g.testBrowse = _wtoi(argv[++i]);
+    } else if (a == L"--page") {
+      g.testPage = true;
     } else if (a == L"--profile") {
       g.testProfile = true;
     } else if (a == L"--strict") {

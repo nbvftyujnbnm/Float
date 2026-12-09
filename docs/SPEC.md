@@ -65,6 +65,8 @@ CI が各項目を自動で検証する（7 章）。
 |---|---|---|
 | F-Y1 | `YouTubePlayer` が有効なら、YouTube の動画・再生リストの URL（`watch`・`youtu.be`・`shorts`・`live`・`embed`・`playlist`。開始時刻 `t` と再生リスト `list` を引き継ぐ）は、Float のプレイヤーページ `https://float.example/watch` で開く。このページは exe 内から返し、外部に通信しない | self（youtube_urls, youtube_player_page） |
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
+| F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
+| F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
 ### 2.5 再生専用の制限とセキュリティ
@@ -123,6 +125,8 @@ CI が各項目を自動で検証する（7 章）。
 | `TrimInFit` | 1 | フィットから 5 秒後に WebView2 のメモリ目標を LOW にする。フィット対象が切り替わったときも 5 秒後に再適用する |
 | `ThrottleInFit` | 1 | フィット中は、動画を表示している文書の `requestAnimationFrame` を 1 秒に 1 回にまとめる（隠れたコメント層・UI・広告の描画を止める） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーページで開く（F-Y1〜3） |
+| `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす（F-Y4） |
+| `BlockAds` | 1 | 広告と追跡の通信に空の応答を返す（F-Y5） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |

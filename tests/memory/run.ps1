@@ -33,7 +33,8 @@ $all = @(
   @{ name = 'default+ahead0'; defaults = $true; ahead = 0 },
   @{ name = 'default+throttle0'; defaults = $true; throttle = 0 },  # page animation frames not slowed
   @{ name = 'default+profile'; defaults = $true; profile = $true },
-  @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },  # YouTube watch page instead of the player page  # where the page's main thread spends time
+  @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },
+  @{ name = 'default+browse0'; defaults = $true; browse = 0 },  # no YouTubeClean / BlockAds  # YouTube watch page instead of the player page  # where the page's main thread spends time
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -47,6 +48,10 @@ if ($Online) {
   # default: Float's player page (YouTubePlayer=1); default+watchpage: the watch page.
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+watchpage') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
+  # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
+  $pageConfigs = @('base', 'default', 'default+browse0')
+  $scenarios += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
+  $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
 }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
@@ -99,6 +104,8 @@ foreach ($s in $scenarios) {
     if ($c.ContainsKey('throttle')) { $line += " --throttle $($c.throttle)" }
     if ($c.profile) { $line += ' --profile' }
     if ($c.ContainsKey('ytplayer')) { $line += " --yt-player $($c.ytplayer)" }
+    if ($c.ContainsKey('browse')) { $line += " --browse-opt $($c.browse)" }
+    if ($s.page) { $line += ' --page' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -124,7 +131,7 @@ foreach ($s in $scenarios) {
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       dropped_pct = if ($j.playback.frames -gt 0) { [math]::Round(100.0 * $j.playback.dropped / $j.playback.frames, 2) } else { $null }
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
-      video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10} progress={11}{12}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src, $j.playback.progress, $(if ($j.playback.switched) { ' (switched)' } else { '' })
+      video = if ($s.page) { 'page: nodes={0} imgs={1} videos={2} (src {3}, played {4}) ads={5} (shown {6}) shorts={7} requests={8} heap={9}MB hovered={10}' -f $j.playback.nodes, $j.playback.imgs, $j.playback.videos, $j.playback.videosWithSrc, $j.playback.videosPlayed, $j.playback.ads, $j.playback.adsShown, $j.playback.shorts, $j.playback.requests, $j.playback.heapMB, $j.playback.hovered } else { '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10} progress={11}{12}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src, $j.playback.progress, $(if ($j.playback.switched) { ' (switched)' } else { '' }) }
       main = if ($j.page_main) { '{0} / {1} / {2} / {3}' -f $j.page_main.task_pct, $j.page_main.script_pct, $j.page_main.layout_pct, $j.page_main.style_pct } else { '' }
       types = $types; args = $j.args
     }

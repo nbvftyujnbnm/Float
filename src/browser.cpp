@@ -174,6 +174,44 @@ void QueueNavigation(const std::wstring& url) {
   PostMessageW(g.hwnd, WM_APP_CMD, IDM_NAV_PENDING, 0);
 }
 
+// BlockAds: ad serving, ad measurement and tracking pings (YouTube and the
+// Google ad hosts it uses) get an empty answer without leaving the machine.
+// Only these exact endpoints: playback, history and sign-in requests pass.
+// WebView2 matches the patterns in the browser process, so other requests
+// never reach Float.
+const wchar_t* const kBlocked[] = {
+    L"*://*.doubleclick.net/*",
+    L"*://*.googlesyndication.com/*",
+    L"*://*.googleadservices.com/*",
+    L"*://*.google-analytics.com/*",
+    L"*://*.googletagservices.com/*",
+    L"*://www.youtube.com/pagead/*",
+    L"*://www.youtube.com/api/stats/ads*",
+    L"*://www.youtube.com/api/stats/atr*",
+    L"*://www.youtube.com/ptracking*",
+    L"*://www.youtube.com/youtubei/v1/log_event*",
+    L"*://www.youtube.com/generate_204*",
+    L"*://www.youtube.com/csi_204*",
+    L"*://play.google.com/log*",
+};
+
+void AddRequestFilter(const wchar_t* pattern) {
+  // Requests from iframes (the embedded player) need the newer API.
+  if (auto w22 = g.wv.As<ICoreWebView2_22>()) {
+    if (SUCCEEDED(w22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+            pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL)))
+      return;
+  }
+  g.wv->AddWebResourceRequestedFilter(pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+}
+
+ComPtr<ICoreWebView2WebResourceResponse> EmptyResponse() {
+  ComPtr<ICoreWebView2WebResourceResponse> r;
+  if (g.env) g.env->CreateWebResourceResponse(nullptr, 204, L"No Content", L"", r.Put());
+  return r;
+}
+
 ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri) {
   ComPtr<ICoreWebView2WebResourceResponse> r;
   if (!g.env) return r;
@@ -309,19 +347,23 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   if (g.cfg.hwDecodeOnly) Replace(js, L"/*{{HWONLY}}*/false", L"true");
   Replace(js, L"/*{{AHEAD}}*/0", std::to_wstring(g.cfg.bufferAhead));
   if (g.cfg.throttleInFit) Replace(js, L"/*{{THROTTLE}}*/false", L"true");
+  if (g.cfg.youtubeClean) Replace(js, L"/*{{YTCLEAN}}*/false", L"true");
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
 
   EventRegistrationToken t;
   // The player page is served from the exe; nothing for float.example goes out.
+  // Blocked ad / tracking requests (BlockAds) are answered here too.
   g.wv->AddWebResourceRequestedFilter((std::wstring(kPlayerOrigin) + L"/*").c_str(),
                                       COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  if (g.cfg.blockAds)
+    for (const wchar_t* p : kBlocked) AddRequestFilter(p);
   g.wv->add_WebResourceRequested(
       Callback<ICoreWebView2WebResourceRequestedEventHandler>(
           [](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* a) -> HRESULT {
             ComPtr<ICoreWebView2WebResourceRequest> req;
             CoStr uri;
             if (FAILED(a->get_Request(req.Put())) || !req || FAILED(req->get_Uri(uri.Put()))) return S_OK;
-            auto resp = PlayerResponse(uri.Get());
+            auto resp = IsPlayerUrl(uri.Get()) ? PlayerResponse(uri.Get()) : EmptyResponse();
             if (resp) a->put_Response(resp.Get());
             return S_OK;
           }).Get(), &t);

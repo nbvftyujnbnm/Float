@@ -103,6 +103,8 @@ void ConfigInit() {
   c.trimInFit = ReadInt(L"TrimInFit", c.trimInFit) != 0;
   c.throttleInFit = ReadInt(L"ThrottleInFit", c.throttleInFit) != 0;
   c.youtubePlayer = ReadInt(L"YouTubePlayer", c.youtubePlayer) != 0;
+  c.youtubeClean = ReadInt(L"YouTubeClean", c.youtubeClean) != 0;
+  c.blockAds = ReadInt(L"BlockAds", c.blockAds) != 0;
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
@@ -127,6 +129,10 @@ void ConfigInit() {
     WriteInt(L"ThrottleInFit", c.throttleInFit);
   if (GetPrivateProfileIntW(kSec, L"YouTubePlayer", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"YouTubePlayer", c.youtubePlayer);
+  if (GetPrivateProfileIntW(kSec, L"YouTubeClean", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"YouTubeClean", c.youtubeClean);
+  if (GetPrivateProfileIntW(kSec, L"BlockAds", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"BlockAds", c.blockAds);
   if (GetPrivateProfileIntW(kSec, L"HardwareDecodeOnly", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
   if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)

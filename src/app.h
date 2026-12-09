@@ -33,6 +33,8 @@ struct Config {
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   bool youtubePlayer = true;        // YouTube videos in Float's player-only page (player.html)
+  bool youtubeClean = true;         // YouTube pages: no ads/promos/Shorts shelves, no hover previews
+  bool blockAds = true;             // ad and tracking requests answered locally (browser.cpp)
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
 };
@@ -77,9 +79,11 @@ struct App {
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testHw = false;       // --hw-only: keep HardwareDecodeOnly on in --memtest runs
   int testAhead = -1;        // --ahead N: optional BufferAhead override
+  bool testPage = false;     // --page: a browsing page (no video wait, no fit; hovers thumbnails)
   bool testProfile = false;  // --profile: CPU profile of the page while sampling
   int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
   int testYouTubePlayer = -1;  // --yt-player 0|1: optional YouTubePlayer override
+  int testBrowse = -1;       // --browse-opt 0|1: optional YouTubeClean + BlockAds override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif

@@ -274,6 +274,62 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     }
   }
 
+  // 11. YouTubeClean: on youtube.com pages, ad slots and Shorts shelves are hidden
+  //     and resting the mouse on a thumbnail starts no preview; clicks still work.
+  const YT_PAGE = `<!doctype html><body style="margin:0">
+    <ytd-ad-slot-renderer id="ad" style="display:block;height:50px">ad</ytd-ad-slot-renderer>
+    <ytd-reel-shelf-renderer id="shorts" style="display:block;height:50px">shorts</ytd-reel-shelf-renderer>
+    <ytd-rich-item-renderer style="display:block"><ytd-thumbnail id="thumb"
+      style="display:block;width:200px;height:120px;background:#333"></ytd-thumbnail></ytd-rich-item-renderer>
+    <div id="other" style="width:200px;height:50px">other</div>
+    <script>
+      window.hovers = 0; window.clicks = 0; window.otherHovers = 0;
+      thumb.addEventListener('mouseenter', () => hovers++);
+      thumb.addEventListener('pointerover', () => hovers++);
+      thumb.addEventListener('click', () => clicks++);
+      other.addEventListener('mouseenter', () => otherHovers++);
+    </script></body>`;
+  for (const clean of [false, true]) {
+    const c5 = await browser.newContext();
+    await c5.route('https://www.youtube.com/**', (r) => r.fulfill({ contentType: 'text/html', body: YT_PAGE }));
+    await c5.addInitScript(STUB);
+    await c5.addInitScript(clean ? FLOAT_JS.replace('/*{{YTCLEAN}}*/false', 'true') : FLOAT_JS);
+    const p5 = await c5.newPage();
+    await p5.goto('https://www.youtube.com/');
+    const box = await p5.locator('#thumb').boundingBox();
+    await p5.mouse.move(box.x + 50, box.y + 50);
+    await p5.mouse.move(box.x + 60, box.y + 60);
+    await p5.mouse.click(box.x + 60, box.y + 60);
+    const ob = await p5.locator('#other').boundingBox();
+    await p5.mouse.move(ob.x + 10, ob.y + 10);
+    const r = await p5.evaluate(() => ({
+      hovers, clicks, otherHovers,
+      ad: getComputedStyle(document.getElementById('ad')).display,
+      shorts: getComputedStyle(document.getElementById('shorts')).display,
+    }));
+    if (clean) {
+      check('youtube clean: ads and Shorts shelves hidden', r.ad === 'none' && r.shorts === 'none', r);
+      check('youtube clean: no hover events on thumbnails, clicks work', r.hovers === 0 && r.clicks === 1, r);
+      check('youtube clean: hover elsewhere untouched', r.otherHovers === 1, r);
+    } else {
+      check('youtube clean off: page unchanged', r.ad === 'block' && r.hovers >= 2 && r.clicks === 1, r);
+    }
+    await c5.close();
+  }
+  {  // other sites are never touched
+    const c6 = await browser.newContext();
+    await c6.route('https://example.com/**', (r) => r.fulfill({ contentType: 'text/html', body: YT_PAGE }));
+    await c6.addInitScript(STUB);
+    await c6.addInitScript(FLOAT_JS.replace('/*{{YTCLEAN}}*/false', 'true'));
+    const p6 = await c6.newPage();
+    await p6.goto('https://example.com/');
+    const box = await p6.locator('#thumb').boundingBox();
+    await p6.mouse.move(box.x + 50, box.y + 50);
+    const r = await p6.evaluate(() => ({ hovers, ad: getComputedStyle(document.getElementById('ad')).display }));
+    check('youtube clean: other sites untouched', r.ad === 'block' && r.hovers >= 1, r);
+    await c6.close();
+  }
+
   await browser.close();
   servers.forEach((s) => s.close());
   let fail = 0;

@@ -616,6 +616,31 @@ const wchar_t kCenterJs[] =
     L"const r=v&&v.clientWidth?v.getBoundingClientRect():{left:0,top:0,width:innerWidth,height:innerHeight};"
     L"return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)})()";
 
+// --page: what a browsing page holds and does (hover previews, ads).
+const wchar_t kPageJs[] =
+    L"(()=>{const vs=[...document.querySelectorAll('video')];"
+    L"const ad='ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-renderer,"
+    L"ytd-promoted-video-renderer,ytd-promoted-sparkles-web-renderer,ytd-banner-promo-renderer,"
+    L"#masthead-ad,ytd-statement-banner-renderer,ytd-merch-shelf-renderer';"
+    L"const shown=e=>e.getClientRects().length>0&&getComputedStyle(e).display!=='none';"
+    L"return {playing:false,title:document.title.slice(0,60),"
+    L"heapMB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null,"
+    L"nodes:document.getElementsByTagName('*').length,imgs:document.images.length,"
+    L"videos:vs.length,videosWithSrc:vs.filter(v=>v.currentSrc).length,"
+    L"videosPlayed:vs.filter(v=>v.played&&v.played.length).length,"
+    L"ads:document.querySelectorAll(ad).length,adsShown:[...document.querySelectorAll(ad)].filter(shown).length,"
+    L"shorts:[...document.querySelectorAll('ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]')].filter(shown).length,"
+    L"requests:performance.getEntriesByType('resource').length,"
+    L"hovered:window.__mtHovered||0}})()";
+
+// The center of the n-th thumbnail in view (YouTube), for a mouse hover.
+const wchar_t kThumbJs[] =
+    L"(n=>{const t=[...document.querySelectorAll('ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail')]"
+    L".map(e=>e.getBoundingClientRect()).filter(r=>r.width>40&&r.height>30&&r.top>=0&&"
+    L"r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth);if(!t.length)return '';"
+    L"const r=t[n%t.length];window.__mtHovered=(window.__mtHovered||0)+1;"
+    L"return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)})";
+
 void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
 
 std::wstring Stats(SIZE_T Snapshot::*field) {
@@ -679,6 +704,18 @@ void Cdp(const wchar_t* method, const wchar_t* params, std::function<void(const 
             return S_OK;
           }).Get());
   if (FAILED(hr)) cb(L"null");
+}
+
+// Moves the mouse onto the n-th visible thumbnail (as a user browsing would).
+void HoverThumbnail(int n) {
+  std::wstring js = std::wstring(kThumbJs) + L"(" + std::to_wstring(n) + L")";
+  Eval(js.c_str(), [](const std::wstring& r) {
+    int x = 0, y = 0;
+    if (swscanf(r.c_str(), L"\"%d,%d\"", &x, &y) != 2) return;
+    wchar_t move[128];
+    swprintf(move, 128, L"{\"type\":\"mouseMoved\",\"x\":%d,\"y\":%d}", x, y);
+    Cdp(L"Input.dispatchMouseEvent", move, [](const std::wstring&) {});
+  });
 }
 
 void ClickCenter() {
@@ -765,6 +802,11 @@ void Step() {
       Navigate(g.startUrl);
       return;
     case 4:
+      if (g.testPage) {  // a browsing page: let it settle, then sample as it is
+        phase = 5;
+        Tick(10000);
+        return;
+      }
       Eval(kPlayJs, [](const std::wstring& r) {
         playing = r.find(L"\"playing\":true") != std::wstring::npos;
         if (!playing && ++polls == 8) RunScript(kKickJs);  // a player that waits for a click
@@ -786,6 +828,7 @@ void Step() {
             Cdp(L"Profiler.start", L"{}", [](const std::wstring&) {});
           });
       }
+      if (g.testPage && samples.size() % 3 == 0) HoverThumbnail((int)samples.size() / 3);
       fittedSamples += g.fitShown;
       lowMemorySamples += g.memLow;
       samples.push_back(TakeSnapshot());
@@ -805,6 +848,10 @@ void Step() {
 
 // What the page showed, then the final playback state.
 void Done() {
+  if (g.testPage) {
+    Preview(L"memtest", [] { Eval(kPageJs, [](const std::wstring& r) { Finish(r); }); });
+    return;
+  }
   Preview(L"memtest", [] {
     Eval(kPlayJs, [](const std::wstring& r) {
       playing = r.find(L"\"playing\":true") != std::wstring::npos;
@@ -857,10 +904,13 @@ void SelfTestConfig() {
       g.cfg.trimInFit = g.testMemLow;
       g.cfg.throttleInFit = false;
       g.cfg.youtubePlayer = false;
+      g.cfg.youtubeClean = false;
+      g.cfg.blockAds = false;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;
     if (g.testYouTubePlayer >= 0) g.cfg.youtubePlayer = g.testYouTubePlayer != 0;
+    if (g.testBrowse >= 0) g.cfg.youtubeClean = g.cfg.blockAds = g.testBrowse != 0;
     g.cfg.browserArgs = g.testArgs;
   }
 }

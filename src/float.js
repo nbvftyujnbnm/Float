@@ -57,6 +57,46 @@
     });
   }
 
+  // ---- YouTube browsing pages (YouTubeClean) ---------------------------------
+  // Home, search and channel pages, not the player: no ad slots or promotions,
+  // no Shorts shelves, and no video that starts when the mouse rests on a
+  // thumbnail (each such preview loads a player and streams video). Hover is
+  // stopped only for the page's scripts: :hover styles and clicks still work.
+  const YTCLEAN = /*{{YTCLEAN}}*/false;
+  if (YTCLEAN && TOP && /(^|\.)youtube\.com$/.test(location.hostname) &&
+      !location.pathname.startsWith('/embed/')) {
+    const HIDE = [
+      'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer', 'ytd-display-ad-renderer',
+      'ytd-promoted-video-renderer', 'ytd-promoted-sparkles-web-renderer', 'ytd-banner-promo-renderer',
+      '#masthead-ad', 'ytd-statement-banner-renderer', 'ytd-merch-shelf-renderer',
+      'ytd-mealbar-promo-renderer', 'ytd-rich-item-renderer:has(ytd-ad-slot-renderer)',
+      'ytd-rich-section-renderer:has(ytd-statement-banner-renderer)',
+      'ytd-reel-shelf-renderer', 'ytd-rich-shelf-renderer[is-shorts]',
+      'ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])',
+      'ytd-video-preview', '#video-preview', 'ytd-moving-thumbnail-renderer',
+    ];
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`${HIDE.join(',')}{display:none!important}`);
+      const adopt = () => {
+        if (!document.adoptedStyleSheets.includes(sheet))
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      };
+      adopt();
+      document.addEventListener('yt-navigate-finish', adopt);
+    } catch (_) { /* no constructable stylesheets */ }
+    const ITEM = 'ytd-thumbnail,yt-thumbnail-view-model,ytd-rich-item-renderer,ytd-video-renderer,' +
+      'ytd-compact-video-renderer,ytd-grid-video-renderer,yt-lockup-view-model,ytd-playlist-renderer,' +
+      'ytd-reel-item-renderer,ytm-shorts-lockup-view-model,ytd-channel-video-player-renderer';
+    const quiet = (e) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest(ITEM)) e.stopImmediatePropagation();
+    };
+    for (const type of ['mouseover', 'mouseenter', 'mousemove', 'pointerover', 'pointerenter', 'pointermove']) {
+      window.addEventListener(type, quiet, { capture: true, passive: true });
+    }
+  }
+
   // ---- forward buffer limit ------------------------------------------------
   // Streaming players keep appending video far ahead of the playhead
   // (Niconico: 3 minutes), all of it held in the page's memory. Past AHEAD
