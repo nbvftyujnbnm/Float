@@ -23,6 +23,9 @@ param(
   [string]$Budget   # default: ..\budget.json; "none": no budgets (long runs)
 )
 $ErrorActionPreference = 'Stop'
+# powershell -File passes "a,b" as one string: split lists given that way.
+$Configs = @($Configs | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$Scenarios = @($Scenarios | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Media) { $Media = Join-Path $here 'media.html' }
@@ -50,6 +53,9 @@ $all = @(
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
 if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' }  # on request: the profiler costs CPU
+# On request, on every video: the long-run comparisons (played MSE data kept, no trims).
+$videoExtras = @($Configs | Where-Object { $_ -in @('default+mse0', 'default+trim0') })
+$siteConfigs += $videoExtras
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = if ($Configs) { $Configs } else { @('base', 'default') }  # local videos: any configuration asked for
@@ -67,6 +73,7 @@ if ($Online) {
   # default+maxh0 (on request): no MaxVideoHeight cap; CI gets no video, so it shows nothing there.
   $ytConfigs = @('base', 'default', 'default+watchpage')
   if ($Configs -contains 'default+maxh0') { $ytConfigs += 'default+maxh0' }
+  $ytConfigs += $videoExtras
   $plan += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $ytConfigs }
   $plan += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
   # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
@@ -227,7 +234,14 @@ foreach ($s in $plan) {
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
     if ($row.main) { Write-Host "   page main thread % (task / script / layout / style): $($row.main)" }
-    if ($Minutes -gt 0 -and $growth) { Write-Host "   growth after the first minute: $($growth.text)" }
+    if ($Minutes -gt 0 -and $growth) {
+      Write-Host "   growth after the first minute: $($growth.text)"
+      foreach ($x in @($j.series | Where-Object { $_.t_s % 60 -lt 10 })) {  # one line a minute
+        $r = $x.types.renderer
+        Write-Host ('     {0,4} s  commit {1,6} MB  private WS {2,6} MB  renderer commit {3,6} MB  played and kept {4} s' -f `
+            $x.t_s, $x.commit_mb, $x.private_ws_mb, $(if ($r) { $r.commit_mb } else { '' }), $x.video.behind_s)
+      }
+    }
     $prof = Join-Path $dir 'profile.json'
     if (Test-Path $prof) { $profiles += @{ name = "$($s.name) / $($c.name)"; lines = (Summarize-Profile $prof) } }
     if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | t=$($j.playback.t) progress=$($j.playback.progress) frames | $($j.playback.text)"
