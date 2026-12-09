@@ -123,6 +123,7 @@ CI が各項目を自動で検証する（7 章）。
 | `DevTools` | 0 | F12 で DevTools |
 | `MemorySaver` | 1 | 補助プロセスをまとめる起動引数（5 章）を使う |
 | `TrimInFit` | 1 | フィットから 5 秒後に WebView2 のメモリ目標を LOW にする。フィット対象が切り替わったときも 5 秒後に再適用する |
+| `TrimInBackground` | 1 | 別の窓が 15 秒以上アクティブなら、最小化中と同じく WebView2 のメモリ目標を LOW にし、補助プロセスのワーキングセットを解放する。Float がアクティブになったら NORMAL に戻す |
 | `ThrottleInFit` | 1 | フィット中は、動画を表示している文書の `requestAnimationFrame` を 1 秒に 1 回にまとめる（隠れたコメント層・UI・広告の描画を止める） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーページで開く（F-Y1〜3） |
 | `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす（F-Y4） |

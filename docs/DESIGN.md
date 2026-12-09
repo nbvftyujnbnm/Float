@@ -146,6 +146,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI`（Edge 独自 UI を停止し、SmartScreen は WebView2 の既定を使用） |
 | プロセス統合（`MemorySaver`） | ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 6 個。GPU プロセスは分けたまま：`--in-process-gpu` では D3D11 の動画デコーダーがブラウザプロセスに入り、フィット中の解放（TrimInFit）と組み合わさると実機で再生が止まった（ニコニコ動画、DECODER_UNDERFLOW）。分けておく費用は実機で約 10 MB。戻る／進むキャッシュと予備レンダラーも止め、JavaScript エンジンを省メモリ設定（`--js-flags=--optimize-for-size`、ニコニコ動画で確保量 −40 MB）にする。ページを描くレンダラーのサンドボックスはそのまま |
 | フィット中の解放（`TrimInFit`） | 動画だけを表示して 5 秒たったら WebView2 のメモリ目標を LOW にし、隠れているページ部分のメモリを手放させる。フィット解除・ページ移動・最小化からの復帰で NORMAL に戻す |
+| 背面での解放（`TrimInBackground`） | PiP では、ほとんどの時間ユーザーは別の窓で作業し、Float はアクティブでない。別の窓が 15 秒以上アクティブなら、フィットしていない閲覧ページでもメモリ目標を LOW にして補助プロセスを解放する。Float をクリックすれば NORMAL に戻る |
 | フィット中の描画（`ThrottleInFit`） | 動画以外は隠れているのに、サイトの `requestAnimationFrame` ループ（コメント層、プレイヤー UI、広告）は毎フレーム描き続ける。フィットした文書ではそのコールバックを 1 秒に 1 回まとめて実行する。動画の再生はこれを使わず、プレイヤーはフレームが来ないバックグラウンドタブでも動くよう作られているので、再生は止まらない |
 | 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |
 | 先読み上限（`BufferAhead`、既定 30 秒） | 同じ文書で動画への対応を確認できた MSE バッファに限り、設定秒数より先までバッファ済みの追加時に `QuotaExceededError` を返す。再試行時の挙動はプレイヤーに依存する |
@@ -195,6 +196,9 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | `MemorySaver` | 1 | WebView2 の補助プロセスをまとめて省メモリ（4.4 参照） |
 | `TrimInFit` | 1 | フィット中は隠れたページ部分のメモリを手放す |
 | `ThrottleInFit` | 1 | フィット中は隠れたページのアニメーション描画を 1 秒に 1 回にする |
+| `TrimInBackground` | 1 | 別の窓で作業している間（15 秒後から）はメモリを手放す |
+| `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす |
+| `BlockAds` | 1 | 広告と追跡の通信に、外へ出さずに空の応答を返す |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーだけのページで開く（4.4 参照） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
 | `BufferAhead` | 30 | 先読みの上限（秒、0 で無制限、最大 3600） |

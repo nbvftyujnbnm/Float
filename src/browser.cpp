@@ -727,10 +727,10 @@ void TrimProcessTree() {
 void UpdateMemoryTarget() {
   auto w19 = g.wv.As<ICoreWebView2_19>();
   if (!w19 || !g.hwnd) return;
-  bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow);
+  bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow) || g.background;
   if (FAILED(w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                                : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL))) return;
-  if (low && !g.memLow && g.cfg.trimInFit) TrimProcessTree();
+  if (low && !g.memLow && (g.cfg.trimInFit || g.background)) TrimProcessTree();
   g.memLow = low;
 }
 

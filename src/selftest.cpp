@@ -804,6 +804,10 @@ void Step() {
     case 4:
       if (g.testPage) {  // a browsing page: let it settle, then sample as it is
         phase = 5;
+        if (g.testBackground) {  // the user went back to another window
+          PostMessageW(g.hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+          return Tick(25000);
+        }
         Tick(10000);
         return;
       }
@@ -828,7 +832,7 @@ void Step() {
             Cdp(L"Profiler.start", L"{}", [](const std::wstring&) {});
           });
       }
-      if (g.testPage && samples.size() % 3 == 0) HoverThumbnail((int)samples.size() / 3);
+      if (g.testPage && !g.testBackground && samples.size() % 3 == 0) HoverThumbnail((int)samples.size() / 3);
       fittedSamples += g.fitShown;
       lowMemorySamples += g.memLow;
       samples.push_back(TakeSnapshot());
@@ -906,6 +910,7 @@ void SelfTestConfig() {
       g.cfg.youtubePlayer = false;
       g.cfg.youtubeClean = false;
       g.cfg.blockAds = false;
+      g.cfg.trimInBackground = false;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;

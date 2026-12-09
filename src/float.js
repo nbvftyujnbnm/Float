@@ -74,6 +74,9 @@
       'ytd-reel-shelf-renderer', 'ytd-rich-shelf-renderer[is-shorts]',
       'ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])',
       'ytd-video-preview', '#video-preview', 'ytd-moving-thumbnail-renderer',
+      // m.youtube.com
+      'ytm-promoted-sparkles-web-renderer', 'ytm-promoted-video-renderer', 'ytm-companion-ad-renderer',
+      'ad-slot-renderer', 'ytm-reel-shelf-renderer',
     ];
     try {
       const sheet = new CSSStyleSheet();

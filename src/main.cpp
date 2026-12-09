@@ -42,6 +42,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testYouTubePlayer = _wtoi(argv[++i]);
     } else if (a == L"--browse-opt" && i + 1 < argc) {
       g.testBrowse = _wtoi(argv[++i]);
+    } else if (a == L"--background") {
+      g.testBackground = true;
     } else if (a == L"--page") {
       g.testPage = true;
     } else if (a == L"--profile") {

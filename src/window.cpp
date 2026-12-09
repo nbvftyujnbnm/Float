@@ -301,6 +301,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
       g_active = LOWORD(wp) != WA_INACTIVE;
       InvalidateRect(hwnd, nullptr, FALSE);
+      // TrimInBackground: the user works in another window and only glances
+      // at Float. After 15 s the page's memory target goes LOW (as when
+      // minimized); it returns to NORMAL as soon as Float is activated.
+      KillTimer(hwnd, kIdleTimer);
+      if (g_active) {
+        if (g.background) {
+          g.background = false;
+          UpdateMemoryTarget();
+        }
+      } else if (g.cfg.trimInBackground) {
+        SetTimer(hwnd, kIdleTimer, 15000, nullptr);
+      }
       break;
     case WM_SETFOCUS:
       if (g.urlBar) SetFocus(g.urlEdit);
@@ -394,6 +406,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       BrowserInit();
       return 0;
     case WM_TIMER:
+      if (wp == kIdleTimer) {
+        KillTimer(hwnd, kIdleTimer);
+        g.background = !g_active;
+        UpdateMemoryTarget();
+        return 0;
+      }
       if (wp == kTrimTimer) {
         KillTimer(hwnd, kTrimTimer);
         g.trimNow = g.fitShown;

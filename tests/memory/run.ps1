@@ -34,7 +34,8 @@ $all = @(
   @{ name = 'default+throttle0'; defaults = $true; throttle = 0 },  # page animation frames not slowed
   @{ name = 'default+profile'; defaults = $true; profile = $true },
   @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },
-  @{ name = 'default+browse0'; defaults = $true; browse = 0 },  # no YouTubeClean / BlockAds  # YouTube watch page instead of the player page  # where the page's main thread spends time
+  @{ name = 'default+browse0'; defaults = $true; browse = 0 },  # no YouTubeClean / BlockAds
+  @{ name = 'default+background'; defaults = $true; background = $true },  # page left alone in the background  # YouTube watch page instead of the player page  # where the page's main thread spends time
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -49,9 +50,11 @@ if ($Online) {
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+watchpage') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
   # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
-  $pageConfigs = @('base', 'default', 'default+browse0')
+  $pageConfigs = @('base', 'default', 'default+browse0', 'default+background')
   $scenarios += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
   $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
+  # The mobile site: a phone-sized layout like the PiP window's
+  $scenarios += @{ name = 'ytm-search'; url = 'https://m.youtube.com/results?search_query=lofi+hip+hop'; configs = @('default'); page = $true }
 }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
@@ -106,6 +109,7 @@ foreach ($s in $scenarios) {
     if ($c.ContainsKey('ytplayer')) { $line += " --yt-player $($c.ytplayer)" }
     if ($c.ContainsKey('browse')) { $line += " --browse-opt $($c.browse)" }
     if ($s.page) { $line += ' --page' }
+    if ($c.background) { $line += ' --background' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru

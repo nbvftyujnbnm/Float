@@ -31,6 +31,7 @@ struct Config {
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
+  bool trimInBackground = true;     // memory target LOW once another window has the focus for 15 s
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   bool youtubePlayer = true;        // YouTube videos in Float's player-only page (player.html)
   bool youtubeClean = true;         // YouTube pages: no ads/promos/Shorts shelves, no hover previews
@@ -61,6 +62,7 @@ struct App {
   bool fitShown = false;     // the page reported a fitted video (fit:1)
   bool trimNow = false;      // ... and it has been shown long enough to trim the rest
   bool memLow = false;       // memory target currently LOW
+  bool background = false;   // another window has had the focus for a while (TrimInBackground)
   bool clickThrough = false;
   bool muted = false;
   bool fullscreen = false;   // window covers the monitor
@@ -79,6 +81,7 @@ struct App {
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testHw = false;       // --hw-only: keep HardwareDecodeOnly on in --memtest runs
   int testAhead = -1;        // --ahead N: optional BufferAhead override
+  bool testBackground = false;  // --background: with --page, measure after the window lost the focus
   bool testPage = false;     // --page: a browsing page (no video wait, no fit; hovers thumbnails)
   bool testProfile = false;  // --profile: CPU profile of the page while sampling
   int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
@@ -102,6 +105,7 @@ enum : UINT {
   WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
 };
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
+const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
 
 // ---- config.cpp ----
 void ConfigInit();            // resolves paths and loads Float.ini
