@@ -6,10 +6,15 @@
 // V-2  The texture is handed to SteamVR's IVROverlay. SteamVR's own vrclient
 //      DLL is found and loaded the way openvr_api.dll does it, so Float stays
 //      one exe and nothing VR-related is loaded until VR is turned on.
+// V-3  The same texture is a tab in SteamVR's dashboard. The controller's laser
+//      on either overlay arrives as mouse events, which go to the page through
+//      the DevTools protocol (Input.dispatchMouseEvent): the page gets real,
+//      trusted input without moving the desktop's cursor.
 //
 // Everything here runs on the UI thread, polled by a timer (kVrTimer).
 
 #include "app.h"
+#include "resource.h"
 
 #ifdef FLOAT_VR
 
@@ -23,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -290,6 +296,7 @@ class WindowCapture {
   ID3D11Device* Device() const { return device_; }
   ID3D11DeviceContext* Context() const { return context_; }
   unsigned Frames() const { return frames_; }
+  ID3D11Texture2D* Texture() const { return texture_; }
   SIZE TextureSize() const { return SIZE{(LONG)texW_, (LONG)texH_}; }
 
  private:
@@ -392,10 +399,16 @@ struct Vr {
   IVRClientCore* core = nullptr;
   vr::IVRSystem* system = nullptr;
   vr::IVROverlay* overlay = nullptr;
-  vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;
+  vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;  // in the room, in front of the user
+  vr::VROverlayHandle_t dash = vr::k_ulOverlayHandleInvalid;    // the "Float" tab of the dashboard
+  vr::VROverlayHandle_t thumb = vr::k_ulOverlayHandleInvalid;   // ... and its icon
+  bool dashShown = false;
   WindowCapture capture;
   bool captureOnly = false;  // self-test: the capture without SteamVR
   int alphaOpacity = -1;     // the window opacity the overlay's alpha was set from
+  SIZE mouseScale{};         // the page's size in pixels, the overlays' mouse coordinates
+  bool pressed = false;      // the laser's trigger is held (a drag, e.g. on the seek bar)
+  float lastX = 0, lastY = 0;  // where the laser last pointed, in CSS pixels
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -425,7 +438,11 @@ bool LoadRuntime(std::wstring* error) {
 
 void UnloadRuntime() {
   if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.handle);
-  g_vr.handle = vr::k_ulOverlayHandleInvalid;
+  if (g_vr.overlay && g_vr.dash != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.dash);
+  g_vr.handle = g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
+  g_vr.dashShown = false;
+  g_vr.mouseScale = SIZE{};
+  g_vr.pressed = false;
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -469,6 +486,138 @@ void ApplyLook() {
   g_vr.alphaOpacity = g.cfg.opacity;
 }
 
+// The laser can point at an overlay: mouse events in its pixels, and the
+// controller's stick as a wheel. Shown opaque whatever the capture's alpha.
+void TakeInput(vr::VROverlayHandle_t h) {
+  g_vr.overlay->SetOverlayInputMethod(h, vr::VROverlayInputMethod_Mouse);
+  g_vr.overlay->SetOverlayFlag(h, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
+  g_vr.overlay->SetOverlayFlag(h, vr::VROverlayFlags_IgnoreTextureAlpha, true);
+}
+
+// The dashboard tab's icon: Float's icon on a dark square (RGBA).
+void SetThumbnail(vr::VROverlayHandle_t h) {
+  const int n = 64;
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+  bi.bmiHeader.biWidth = n;
+  bi.bmiHeader.biHeight = -n;  // top-down
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  HICON icon = (HICON)LoadImageW(g.inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, n, n, 0);
+  if (dc && bmp && bits) {
+    HGDIOBJ old = SelectObject(dc, bmp);
+    RECT r{0, 0, n, n};
+    HBRUSH bg = CreateSolidBrush(RGB(32, 32, 36));
+    FillRect(dc, &r, bg);
+    DeleteObject(bg);
+    if (icon) DrawIconEx(dc, 0, 0, icon, n, n, 0, nullptr, DI_NORMAL);
+    GdiFlush();
+    std::vector<uint8_t> rgba(n * n * 4);
+    const uint8_t* p = static_cast<const uint8_t*>(bits);
+    for (int i = 0; i < n * n; ++i) {  // BGRA -> RGBA, opaque
+      rgba[i * 4 + 0] = p[i * 4 + 2];
+      rgba[i * 4 + 1] = p[i * 4 + 1];
+      rgba[i * 4 + 2] = p[i * 4 + 0];
+      rgba[i * 4 + 3] = 255;
+    }
+    g_vr.overlay->SetOverlayRaw(h, rgba.data(), n, n, 4);
+    SelectObject(dc, old);
+  }
+  if (icon) DestroyIcon(icon);
+  if (bmp) DeleteObject(bmp);
+  if (dc) DeleteDC(dc);
+}
+
+// CSS pixels per pixel of the page's picture.
+double CssPerPixel() {
+  double scale = g.dpi / 96.0, zoom = 1.0;
+  if (g.ctrl) {
+    g.ctrl->get_ZoomFactor(&zoom);
+    if (auto c3 = g.ctrl.As<ICoreWebView2Controller3>()) c3->get_RasterizationScale(&scale);
+  }
+  return scale * zoom > 0 ? 1.0 / (scale * zoom) : 1.0;
+}
+
+void SendMouse(const wchar_t* json) {
+  if (!g.wv) return;
+  static ComPtr<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler> ignore =
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([](HRESULT, LPCWSTR) { return S_OK; });
+  g.wv->CallDevToolsProtocolMethod(L"Input.dispatchMouseEvent", json, ignore.Get());
+}
+
+// Where the laser points, from the overlay's mouse coordinates (the page's
+// pixels, GL style: 0,0 at the bottom left) to the page's CSS pixels.
+void PointAt(float x, float y) {
+  RECT c = WebViewRect();
+  double css = CssPerPixel();
+  g_vr.lastX = (float)(x * css);
+  g_vr.lastY = (float)((c.bottom - c.top - y) * css);
+}
+
+// A laser event on an overlay -> the page, at the point PointAt last set.
+bool Pointer(uint32_t type, uint32_t button, float scrollY) {
+  if (!g.wv) return false;
+  int px = (int)std::lround(g_vr.lastX), py = (int)std::lround(g_vr.lastY);
+  wchar_t json[192];
+  switch (type) {
+    case vr::VREvent_MouseMove:
+      wsprintfW(json, L"{\"type\":\"mouseMoved\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d}", px, py,
+                g_vr.pressed ? L"left" : L"none", g_vr.pressed ? 1 : 0);
+      break;
+    case vr::VREvent_MouseButtonDown:
+    case vr::VREvent_MouseButtonUp: {
+      if (button != vr::VRMouseButton_Left) return false;  // the trigger; other buttons stay with SteamVR
+      bool down = type == vr::VREvent_MouseButtonDown;
+      g_vr.pressed = down;
+      wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
+                down ? L"mousePressed" : L"mouseReleased", px, py, down ? 1 : 0);
+      break;
+    }
+    case vr::VREvent_ScrollDiscrete:  // one step of the stick = one notch of a wheel (100 CSS px)
+      wsprintfW(json, L"{\"type\":\"mouseWheel\",\"x\":%d,\"y\":%d,\"deltaX\":0,\"deltaY\":%d}", px, py,
+                (int)std::lround(-scrollY * 100));
+      break;
+    default:
+      return false;
+  }
+  SendMouse(json);
+  return true;
+}
+
+void OverlayEvents(vr::VROverlayHandle_t h) {
+  if (h == vr::k_ulOverlayHandleInvalid) return;
+  vr::VREvent_t e;
+  while (g_vr.overlay && g_vr.overlay->PollNextOverlayEvent(h, &e, sizeof(e))) {
+    switch (e.eventType) {
+      case vr::VREvent_MouseMove:
+      case vr::VREvent_MouseButtonDown:
+      case vr::VREvent_MouseButtonUp:
+        PointAt(e.data.mouse.x, e.data.mouse.y);
+        Pointer(e.eventType, e.data.mouse.button, 0);
+        break;
+      case vr::VREvent_ScrollDiscrete:
+        Pointer(e.eventType, 0, e.data.scroll.ydelta);
+        break;
+      case vr::VREvent_MouseLeave:  // a held trigger lets go where the laser left
+        if (g_vr.pressed) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+        break;
+      case vr::VREvent_OverlayShown:
+      case vr::VREvent_OverlayHidden:
+        if (h == g_vr.dash) {
+          g_vr.dashShown = e.eventType == vr::VREvent_OverlayShown;
+          if (g_vr.dashShown && g_vr.capture.Texture()) {  // the last picture at once, not at the next frame
+            vr::Texture_t t{g_vr.capture.Texture(), vr::TextureType_DirectX, vr::ColorSpace_Auto};
+            g_vr.overlay->SetOverlayTexture(h, &t);
+          }
+        }
+        break;
+    }
+  }
+}
+
 }  // namespace
 
 bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
@@ -500,9 +649,19 @@ bool VrStart(std::wstring* error) {
     VrStop();
     return false;
   }
+  TakeInput(g_vr.handle);
   ApplyLook();
   PlaceInFront();
   g_vr.overlay->ShowOverlay(g_vr.handle);
+  // The dashboard tab: where the laser always works (optional: Float runs without it).
+  if (g_vr.overlay->CreateDashboardOverlay("float.dashboard", "Float", &g_vr.dash, &g_vr.thumb) ==
+      vr::VROverlayError_None) {
+    TakeInput(g_vr.dash);
+    g_vr.overlay->SetOverlayWidthInMeters(g_vr.dash, 2.0f);
+    if (g_vr.thumb != vr::k_ulOverlayHandleInvalid) SetThumbnail(g_vr.thumb);
+  } else {
+    g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
+  }
   SetTimer(g.hwnd, kVrTimer, 11, nullptr);  // ~90 Hz poll; a texture only for new window frames
   return true;
 }
@@ -538,13 +697,24 @@ bool VrTimer(UINT id) {
       }
     }
   }
+  OverlayEvents(g_vr.handle);
+  OverlayEvents(g_vr.dash);
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   if (ID3D11Texture2D* tex = g_vr.capture.Next()) {
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
-      g_vr.overlay->SetOverlayTextureBounds(g_vr.handle, &b);
       vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
-      g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);
+      RECT c = WebViewRect();
+      SIZE page{c.right - c.left, c.bottom - c.top};
+      bool resized = page.cx != g_vr.mouseScale.cx || page.cy != g_vr.mouseScale.cy;
+      if (resized) g_vr.mouseScale = page;
+      vr::HmdVector2_t scale{{(float)page.cx, (float)page.cy}};
+      for (vr::VROverlayHandle_t h : {g_vr.handle, g_vr.dash}) {
+        if (h == vr::k_ulOverlayHandleInvalid || (h == g_vr.dash && !g_vr.dashShown && !resized)) continue;
+        g_vr.overlay->SetOverlayTextureBounds(h, &b);
+        if (resized) g_vr.overlay->SetOverlayMouseScale(h, &scale);
+        if (h != g_vr.dash || g_vr.dashShown) g_vr.overlay->SetOverlayTexture(h, &t);  // the tab: only while open
+      }
     }
   }
   return true;
@@ -557,6 +727,11 @@ bool VrCaptureTestStart(std::wstring* error) {
   g_vr.captureOnly = true;
   SetTimer(g.hwnd, kVrTimer, 11, nullptr);
   return true;
+}
+
+bool VrTestPointer(UINT type, float x, float y, float scrollY) {
+  if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
+  return Pointer(type, vr::VRMouseButton_Left, scrollY);
 }
 
 std::wstring VrCaptureTestResult() {
@@ -587,5 +762,6 @@ bool VrCaptureTestStart(std::wstring* error) {
   return false;
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
+bool VrTestPointer(UINT, float, float, float) { return false; }
 
 #endif

@@ -171,11 +171,13 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | GPU | テクスチャは SteamVR が使う GPU（`IVRSystem::GetDXGIOutputInfo`）の上に作る。ノート PC など GPU が 2 つあるときに GPU 間のコピーを避ける |
 | SteamVR | `openvr_api.dll` を同梱せず、SteamVR 自身の `vrclient_x64.dll` を、`openvr_api.dll` と同じ手順（`%LOCALAPPDATA%\openvr\openvrpaths.vrpath` の `runtime` → `VRClientCoreFactory`）で読み込む。ビルドに使うのは OpenVR SDK のヘッダー `openvr.h` だけ（CMake が SHA-256 検証付きで取得、BSD-3-Clause） |
 | オーバーレイ | アプリ種別 `VRApplication_Overlay`（ゲームと並んで動き、SteamVR のアプリ一覧を奪わない）。ワールド固定のオーバーレイを、頭の位置から `VrDistance` cm 先、頭の左右の向きだけに合わせて置く（首をかしげていても水平）。幅は `VrWidth` cm、高さはテクスチャの縦横比、不透明度は窓の不透明度（20% 以上）。`SetOverlayTextureBounds` で URL バーと枠を除いた部分だけを見せる |
+| ダッシュボード | `CreateDashboardOverlay` で SteamVR のダッシュボードに「Float」のタブを作り、同じテクスチャを映す（タブを開いている間だけ更新する。開いた瞬間に最後のコマを渡す）。タブのアイコンは `IDI_APP` を 64×64 で描いて `SetOverlayRaw` で渡す |
+| レーザー操作 | 両方のオーバーレイに `VROverlayInputMethod_Mouse` と `SetOverlayMouseScale`（＝ページの実ピクセルの大きさ）を設定し、`PollNextOverlayEvent` で `VREvent_Mouse*`・`VREvent_ScrollDiscrete` を受ける。SteamVR の座標は左下原点なので上下を返し、`RasterizationScale × ZoomFactor` で割って CSS px にする。ページへは DevTools プロトコルの `Input.dispatchMouseEvent`（`CallDevToolsProtocolMethod`）で渡す：ブラウザーの入力経路を通るので `isTrusted` で、WebView2 を窓のまま載せた今の構成でも動き、実際のマウスカーソルは動かさない。トリガー（左ボタン）だけを使い、他のボタンは SteamVR に残す。目の前のオーバーレイは SteamVR がレーザーを出している間（ダッシュボードを開いている間）だけ操作できる |
 | 終了 | SteamVR の終了（`VREvent_Quit`）を受けたら VR 表示を止めて DLL を解放する。Float は動き続ける |
 | 隠れた窓 | VR 中は Float の窓がゲームの窓の後ろになりやすい。Chromium は隠れた窓の描画をやめるので、VR を有効にして起動したときは `CalculateNativeWinOcclusion` を無効にする |
 
-キャプチャは窓の合成結果を取る方式なので、WebView2 を窓ではなくビジュアルとして載せる構成（V-3 の入力のため）に
-変えなくても動く。入力を VR から渡すとき（V-3）に構成を見直す。
+キャプチャは窓の合成結果を取る方式、入力は DevTools プロトコルで渡す方式なので、WebView2 を窓ではなく
+ビジュアルとして載せる構成に変えなくても VR で見て操作できる。
 
 ### 4.6 更新の確認
 

@@ -643,11 +643,52 @@ void Step() {
       Next(500);
       return;
     }
-    case 24:  // the update check, against the real GitHub releases (informational: network)
+    case 24:  // VR: the laser (SteamVR's overlay mouse events) clicks and scrolls the page
+#ifdef FLOAT_VR
+      g.wv->NavigateToString(
+          L"<!doctype html><meta charset=utf-8><body style='margin:0;height:3000px'>"
+          L"<button id=b style='position:absolute;left:100px;top:80px;width:120px;height:60px'>VR</button>"
+          L"<script>window.__vr=[];for(const t of ['mousedown','mouseup','click'])"
+          L"addEventListener(t,e=>__vr.push({t,x:e.clientX,y:e.clientY,trusted:e.isTrusted,on:e.target.id}),true)"
+          L"</script>");
+      Next(1500);
+#else
+      Record(L"vr_input", false, L"not built with FLOAT_VR", false);
+      g_step = 26;
+      Next(100);
+#endif
+      return;
+    case 25:
+      Eval(L"devicePixelRatio", [](const std::wstring& r) {
+        // The overlay's mouse coordinates are the page's pixels with 0,0 at the bottom left:
+        // aim at the button's middle (CSS 160,110), pull the trigger, then one stick step down.
+        float dpr = (float)wcstod(r.c_str(), nullptr);
+        RECT c = WebViewRect();
+        float x = 160 * dpr, y = (float)(c.bottom - c.top) - 110 * dpr;
+        bool ok = VrTestPointer(300 /*VREvent_MouseMove*/, x, y, 0) &&
+                  VrTestPointer(301 /*VREvent_MouseButtonDown*/, x, y, 0) &&
+                  VrTestPointer(302 /*VREvent_MouseButtonUp*/, x, y, 0) &&
+                  VrTestPointer(305 /*VREvent_ScrollDiscrete*/, 0, 0, -3);
+        if (ok) return Next(1500);
+        Record(L"vr_input", false, L"VrTestPointer refused the events, dpr " + r);
+        g_step = 26;
+        Next(100);
+      });
+      return;
+    case 26:
+      Eval(L"(()=>{const l=window.__vr||[],k=l.map(e=>e.t).join(),"
+           L"at=l.every(e=>Math.abs(e.x-160)<=2&&Math.abs(e.y-110)<=2&&e.trusted&&e.on==='b');"
+           L"return {pass:k==='mousedown,mouseup,click'&&at&&scrollY>=200,events:l,scrollY,dpr:devicePixelRatio}})()",
+           [](const std::wstring& r) {
+             Record(L"vr_input", Passed(r), r);
+             Next(500);
+           });
+      return;
+    case 27:  // the update check, against the real GitHub releases (informational: network)
       UpdateCheckStart(0);
       Next(12000);
       return;
-    case 25: {
+    case 28: {
       const std::wstring& st = UpdateStatus();
       bool answered = st.rfind(L"none", 0) == 0 || st.rfind(L"newer", 0) == 0;
       Record(L"update_check", answered,
@@ -655,7 +696,7 @@ void Step() {
       Next(500);
       return;
     }
-    case 26:
+    case 29:
       Finish();
       return;
   }

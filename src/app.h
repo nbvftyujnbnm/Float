@@ -146,6 +146,8 @@ const std::wstring& UpdateTag();          // the newer release's tag, or ""
 const std::wstring& UpdateStatus();       // what the check did (self-test)
 void UpdateOpenPage();                    // its release page, in the default browser
 std::wstring VrCaptureTestResult();
+// Self-test: a laser event (VREvent_Mouse* / ScrollDiscrete, overlay coordinates) as if from SteamVR.
+bool VrTestPointer(UINT type, float x, float y, float scrollY);
 void SetTopmost(bool on);
 void SetOpacity(int percent);
 void SetClickThrough(bool on);
