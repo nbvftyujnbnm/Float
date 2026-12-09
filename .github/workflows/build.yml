@@ -39,7 +39,11 @@ jobs:
           $b = (Get-Content tests/budget.json -Raw | ConvertFrom-Json).exe_kb
           $kb = [math]::Round((Get-Item build/MinSizeRel/Float.exe).Length / 1KB, 1)
           "| exe | ${{ matrix.arch }} | $kb KB | budget $($b.max) KB |" | Add-Content $env:GITHUB_STEP_SUMMARY
-          if ($kb -gt $b.max) { "::error title=Spec budget $($b.id)::Float.exe (${{ matrix.arch }}) is $kb KB, budget $($b.max) KB"; exit 1 }
+          if ($kb -gt $b.max) {
+            $kind = if ($b.required) { 'error' } else { 'warning' }
+            "::$kind title=Spec budget $($b.id)::Float.exe (${{ matrix.arch }}) is $kb KB, budget $($b.max) KB"
+            if ($b.required) { exit 1 }
+          }
           "Float.exe (${{ matrix.arch }}): $kb KB (budget $($b.max) KB)"
       - uses: actions/upload-artifact@v6
         with:

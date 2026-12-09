@@ -8,7 +8,7 @@ YouTube を、画面の隅に浮かぶ小さな窓で「ながら見」できま
 > [v1.0.0-beta.1](https://github.com/nbvftyujnbnm/Float/releases/tag/v1.0.0-beta.1)（ブランチ `general-1.x`）です。
 > この版も他のサイトは今まで通り開けます。
 
-- **軽い**：exe 1 本（x64 で約 300 KB）。Windows 10/11 に標準で入っている WebView2（Edge のエンジン）を使うため、
+- **軽い**：exe 1 本（x64 で約 400 KB）。Windows 10/11 に標準で入っている WebView2（Edge のエンジン）を使うため、
   Chromium を同梱しません。インストール不要。
 - **省メモリ**：WebView2 の補助プロセスをまとめ、フィット中は隠れたページ部分のメモリを手放し、
   広告・トラッカーの読み込みを止めます。再生中の合計メモリは、軽い動画で約 80 MB、
