@@ -637,12 +637,54 @@ const wchar_t kPageJs[] =
 // The center of the n-th thumbnail in view (YouTube), for a mouse hover.
 const wchar_t kThumbJs[] =
     L"(n=>{const t=[...document.querySelectorAll('ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail')]"
-    L".map(e=>e.getBoundingClientRect()).filter(r=>r.width>40&&r.height>30&&r.top>=0&&"
-    L"r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth);if(!t.length)return '';"
+    L".map(e=>{const r=e.getBoundingClientRect(),l=Math.max(r.left,0),t=Math.max(r.top,0);"
+    L"return {left:l,top:t,width:Math.min(r.right,innerWidth)-l,height:Math.min(r.bottom,innerHeight)-t}})"
+    L".filter(r=>r.width>40&&r.height>30);if(!t.length)return '';"
     L"const r=t[n%t.length];window.__mtHovered=(window.__mtHovered||0)+1;"
     L"return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)})";
 
 void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
+
+// The player page holds the video in YouTube's embed, a cross-origin iframe:
+// scripts that look at the video must run in that frame, not the top document.
+ComPtr<ICoreWebView2Frame2> embedFrame;
+
+void WatchFrames() {
+  if (!g.wv) return;
+  auto wv4 = g.wv.As<ICoreWebView2_4>();
+  if (!wv4) return;
+  EventRegistrationToken t;
+  wv4->add_FrameCreated(
+      Callback<ICoreWebView2FrameCreatedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2FrameCreatedEventArgs* a) -> HRESULT {
+            ComPtr<ICoreWebView2Frame> f;
+            if (FAILED(a->get_Frame(f.Put())) || !f) return S_OK;
+            if (auto f2 = f.As<ICoreWebView2Frame2>()) {
+              embedFrame = f2;  // the player page has one iframe: the latest is the embed
+              EventRegistrationToken d;
+              f->add_Destroyed(Callback<ICoreWebView2FrameDestroyedEventHandler>(
+                                   [raw = f2.Get()](ICoreWebView2Frame*, IUnknown*) -> HRESULT {
+                                     if (embedFrame.Get() == raw) embedFrame.Reset();
+                                     return S_OK;
+                                   }).Get(),
+                               &d);
+            }
+            return S_OK;
+          }).Get(),
+      &t);
+}
+
+// Eval in the frame that holds the video: the embed on the player page, else the top document.
+void VideoEval(const wchar_t* js, std::function<void(const std::wstring&)> cb) {
+  if (!embedFrame || !IsPlayerUrl(g.url)) return Eval(js, cb);
+  HRESULT hr = embedFrame->ExecuteScript(
+      js, Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+              [cb](HRESULT hr, LPCWSTR r) -> HRESULT {
+                cb(SUCCEEDED(hr) && r ? std::wstring(r) : L"null");
+                return S_OK;
+              }).Get());
+  if (FAILED(hr)) Eval(js, cb);
+}
 
 std::wstring Stats(SIZE_T Snapshot::*field) {
   std::vector<SIZE_T> v;
@@ -812,9 +854,9 @@ void Step() {
         Tick(10000);
         return;
       }
-      Eval(kPlayJs, [](const std::wstring& r) {
+      VideoEval(kPlayJs, [](const std::wstring& r) {
         playing = r.find(L"\"playing\":true") != std::wstring::npos;
-        if (!playing && ++polls == 8) RunScript(kKickJs);  // a player that waits for a click
+        if (!playing && ++polls == 8) VideoEval(kKickJs, [](const std::wstring&) {});  // a player that waits for a click
         if (!playing && polls == 14) ClickCenter();
         if (!playing && polls < 45) return Tick(1000);
         SetFit(true);  // as used: only the video is shown
@@ -824,7 +866,7 @@ void Step() {
       return;
     case 5:
       if (samples.empty()) {
-        RunScript(kMarkJs);
+        VideoEval(kMarkJs, [](const std::wstring&) {});
         Cdp(L"Performance.enable", L"{}", [](const std::wstring&) {
           Cdp(L"Performance.getMetrics", L"{}", [](const std::wstring& r) { metricsStart = r; });
         });
@@ -858,7 +900,7 @@ void Done() {
     return;
   }
   Preview(L"memtest", [] {
-    Eval(kPlayJs, [](const std::wstring& r) {
+    VideoEval(kPlayJs, [](const std::wstring& r) {
       playing = r.find(L"\"playing\":true") != std::wstring::npos;
       size_t p = r.find(L"\"progress\":");
       long frames = p == std::wstring::npos ? 0 : wcstol(r.c_str() + p + 11, nullptr, 10);
@@ -874,6 +916,7 @@ void Start() {
                SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
   SetTimer(g.hwnd, kWatchdogTimer, 150000, nullptr);
+  WatchFrames();
   phase = 1;
   NavigateHome();  // as a normal start does
 }
