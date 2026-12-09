@@ -280,6 +280,19 @@
     if (e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); send('menu'); }
   }, true);
 
+  // ---- VR: a text field clicked gets SteamVR's keyboard ---------------------
+  // Float opens it only for a click that came from SteamVR's laser (vr.cpp).
+  const TEXT_INPUT = /^(?:text|search|url|email|tel|number)$/;
+  if (TOP) {
+    window.addEventListener('click', (e) => {
+      const t = document.activeElement;
+      if (!e.isTrusted || !t || (t !== e.target && !t.contains(e.target)) || t.readOnly || t.disabled) return;
+      const one = t.tagName === 'INPUT';
+      if (one ? !TEXT_INPUT.test(t.type) : t.tagName !== 'TEXTAREA' && !t.isContentEditable) return;
+      send('edit:' + (one ? 1 : 0) + ':' + String(t.isContentEditable ? t.innerText : t.value).slice(0, 1000));
+    }, true);
+  }
+
   // ---- video fit ----------------------------------------------------------
   // Shows one element (the main <video>, or the iframe holding it) over the
   // whole viewport and hides everything else. Nothing is moved in the DOM:

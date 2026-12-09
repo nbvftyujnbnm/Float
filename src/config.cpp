@@ -182,5 +182,6 @@ void ConfigSave() {
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
   WriteInt(L"VrOverlay", c.vrOverlay);
+  WriteInt(L"VrWidth", c.vrWidth);  // the VR toolbar's smaller / larger
   if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

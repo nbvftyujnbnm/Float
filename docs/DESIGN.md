@@ -73,7 +73,7 @@ Float.exe（ホスト。単一スレッド STA、メッセージループのみ�
         │ COM
         ▼
 Microsoft Edge WebView2 Runtime（OS 同梱・共有）
-        ▲  chrome.webview.postMessage("drag" | "grow" | "menu" | "ID:fit:1" | "ID:aspect:W:H")
+        ▲  chrome.webview.postMessage("drag" | "grow" | "menu" | "ID:fit:1" | "ID:aspect:W:H" | "edit:1:…")
         │  ExecuteScript("__float.fit(true, wait, ID)")
 float.js（各ページ・各 iframe。待機中はイベントリスナー数個だけ）
 ```
@@ -173,6 +173,8 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | オーバーレイ | アプリ種別 `VRApplication_Overlay`（ゲームと並んで動き、SteamVR のアプリ一覧を奪わない）。ワールド固定のオーバーレイを、頭の位置から `VrDistance` cm 先、頭の左右の向きだけに合わせて置く（首をかしげていても水平）。幅は `VrWidth` cm、高さはテクスチャの縦横比、不透明度は窓の不透明度（20% 以上）。`SetOverlayTextureBounds` で URL バーと枠を除いた部分だけを見せる |
 | ダッシュボード | `CreateDashboardOverlay` で SteamVR のダッシュボードに「Float」のタブを作り、同じテクスチャを映す（タブを開いている間だけ更新する。開いた瞬間に最後のコマを渡す）。タブのアイコンは `IDI_APP` を 64×64 で描いて `SetOverlayRaw` で渡す |
 | レーザー操作 | 両方のオーバーレイに `VROverlayInputMethod_Mouse` と `SetOverlayMouseScale`（＝ページの実ピクセルの大きさ）を設定し、`PollNextOverlayEvent` で `VREvent_Mouse*`・`VREvent_ScrollDiscrete` を受ける。SteamVR の座標は左下原点なので上下を返し、`RasterizationScale × ZoomFactor` で割って CSS px にする。ページへは DevTools プロトコルの `Input.dispatchMouseEvent`（`CallDevToolsProtocolMethod`）で渡す：ブラウザーの入力経路を通るので `isTrusted` で、WebView2 を窓のまま載せた今の構成でも動き、実際のマウスカーソルは動かさない。トリガー（左ボタン）だけを使い、他のボタンは SteamVR に残す。目の前のオーバーレイは SteamVR がレーザーを出している間（ダッシュボードを開いている間）だけ操作できる |
+| 操作バー | OpenVR 2.x にはオーバーレイを別のオーバーレイに相対して置く API が無いので、タブ用に別のテクスチャ（ページ＋その下の操作バー）を作る。ページはキャプチャの最後のコマから GPU 上でコピー（タブを開いている間だけ）、操作バーは GDI で描いて `UpdateSubresource`（大きさが変わったときとレーザーが乗るボタンが変わったときだけ）。文字はユーザーの UI フォント（`lfMessageFont`）。タブのマウス座標はページの実ピクセル＋その下の操作バーの高さで、下端から操作バーの高さまでが操作バー。ボタンはトリガーを離したときに動く。「戻る」「VR終了」はタイマーの外で動かすため窓へのコマンドとして送る |
+| キーボード | SteamVR のキーボード（`ShowKeyboardForOverlay`、モーダル）。確定（`VREvent_KeyboardDone`、オーバーレイとグローバルの両方に届くので 1 回だけ処理）で `GetKeyboardText`。検索ボタンからならアドレスバーと同じ `Navigate`。ページの入力欄からなら、float.js がクリックされた入力欄を `edit:1:<今の文字>`（複数行は `edit:0:`）で知らせ、ホストは**直前 2 秒以内にレーザーでクリックしたときだけ**キーボードを開く（PC のマウスのクリックでは開かない）。確定した文字は、欄を全選択してから DevTools プロトコルの `Input.insertText` で入れ（ページには本物の入力として届く）、1 行の欄では `Input.dispatchKeyEvent` で Enter を押す |
 | 終了 | SteamVR の終了（`VREvent_Quit`）を受けたら VR 表示を止めて DLL を解放する。Float は動き続ける |
 | 隠れた窓 | VR 中は Float の窓がゲームの窓の後ろになりやすい。Chromium は隠れた窓の描画をやめるので、VR を有効にして起動したときは `CalculateNativeWinOcclusion` を無効にする |
 
@@ -210,6 +212,8 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 ### 4.8 セキュリティ
 
 - ページからホストへのメッセージは `drag` などの決まった文字列だけを受け付ける。
+  `edit:`（入力欄のクリック）は、直前 2 秒以内に SteamVR のレーザーでクリックしたときだけ SteamVR のキーボードを開き、
+  確定した文字はそのページのフォーカス中の欄にだけ入る（ページから Float の操作やページの移動はできない）。
   さらにホスト側で**物理的なキー／マウスの状態**（Alt、Shift、左ボタン）を確認するので、
   ページのスクリプトだけでは窓を動かしたりメニューを開いたりできない。
 - `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。

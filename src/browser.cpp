@@ -259,6 +259,10 @@ void OnWebMessage(const std::wstring& m) {
     if (IsPlayerUrl(g.url)) SwitchYouTubePage();
     return;
   }
+  if (m.compare(0, 5, L"edit:") == 0) {  // a text field clicked: SteamVR's keyboard, if the laser did it
+    VrOnEdit(m.substr(5));
+    return;
+  }
   if (m == L"drag" || m == L"grow" || m == L"shrink" || m == L"menu") {
     POINT pt{};
     if (!GetCursorPos(&pt) || GetAncestor(WindowFromPoint(pt), GA_ROOT) != g.hwnd) return;

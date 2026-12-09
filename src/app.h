@@ -148,6 +148,10 @@ void UpdateOpenPage();                    // its release page, in the default br
 std::wstring VrCaptureTestResult();
 // Self-test: a laser event (VREvent_Mouse* / ScrollDiscrete, overlay coordinates) as if from SteamVR.
 bool VrTestPointer(UINT type, float x, float y, float scrollY);
+// A text field clicked in the page ("edit:" message from float.js, without the prefix).
+void VrOnEdit(const std::wstring& m);
+// Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.
+std::wstring VrTestKeyboard(const std::wstring& text);
 void SetTopmost(bool on);
 void SetOpacity(int percent);
 void SetClickThrough(bool on);

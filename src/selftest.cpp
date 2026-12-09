@@ -21,6 +21,8 @@ namespace {
 
 const UINT kStepTimer = 42, kWatchdogTimer = 43;
 int g_step = 0;
+float g_vrDpr = 1;           // the VR test page's devicePixelRatio
+std::wstring g_vrKeyboard;   // what SteamVR's keyboard was asked for
 int g_failures = 0;
 std::wstring g_results;
 std::wstring g_aspectMsg;
@@ -648,13 +650,15 @@ void Step() {
       g.wv->NavigateToString(
           L"<!doctype html><meta charset=utf-8><body style='margin:0;height:3000px'>"
           L"<button id=b style='position:absolute;left:100px;top:80px;width:120px;height:60px'>VR</button>"
+          L"<form id=f><input id=q value=old style='position:fixed;left:100px;top:200px;width:200px;height:40px'></form>"
           L"<script>window.__vr=[];for(const t of ['mousedown','mouseup','click'])"
-          L"addEventListener(t,e=>__vr.push({t,x:e.clientX,y:e.clientY,trusted:e.isTrusted,on:e.target.id}),true)"
-          L"</script>");
+          L"addEventListener(t,e=>{if(e.target.id==='b')__vr.push({t,x:e.clientX,y:e.clientY,trusted:e.isTrusted,on:e.target.id})},true);"
+          L"f.onsubmit=e=>{e.preventDefault();window.__sub=q.value}</script>");
       Next(1500);
 #else
       Record(L"vr_input", false, L"not built with FLOAT_VR", false);
-      g_step = 26;
+      Record(L"vr_keyboard", false, L"not built with FLOAT_VR", false);
+      g_step = 29;
       Next(100);
 #endif
       return;
@@ -662,7 +666,7 @@ void Step() {
       Eval(L"devicePixelRatio", [](const std::wstring& r) {
         // The overlay's mouse coordinates are the page's pixels with 0,0 at the bottom left:
         // aim at the button's middle (CSS 160,110), pull the trigger, then one stick step down.
-        float dpr = (float)wcstod(r.c_str(), nullptr);
+        float dpr = g_vrDpr = (float)wcstod(r.c_str(), nullptr);
         RECT c = WebViewRect();
         float x = 160 * dpr, y = (float)(c.bottom - c.top) - 110 * dpr;
         bool ok = VrTestPointer(300 /*VREvent_MouseMove*/, x, y, 0) &&
@@ -684,11 +688,32 @@ void Step() {
              Next(500);
            });
       return;
-    case 27:  // the update check, against the real GitHub releases (informational: network)
+    case 27: {  // VR: a text field the laser clicks asks for SteamVR's keyboard; its text goes in, then Enter
+      RECT c = WebViewRect();
+      float x = 150 * g_vrDpr, y = (float)(c.bottom - c.top) - 220 * g_vrDpr;  // the fixed text field
+      VrTestPointer(300, x, y, 0);
+      VrTestPointer(301, x, y, 0);
+      VrTestPointer(302, x, y, 0);
+      Next(800);
+      return;
+    }
+    case 28:
+      g_vrKeyboard = VrTestKeyboard(L"lofi \"hip\" hop\\ \u2713");  // quotes, a backslash, not ASCII
+      Next(1500);
+      return;
+    case 29:
+      Eval(L"(()=>({pass:window.__sub==='lofi \"hip\" hop\\\\ \u2713',sub:window.__sub===undefined?null:window.__sub,"
+           L"value:q.value,focused:document.activeElement&&document.activeElement.id}))()",
+           [](const std::wstring& r) {
+             Record(L"vr_keyboard", g_vrKeyboard == L"edit:1:old" && Passed(r), L"asked " + g_vrKeyboard + L" | " + r);
+             Next(500);
+           });
+      return;
+    case 30:  // the update check, against the real GitHub releases (informational: network)
       UpdateCheckStart(0);
       Next(12000);
       return;
-    case 28: {
+    case 31: {
       const std::wstring& st = UpdateStatus();
       bool answered = st.rfind(L"none", 0) == 0 || st.rfind(L"newer", 0) == 0;
       Record(L"update_check", answered,
@@ -696,7 +721,7 @@ void Step() {
       Next(500);
       return;
     }
-    case 29:
+    case 32:
       Finish();
       return;
   }

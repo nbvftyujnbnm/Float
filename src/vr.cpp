@@ -9,7 +9,9 @@
 // V-3  The same texture is a tab in SteamVR's dashboard. The controller's laser
 //      on either overlay arrives as mouse events, which go to the page through
 //      the DevTools protocol (Input.dispatchMouseEvent): the page gets real,
-//      trusted input without moving the desktop's cursor.
+//      trusted input without moving the desktop's cursor. Under the page, the
+//      tab has a toolbar (drawn with GDI, copied in on the GPU), and SteamVR's
+//      keyboard types into the address bar or a text field the laser clicked.
 //
 // Everything here runs on the UI thread, polled by a timer (kVrTimer).
 
@@ -394,6 +396,12 @@ std::wstring RuntimePath() {
   return Utf8ToWide(path);
 }
 
+// The dashboard tab's toolbar, left to right.
+enum Tool { kToolFront, kToolSmaller, kToolLarger, kToolBack, kToolSearch, kToolEnd, kTools };
+const wchar_t* const kToolNames[kTools] = {L"目の前へ", L"小さく", L"大きく", L"戻る", L"検索", L"VR終了"};
+// What SteamVR's keyboard is open for (its user value).
+enum : uint64_t { kKeyNone, kKeyNavigate, kKeyEdit };
+
 struct Vr {
   HMODULE client = nullptr;
   IVRClientCore* core = nullptr;
@@ -409,6 +417,16 @@ struct Vr {
   SIZE mouseScale{};         // the page's size in pixels, the overlays' mouse coordinates
   bool pressed = false;      // the laser's trigger is held (a drag, e.g. on the seek bar)
   float lastX = 0, lastY = 0;  // where the laser last pointed, in CSS pixels
+  vr::VROverlayHandle_t pressOn = vr::k_ulOverlayHandleInvalid;  // where the trigger was last pulled
+  ULONGLONG pressTick = 0;     // ... and when (a text field it focuses gets the keyboard)
+  ID3D11Texture2D* dashTex = nullptr;  // the tab's picture: the page, the toolbar under it
+  SIZE dashTexSize{};
+  LONG dashPageH = 0;          // the page's height in dashTex
+  float dashWidth = 0, barHeight = 0;  // in the tab's mouse coordinates (the page's pixels)
+  int hover = -1, barDown = -1;  // the toolbar button under the laser / pressed on
+  uint64_t keyboard = kKeyNone;
+  bool editSingle = true;      // the text field is one line: Enter after the text
+  std::wstring keyboardText;   // what the keyboard opened with
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -443,6 +461,11 @@ void UnloadRuntime() {
   g_vr.dashShown = false;
   g_vr.mouseScale = SIZE{};
   g_vr.pressed = false;
+  Release(g_vr.dashTex);
+  g_vr.dashTexSize = SIZE{};
+  g_vr.hover = g_vr.barDown = -1;
+  g_vr.pressOn = vr::k_ulOverlayHandleInvalid;
+  g_vr.keyboard = kKeyNone;
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -541,11 +564,11 @@ double CssPerPixel() {
   return scale * zoom > 0 ? 1.0 / (scale * zoom) : 1.0;
 }
 
-void SendMouse(const wchar_t* json) {
+void Cdp(const wchar_t* method, const wchar_t* json) {
   if (!g.wv) return;
   static ComPtr<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler> ignore =
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([](HRESULT, LPCWSTR) { return S_OK; });
-  g.wv->CallDevToolsProtocolMethod(L"Input.dispatchMouseEvent", json, ignore.Get());
+  g.wv->CallDevToolsProtocolMethod(method, json, ignore.Get());
 }
 
 // Where the laser points, from the overlay's mouse coordinates (the page's
@@ -572,6 +595,7 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
       if (button != vr::VRMouseButton_Left) return false;  // the trigger; other buttons stay with SteamVR
       bool down = type == vr::VREvent_MouseButtonDown;
       g_vr.pressed = down;
+      g_vr.pressTick = GetTickCount64();
       wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
                 down ? L"mousePressed" : L"mouseReleased", px, py, down ? 1 : 0);
       break;
@@ -583,8 +607,221 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
     default:
       return false;
   }
-  SendMouse(json);
+  Cdp(L"Input.dispatchMouseEvent", json);
   return true;
+}
+
+// ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
+
+// The toolbar, drawn with GDI into the tab's texture under the page.
+void DrawBar() {
+  ID3D11DeviceContext* ctx = g_vr.capture.Context();
+  const LONG w = g_vr.dashTexSize.cx, h = g_vr.dashTexSize.cy - g_vr.dashPageH;
+  if (!g_vr.dashTex || !ctx || w <= 0 || h <= 0) return;
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;  // top-down
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (dc && bmp && bits) {
+    HGDIOBJ oldBmp = SelectObject(dc, bmp);
+    NONCLIENTMETRICSW nm{};
+    nm.cbSize = sizeof(nm);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0);
+    LOGFONTW lf = nm.lfMessageFont;  // the user's UI font: it has their language's glyphs
+    lf.lfHeight = -std::max<LONG>(10, std::min<LONG>(h * 2 / 5, w / kTools / 5));
+    lf.lfWeight = FW_SEMIBOLD;
+    lf.lfQuality = ANTIALIASED_QUALITY;  // not ClearType: the picture is not seen on this screen
+    HFONT font = CreateFontIndirectW(&lf);
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    RECT all{0, 0, w, h};
+    HBRUSH bg = CreateSolidBrush(RGB(24, 24, 28));
+    HBRUSH hi = CreateSolidBrush(RGB(72, 72, 88));
+    FillRect(dc, &all, bg);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(236, 236, 242));
+    for (int i = 0; i < kTools; ++i) {
+      RECT r{w * i / kTools, 0, w * (i + 1) / kTools, h};
+      RECT f{r.left + 2, 2, r.right - 2, h - 2};
+      if (i == g_vr.hover) FillRect(dc, &f, hi);
+      DrawTextW(dc, kToolNames[i], -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    GdiFlush();
+    uint8_t* p = static_cast<uint8_t*>(bits);
+    for (LONG i = 0; i < w * h; ++i) p[i * 4 + 3] = 255;  // GDI leaves alpha 0
+    D3D11_BOX box{0, (UINT)g_vr.dashPageH, 0, (UINT)w, (UINT)(g_vr.dashPageH + h), 1};
+    ctx->UpdateSubresource(g_vr.dashTex, 0, &box, bits, (UINT)w * 4, 0);
+    DeleteObject(hi);
+    DeleteObject(bg);
+    SelectObject(dc, oldFont);
+    if (font) DeleteObject(font);
+    SelectObject(dc, oldBmp);
+  }
+  if (bmp) DeleteObject(bmp);
+  if (dc) DeleteDC(dc);
+}
+
+void SetDashTexture() {
+  if (!g_vr.overlay || !g_vr.dashTex || !g_vr.dashShown) return;
+  vr::Texture_t t{g_vr.dashTex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
+  g_vr.overlay->SetOverlayTexture(g_vr.dash, &t);
+}
+
+// The tab's picture: the page from the capture's last frame (a GPU copy), the
+// toolbar under it (drawn again only when it changes).
+void ShowDash() {
+  ID3D11Texture2D* frame = g_vr.capture.Texture();
+  ID3D11Device* dev = g_vr.capture.Device();
+  ID3D11DeviceContext* ctx = g_vr.capture.Context();
+  if (!frame || !dev || !ctx || !g_vr.overlay || g_vr.dash == vr::k_ulOverlayHandleInvalid) return;
+  SIZE tex = g_vr.capture.TextureSize();
+  RECT c = WebViewRect(), w{};
+  GetClientRect(g.hwnd, &w);
+  if (w.right <= 0 || w.bottom <= 0 || c.right <= c.left || c.bottom <= c.top) return;
+  D3D11_BOX box{UINT(c.left * tex.cx / w.right), UINT(c.top * tex.cy / w.bottom), 0,
+                UINT(c.right * tex.cx / w.right), UINT(c.bottom * tex.cy / w.bottom), 1};
+  LONG pw = (LONG)(box.right - box.left), ph = (LONG)(box.bottom - box.top);
+  if (pw <= 0 || ph <= 0) return;
+  LONG bar = std::max<LONG>(32, pw / 12);
+  if (!g_vr.dashTex || g_vr.dashTexSize.cx != pw || g_vr.dashTexSize.cy != ph + bar) {
+    Release(g_vr.dashTex);
+    D3D11_TEXTURE2D_DESC d{};
+    frame->GetDesc(&d);
+    d.Width = (UINT)pw;
+    d.Height = (UINT)(ph + bar);
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &g_vr.dashTex))) {
+      g_vr.dashTex = nullptr;
+      return;
+    }
+    g_vr.dashTexSize = SIZE{pw, ph + bar};
+    g_vr.dashPageH = ph;
+    // Mouse coordinates: the page's pixels (what PointAt takes), the toolbar under them.
+    g_vr.dashWidth = (float)(c.right - c.left);
+    g_vr.barHeight = (float)bar * (c.bottom - c.top) / ph;
+    vr::HmdVector2_t scale{{g_vr.dashWidth, (float)(c.bottom - c.top) + g_vr.barHeight}};
+    g_vr.overlay->SetOverlayMouseScale(g_vr.dash, &scale);
+    DrawBar();
+  }
+  ctx->CopySubresourceRegion(g_vr.dashTex, 0, 0, 0, 0, frame, 0, &box);
+  SetDashTexture();
+}
+
+void SetHover(int i) {
+  if (i == g_vr.hover) return;
+  g_vr.hover = i;
+  DrawBar();
+  SetDashTexture();
+}
+
+std::string ToUtf8(const std::wstring& w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s(n, '\0');
+  if (n) WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+  return s;
+}
+
+void ShowKeyboard(uint64_t what, const std::wstring& text, bool single) {
+  g_vr.keyboard = what;
+  g_vr.editSingle = single;
+  g_vr.keyboardText = text;
+  if (!g_vr.overlay) return;  // the self-test: no SteamVR
+  vr::VROverlayHandle_t on = g_vr.pressOn != vr::k_ulOverlayHandleInvalid ? g_vr.pressOn : g_vr.dash;
+  g_vr.overlay->ShowKeyboardForOverlay(
+      on, vr::k_EGamepadTextInputModeNormal,
+      single ? vr::k_EGamepadTextInputLineModeSingleLine : vr::k_EGamepadTextInputLineModeMultipleLines,
+      vr::KeyboardFlag_Modal, what == kKeyNavigate ? "検索する言葉または URL" : "", 1000, ToUtf8(text).c_str(), what);
+}
+
+std::wstring JsonQuote(const std::wstring& s) {
+  std::wstring o = L"\"";
+  for (wchar_t ch : s) {
+    if (ch == L'"' || ch == L'\\') {
+      o += L'\\';
+      o += ch;
+    } else if (ch < 0x20) {
+      wchar_t b[8];
+      wsprintfW(b, L"\\u%04x", (unsigned)ch);
+      o += b;
+    } else {
+      o += ch;
+    }
+  }
+  return o + L"\"";
+}
+
+// What SteamVR's keyboard gave: like the address bar, or typed into the text
+// field (all of its text replaced, then Enter for one line, which sends a form).
+void KeyboardText(uint64_t what, const std::wstring& text) {
+  if (what == kKeyNavigate) {
+    if (!text.empty()) Navigate(text);
+    return;
+  }
+  if (what != kKeyEdit || !g.wv) return;
+  std::wstring insert = L"{\"text\":" + JsonQuote(text) + L"}";
+  bool enter = g_vr.editSingle;
+  g.wv->ExecuteScript(
+      L"(()=>{const e=document.activeElement;if(e&&e.select)e.select();else document.execCommand('selectAll')})()",
+      Callback<ICoreWebView2ExecuteScriptCompletedHandler>([insert, enter](HRESULT, LPCWSTR) -> HRESULT {
+        if (!g.wv) return S_OK;
+        g.wv->CallDevToolsProtocolMethod(
+            L"Input.insertText", insert.c_str(),
+            Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([enter](HRESULT, LPCWSTR) -> HRESULT {
+              if (!enter) return S_OK;
+              Cdp(L"Input.dispatchKeyEvent",
+                  L"{\"type\":\"keyDown\",\"key\":\"Enter\",\"code\":\"Enter\",\"windowsVirtualKeyCode\":13,\"text\":\"\\r\"}");
+              Cdp(L"Input.dispatchKeyEvent",
+                  L"{\"type\":\"keyUp\",\"key\":\"Enter\",\"code\":\"Enter\",\"windowsVirtualKeyCode\":13}");
+              return S_OK;
+            }).Get());
+        return S_OK;
+      }).Get());
+}
+
+void KeyboardDone(const vr::VREvent_t& e) {
+  // Seen as an overlay event and a global one (handled once); not another program's keyboard.
+  vr::VROverlayHandle_t on = e.data.keyboard.overlayHandle;
+  if (g_vr.keyboard == kKeyNone || !g_vr.overlay || e.data.keyboard.uUserValue != g_vr.keyboard ||
+      (on != vr::k_ulOverlayHandleInvalid && on != g_vr.handle && on != g_vr.dash))
+    return;
+  char text[4096] = "";
+  g_vr.overlay->GetKeyboardText(text, sizeof(text));
+  uint64_t what = g_vr.keyboard;
+  g_vr.keyboard = kKeyNone;
+  KeyboardText(what, Utf8ToWide(text));
+}
+
+void UseTool(int i) {
+  switch (i) {
+    case kToolFront: VrRecenter(); break;
+    case kToolSmaller:
+    case kToolLarger:
+      g.cfg.vrWidth = std::min(400, std::max(20, i == kToolLarger ? g.cfg.vrWidth * 5 / 4 : g.cfg.vrWidth * 4 / 5));
+      ApplyLook();
+      break;
+    case kToolBack: PostMessageW(g.hwnd, WM_APP_CMD, IDM_BACK, 0); break;
+    case kToolSearch: ShowKeyboard(kKeyNavigate, L"", true); break;
+    case kToolEnd: PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_TOGGLE, 0); break;  // not from inside the timer
+  }
+}
+
+// The laser on the toolbar: a button acts when the trigger is let go on it.
+void ToolbarEvent(uint32_t type, float x, uint32_t button) {
+  int i = g_vr.dashWidth > 0 ? std::min(kTools - 1, std::max(0, (int)(x * kTools / g_vr.dashWidth))) : -1;
+  SetHover(i);
+  if (button != vr::VRMouseButton_Left) return;
+  if (type == vr::VREvent_MouseButtonDown) {
+    g_vr.barDown = i;
+  } else if (type == vr::VREvent_MouseButtonUp) {
+    if (i >= 0 && i == g_vr.barDown) {
+      g_vr.pressOn = g_vr.dash;
+      UseTool(i);
+    }
+    g_vr.barDown = -1;
+  }
 }
 
 void OverlayEvents(vr::VROverlayHandle_t h) {
@@ -594,24 +831,39 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
     switch (e.eventType) {
       case vr::VREvent_MouseMove:
       case vr::VREvent_MouseButtonDown:
-      case vr::VREvent_MouseButtonUp:
-        PointAt(e.data.mouse.x, e.data.mouse.y);
+      case vr::VREvent_MouseButtonUp: {
+        float x = e.data.mouse.x, y = e.data.mouse.y;
+        if (h == g_vr.dash) {
+          if (!g_vr.pressed && y < g_vr.barHeight) {  // the toolbar (0,0 is the bottom left)
+            ToolbarEvent(e.eventType, x, e.data.mouse.button);
+            break;
+          }
+          SetHover(-1);
+          y = std::max(0.0f, y - g_vr.barHeight);
+        }
+        if (e.eventType == vr::VREvent_MouseButtonDown) g_vr.pressOn = h;
+        PointAt(x, y);
         Pointer(e.eventType, e.data.mouse.button, 0);
         break;
+      }
       case vr::VREvent_ScrollDiscrete:
-        Pointer(e.eventType, 0, e.data.scroll.ydelta);
+        if (h != g_vr.dash || g_vr.hover < 0) Pointer(e.eventType, 0, e.data.scroll.ydelta);
         break;
       case vr::VREvent_MouseLeave:  // a held trigger lets go where the laser left
+        if (h == g_vr.dash) {
+          SetHover(-1);
+          g_vr.barDown = -1;
+        }
         if (g_vr.pressed) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+        break;
+      case vr::VREvent_KeyboardDone:
+        KeyboardDone(e);
         break;
       case vr::VREvent_OverlayShown:
       case vr::VREvent_OverlayHidden:
         if (h == g_vr.dash) {
           g_vr.dashShown = e.eventType == vr::VREvent_OverlayShown;
-          if (g_vr.dashShown && g_vr.capture.Texture()) {  // the last picture at once, not at the next frame
-            vr::Texture_t t{g_vr.capture.Texture(), vr::TextureType_DirectX, vr::ColorSpace_Auto};
-            g_vr.overlay->SetOverlayTexture(h, &t);
-          }
+          ShowDash();  // the last picture at once, not at the next frame
         }
         break;
     }
@@ -695,6 +947,7 @@ bool VrTimer(UINT id) {
         VrStop();
         return true;
       }
+      if (e.eventType == vr::VREvent_KeyboardDone) KeyboardDone(e);
     }
   }
   OverlayEvents(g_vr.handle);
@@ -706,16 +959,15 @@ bool VrTimer(UINT id) {
       vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
       RECT c = WebViewRect();
       SIZE page{c.right - c.left, c.bottom - c.top};
-      bool resized = page.cx != g_vr.mouseScale.cx || page.cy != g_vr.mouseScale.cy;
-      if (resized) g_vr.mouseScale = page;
-      vr::HmdVector2_t scale{{(float)page.cx, (float)page.cy}};
-      for (vr::VROverlayHandle_t h : {g_vr.handle, g_vr.dash}) {
-        if (h == vr::k_ulOverlayHandleInvalid || (h == g_vr.dash && !g_vr.dashShown && !resized)) continue;
-        g_vr.overlay->SetOverlayTextureBounds(h, &b);
-        if (resized) g_vr.overlay->SetOverlayMouseScale(h, &scale);
-        if (h != g_vr.dash || g_vr.dashShown) g_vr.overlay->SetOverlayTexture(h, &t);  // the tab: only while open
+      if (page.cx != g_vr.mouseScale.cx || page.cy != g_vr.mouseScale.cy) {
+        g_vr.mouseScale = page;
+        vr::HmdVector2_t scale{{(float)page.cx, (float)page.cy}};
+        g_vr.overlay->SetOverlayMouseScale(g_vr.handle, &scale);
       }
+      g_vr.overlay->SetOverlayTextureBounds(g_vr.handle, &b);
+      g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);
     }
+    if (g_vr.dashShown) ShowDash();  // the tab: only while it is open
   }
   return true;
 }
@@ -732,6 +984,23 @@ bool VrCaptureTestStart(std::wstring* error) {
 bool VrTestPointer(UINT type, float x, float y, float scrollY) {
   if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
   return Pointer(type, vr::VRMouseButton_Left, scrollY);
+}
+
+// A text field clicked (float.js): "1:text" one line, "0:text" more. SteamVR's
+// keyboard opens if the laser clicked it, not the desktop's mouse.
+void VrOnEdit(const std::wstring& m) {
+  if (m.size() < 2 || m[1] != L':' || !g_vr.pressTick || GetTickCount64() - g_vr.pressTick > 2000) return;
+  g_vr.pressTick = 0;
+  ShowKeyboard(kKeyEdit, m.substr(2), m[0] == L'1');
+}
+
+// Self-test: what the keyboard was opened for, then its Done with this text.
+std::wstring VrTestKeyboard(const std::wstring& text) {
+  std::wstring was = g_vr.keyboard == kKeyEdit ? (g_vr.editSingle ? L"edit:1:" : L"edit:0:") + g_vr.keyboardText : L"none";
+  uint64_t what = g_vr.keyboard;
+  g_vr.keyboard = kKeyNone;
+  KeyboardText(what, text);
+  return was;
 }
 
 std::wstring VrCaptureTestResult() {
@@ -763,5 +1032,7 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
 bool VrTestPointer(UINT, float, float, float) { return false; }
+void VrOnEdit(const std::wstring&) {}
+std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }
 
 #endif

@@ -97,6 +97,21 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { window.__k = 0; document.addEventListener('keydown', () => window.__k++); });
   await page.keyboard.press('ArrowUp');
   check('unfit: page keeps its keys', (await page.evaluate(() => window.__k)) === 1);
+  // a text field clicked is reported to Float (SteamVR's keyboard, when the click came from the laser)
+  await page.evaluate(() => {
+    window.__msgs = [];
+    const d = document.createElement('div');
+    d.innerHTML = '<input id=vt value="lofi"><input id=vp type=password value=x><textarea id=va>a\nb</textarea>' +
+      '<input id=vc type=checkbox><input id=vr value=r readonly>';
+    d.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;background:#fff';
+    document.body.appendChild(d);
+  });
+  for (const id of ['#vt', '#vp', '#va', '#vc', '#vr']) await page.click(id);
+  await page.evaluate(() => document.getElementById('vt').click());  // not trusted: not reported
+  const edits = await page.evaluate(() => { const e = window.__msgs.filter(m => m.startsWith('edit:'));
+    document.getElementById('vt').parentNode.remove(); return e; });
+  check('edit: text fields clicked are reported, not passwords, checkboxes or read-only',
+    JSON.stringify(edits) === JSON.stringify(['edit:1:lofi', 'edit:0:a\nb']), edits);
 
   await page.evaluate(() => {
     window.__msgs = [];
