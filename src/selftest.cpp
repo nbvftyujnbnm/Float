@@ -600,7 +600,26 @@ void Step() {
              Next(500);
            });
       return;
-    case 19:
+    case 19:  // a channel in the light page, then its next page ("more")
+      Navigate(L"https://www.youtube.com/@LofiGirl/videos");
+      Next(8000);
+      return;
+    case 20:
+      Eval(L"(()=>{const n=document.querySelectorAll('[data-float-item]').length;"
+           L"const b=document.querySelector('#more button');if(b)b.click();window.__n0=n;return n})()",
+           [](const std::wstring&) { Next(6000); });
+      return;
+    case 21:
+      Eval(L"(()=>{const n=document.querySelectorAll('[data-float-item]').length;"
+           L"return {pass:window.__n0>0&&n>window.__n0,first:window.__n0,after:n,href:location.href,"
+           L"name:(document.querySelector('h2.ch')||{}).textContent||''}})()",
+           [](const std::wstring& r) {
+             // YouTube's API from this machine: recorded, not a build failure.
+             Record(L"youtube_light_channel_more", Passed(r), r, false);
+             Next(500);
+           });
+      return;
+    case 22:
       Finish();
       return;
   }
@@ -1030,7 +1049,7 @@ void SelfTestStart() {
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
-  SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
+  SetTimer(g.hwnd, kWatchdogTimer, 180000, nullptr);
   g.wv->NavigateToString(LoadTextResource(IDR_TEST_HTML).c_str());
 }
 
