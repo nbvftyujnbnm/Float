@@ -111,6 +111,7 @@ void ConfigInit() {
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
+  c.mediaBufferMb = Clamp(ReadInt(L"MediaBufferMB", c.mediaBufferMb), 0, 1024);
   c.vrOverlay = ReadInt(L"VrOverlay", c.vrOverlay) != 0;
   c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth), 10, 1000);
   c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance), 30, 1000);
@@ -154,6 +155,8 @@ void ConfigInit() {
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
   if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"BufferAhead", c.bufferAhead);
+  if (GetPrivateProfileIntW(kSec, L"MediaBufferMB", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"MediaBufferMB", c.mediaBufferMb);
   if (GetPrivateProfileIntW(kSec, L"VrWidth", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrWidth", c.vrWidth);
   if (GetPrivateProfileIntW(kSec, L"VrDistance", -1, g.iniPath.c_str()) == (UINT)-1)

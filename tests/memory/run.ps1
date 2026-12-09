@@ -45,8 +45,7 @@ $all = @(
   @{ name = 'default+maxh0'; defaults = $true; maxh = 0 },  # no MaxVideoHeight cap
   @{ name = 'default+ythome0'; defaults = $true; ythome = 0 },  # YouTube's own home / results, not Float's light page
   @{ name = 'default+trim0'; defaults = $true; trim = 0 },  # no working-set trims (TrimInFit, TrimInBackground, TrimAfterLoad)
-  # Chromium keeps played MSE data until 150 MB (video) / 12 MB (audio) per buffer; smaller limits evict it sooner.
-  @{ name = 'default+cap'; defaults = $true; args = '--mse-video-buffer-size-limit-mb=64 --mse-audio-buffer-size-limit-mb=8' },
+  @{ name = 'default+mse0'; defaults = $true; mediabuf = 0 },  # MediaBufferMB=0: Chromium keeps played MSE data up to 150 MB a buffer
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -54,12 +53,12 @@ if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' } 
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = if ($Configs) { $Configs } else { @('base', 'default') }  # local videos: any configuration asked for
-$scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
+$plan = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 # The same video through Media Source Extensions, as streaming sites play it
 # (needs media-v.webm / media-a.webm, made by CI next to media.webm).
 $mse = Join-Path (Split-Path -Parent $Media) 'mse.html'
 if ((Test-Path $mse) -and (Test-Path (Join-Path (Split-Path -Parent $Media) 'media-v.webm'))) {
-  $scenarios += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = $localConfigs; args = '--allow-file-access-from-files' }
+  $plan += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = $localConfigs; args = '--allow-file-access-from-files' }
 }
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
@@ -67,17 +66,18 @@ if ($Online) {
   # default+maxh0 (on request): no MaxVideoHeight cap; CI gets no video, so it shows nothing there.
   $ytConfigs = @('base', 'default', 'default+watchpage')
   if ($Configs -contains 'default+maxh0') { $ytConfigs += 'default+maxh0' }
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $ytConfigs }
-  $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
+  $plan += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $ytConfigs }
+  $plan += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
   # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
   # default: Float's light page (YouTubeHome=1); default+ythome0: YouTube's own pages with the other defaults.
   $pageConfigs = @('base', 'default', 'default+ythome0', 'default+background')
-  $scenarios += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
-  $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
-  $scenarios += @{ name = 'yt-channel'; url = 'https://www.youtube.com/@LofiGirl/videos'; configs = @('base', 'default'); page = $true }
+  $plan += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
+  $plan += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
+  $plan += @{ name = 'yt-channel'; url = 'https://www.youtube.com/@LofiGirl/videos'; configs = @('base', 'default'); page = $true }
 }
-if ($Url) { $scenarios += @{ name = 'custom'; url = $Url; configs = $(if ($Configs) { $Configs } else { @('default') }) } }
-if ($Scenarios) { $scenarios = @($scenarios | Where-Object { $Scenarios -contains $_.name }) }
+if ($Url) { $plan += @{ name = 'custom'; url = $Url; configs = $(if ($Configs) { $Configs } else { @('default') }) } }
+# PowerShell names ignore case: $Scenarios is the parameter, $plan what will run.
+if ($Scenarios) { $plan = @($plan | Where-Object { $Scenarios -contains $_.name }) }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
 function Summarize-Profile([string]$path) {
@@ -167,7 +167,7 @@ function Get-Growth($j) {
 $rows = @()
 $profiles = @()
 $localFailures = @()
-foreach ($s in $scenarios) {
+foreach ($s in $plan) {
   foreach ($c in ($all | Where-Object { $s.configs -contains $_.name })) {
     $dir = Join-Path $Out ("{0}-{1}" -f $s.name, ($c.name -replace '[^\w+-]', '_'))
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
@@ -184,6 +184,7 @@ foreach ($s in $scenarios) {
     if ($c.ContainsKey('maxh')) { $line += " --max-height $($c.maxh)" }
     if ($c.ContainsKey('ythome')) { $line += " --yt-home $($c.ythome)" }
     if ($c.ContainsKey('trim')) { $line += " --trim $($c.trim)" }
+    if ($c.ContainsKey('mediabuf')) { $line += " --media-buffer $($c.mediabuf)" }
     if ($Minutes -gt 0) { $line += " --minutes $Minutes" }
     if ($s.page) { $line += ' --page' }
     if ($c.background) { $line += ' --background' }
@@ -285,7 +286,7 @@ if ($Budget -and (Test-Path $Budget)) {
   $md += '| ID | scenario / config | metric | value | budget | result |'
   $md += '|---|---|---|---|---|---|'
   foreach ($b in (Get-Content $Budget -Raw | ConvertFrom-Json).memory) {
-    if (-not ($scenarios | Where-Object { $_.name -eq $b.scenario })) { continue }  # e.g. offline run
+    if (-not ($plan | Where-Object { $_.name -eq $b.scenario })) { continue }  # e.g. offline run
     if ($Configs -and $b.config -notin $Configs) { continue }
     $r = $rows | Where-Object { $_.scenario -eq $b.scenario -and $_.config -eq $b.config } | Select-Object -First 1
     $kind = if ($b.required) { 'required' } else { 'warning' }
@@ -309,5 +310,6 @@ if ($Budget -and (Test-Path $Budget)) {
 $md -join "`n" | Set-Content (Join-Path $Out 'results.md') -Encoding utf8
 if ($env:GITHUB_STEP_SUMMARY) { $md -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8 }
 $md -join "`n"
+if (-not $rows) { throw 'Nothing was measured: no scenario and configuration matched.' }
 if ($localFailures) { throw ($localFailures -join '; ') }
 if ($failed) { throw "$failed required benchmark budget(s) failed." }

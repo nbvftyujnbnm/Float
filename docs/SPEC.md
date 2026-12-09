@@ -157,6 +157,7 @@ CI が各項目を自動で検証する（7 章）。
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |
+| `MediaBufferMB` | 64 | MSE バッファ 1 本が持てる映像の量（MB）。超えると再生済みの部分から捨てる。音声はその 1/8（最小 2）。0 で Chromium の既定（映像 150 MB、音声 12 MB）、最大 1024 |
 | `MaxVideoHeight` | 720 | ページに「再生できる」と答える動画の高さの上限（縦長の動画は短い辺）。YouTube では超えた画質をプレイヤーの画質設定でも抑える。0 で無制限、最大 4320 |
 | `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する（F-V2）。メニューで切り替えると保存される |
 | `VrWidth` | 80 | VR に表示する幅（cm、10〜1000）。VR の操作バーの「小さく」「大きく」でも変わり、終了時に保存される |
@@ -192,6 +193,10 @@ VR 表示（F-V2）を有効にして起動したとき追加（窓が他の窓�
 ```
 --disable-features=CalculateNativeWinOcclusion
 ```
+
+`MediaBufferMB` が 0 でなければ追加（既定 64 のとき）：
+`--mse-video-buffer-size-limit-mb=64 --mse-audio-buffer-size-limit-mb=8`
+（音声は 1/8、16 未満では 2）。
 
 ## 6. 既知の制約
 
