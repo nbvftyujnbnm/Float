@@ -62,6 +62,14 @@ void Eval(const wchar_t* js, std::function<void(const std::wstring&)> cb) {
 
 bool Passed(const std::wstring& json) { return json.find(L"\"pass\":true") != std::wstring::npos; }
 
+namespace mt {
+extern const wchar_t kPlayJs[], kMarkJs[], kKickJs[];
+void WatchFrames();
+void VideoEval(const wchar_t* js, std::function<void(const std::wstring&)> cb);
+long FrameProgress(const std::wstring& playback);
+bool IsPlaying(const std::wstring& playback);
+}  // namespace mt
+
 int Dist(COLORREF a, COLORREF b) {
   return std::abs(GetRValue(a) - GetRValue(b)) + std::abs(GetGValue(a) - GetGValue(b)) +
          std::abs(GetBValue(a) - GetBValue(b));
@@ -533,22 +541,37 @@ void Step() {
            });
       return;
     case 15:  // a YouTube video URL opens Float's player page
-      Navigate(L"https://youtu.be/aqz-KE-bpKQ?t=90");
+      Navigate(L"https://youtu.be/floatTest00?t=90");
       Next(4000);
       return;
     case 16:
       Eval(L"(()=>{const f=document.querySelector('iframe');"
-           L"return {pass:location.href==='https://float.example/watch?v=aqz-KE-bpKQ&t=90'&&!!f&&"
-           L"f.src.startsWith('https://www.youtube.com/embed/aqz-KE-bpKQ?')&&f.src.includes('start=90'),"
+           L"return {pass:location.href==='https://float.example/watch?v=floatTest00&t=90'&&!!f&&"
+           L"f.src.startsWith('https://www.youtube.com/embed/floatTest00?')&&f.src.includes('start=90'),"
            L"href:location.href,src:f&&f.src,title:document.title}})()",
            [](const std::wstring& r) {
              Record(L"youtube_player_page", Passed(r), r + L" fallback=" + g_ytMsg);
-             ScreenShot(L"06-youtube-player", nullptr);
-             Preview(L"06-youtube-player");
-             Next(500);
+             Next(100);
            });
       return;
     case 17:
+      mt::VideoEval(mt::kKickJs, [](const std::wstring&) { Next(1800); });
+      return;
+    case 18:
+      mt::VideoEval(mt::kPlayJs, [](const std::wstring& r) {
+        Record(L"youtube_embed_playback", mt::IsPlaying(r), r);
+        mt::VideoEval(mt::kMarkJs, [](const std::wstring&) { Next(1800); });
+      });
+      return;
+    case 19:
+      mt::VideoEval(mt::kPlayJs, [](const std::wstring& r) {
+        Record(L"youtube_embed_progress", mt::IsPlaying(r) && mt::FrameProgress(r) > 0, r);
+        ScreenShot(L"06-youtube-player", nullptr);
+        Preview(L"06-youtube-player");
+        Next(500);
+      });
+      return;
+    case 20:
       Finish();
       return;
   }
@@ -599,6 +622,16 @@ const wchar_t kMarkJs[] =
     L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
     L"window.__mtStart={v,f:q.totalVideoFrames||0};})()";
 const int kMinProgressFrames = 150;  // ~5 s of video over the 30 s of samples
+
+long FrameProgress(const std::wstring& playback) {
+  constexpr wchar_t key[] = L"\"progress\":";
+  const size_t p = playback.find(key);
+  return p == std::wstring::npos ? 0 : wcstol(playback.c_str() + p + ARRAYSIZE(key) - 1, nullptr, 10);
+}
+
+bool IsPlaying(const std::wstring& playback) {
+  return playback.find(L"\"playing\":true") != std::wstring::npos;
+}
 
 // Like a user pressing play: the largest video on the page, if paused.
 const wchar_t kKickJs[] =
@@ -855,7 +888,7 @@ void Step() {
         return;
       }
       VideoEval(kPlayJs, [](const std::wstring& r) {
-        playing = r.find(L"\"playing\":true") != std::wstring::npos;
+        playing = IsPlaying(r);
         if (!playing && ++polls == 8) VideoEval(kKickJs, [](const std::wstring&) {});  // a player that waits for a click
         if (!playing && polls == 14) ClickCenter();
         if (!playing && polls < 45) return Tick(1000);
@@ -901,10 +934,7 @@ void Done() {
   }
   Preview(L"memtest", [] {
     VideoEval(kPlayJs, [](const std::wstring& r) {
-      playing = r.find(L"\"playing\":true") != std::wstring::npos;
-      size_t p = r.find(L"\"progress\":");
-      long frames = p == std::wstring::npos ? 0 : wcstol(r.c_str() + p + 11, nullptr, 10);
-      if (frames < kMinProgressFrames) playing = false;  // stalled while "playing"
+      playing = IsPlaying(r) && FrameProgress(r) >= kMinProgressFrames;
       Finish(r);
     });
   });
@@ -965,8 +995,36 @@ void SelfTestConfig() {
   }
 }
 
+ComPtr<ICoreWebView2WebResourceResponse> SelfTestEmbedResponse(const std::wstring& uri) {
+  ComPtr<ICoreWebView2WebResourceResponse> response;
+  if (uri != kSelfTestEmbedUrl && uri.rfind(std::wstring(kSelfTestEmbedUrl) + L"?", 0) != 0)
+    return response;
+
+  // The video is in a separate origin, just like the real embed. A canvas
+  // supplies its frames without YouTube or a downloaded media fixture.
+  static constexpr char html[] = R"html(<!doctype html><title>Float embed test</title>
+<canvas width="320" height="180" hidden></canvas><video muted playsinline></video>
+<script>
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+let tick = 0;
+setInterval(() => {
+  ctx.fillStyle = ++tick % 2 ? '#182e44' : '#46859b';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}, 33);
+document.querySelector('video').srcObject = canvas.captureStream(30);
+</script>)html";
+  auto stream = ComPtr<IStream>::Adopt(
+      SHCreateMemStream(reinterpret_cast<const BYTE*>(html), sizeof(html) - 1));
+  if (stream)
+    g.env->CreateWebResourceResponse(stream.Get(), 200, L"OK",
+        L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store", response.Put());
+  return response;
+}
+
 void SelfTestStart() {
   if (g.memtest) return mt::Start();
+  mt::WatchFrames();
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);

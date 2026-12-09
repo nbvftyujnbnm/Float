@@ -63,7 +63,7 @@ CI が各項目を自動で検証する（7 章）。
 
 | ID | 要件 | 検証 |
 |---|---|---|
-| F-Y1 | `YouTubePlayer` が有効なら、YouTube の動画・再生リストの URL（`watch`・`youtu.be`・`shorts`・`live`・`embed`・`playlist`。開始時刻 `t` と再生リスト `list` を引き継ぐ）は、Float のプレイヤーページ `https://float.example/watch` で開く。このページは exe 内から返し、外部に通信しない | self（youtube_urls, youtube_player_page） |
+| F-Y1 | `YouTubePlayer` が有効なら、YouTube の動画・再生リストの URL（`watch`・`youtu.be`・`shorts`・`live`・`embed`・`playlist`。開始時刻 `t` と再生リスト `list` を引き継ぐ）は、Float のプレイヤーページ `https://float.example/watch` で開く。このページは exe 内から返し、外部に通信しない | self（youtube_urls, youtube_player_page, youtube_embed_playback, youtube_embed_progress） |
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
 | F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
 | F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |

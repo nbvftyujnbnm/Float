@@ -365,6 +365,10 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   // The player page is served from the exe; nothing for its path goes out.
   // Blocked ad / tracking requests (BlockAds) are answered here too.
   AddRequestFilter((std::wstring(kPlayerPrefix) + L"*").c_str());
+#ifdef FLOAT_SELFTEST
+  if (!g.selftestDir.empty() && !g.memtest)
+    AddRequestFilter((std::wstring(kSelfTestEmbedUrl) + L"*").c_str());
+#endif
   if (g.cfg.blockAds)
     for (const wchar_t* p : kBlocked) AddRequestFilter(p);
   g.wv->add_WebResourceRequested(
@@ -373,6 +377,11 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             ComPtr<ICoreWebView2WebResourceRequest> req;
             CoStr uri;
             if (FAILED(a->get_Request(req.Put())) || !req || FAILED(req->get_Uri(uri.Put()))) return S_OK;
+#ifdef FLOAT_SELFTEST
+            if (!g.selftestDir.empty() && !g.memtest) {
+              if (auto fixture = SelfTestEmbedResponse(uri.Get())) return a->put_Response(fixture.Get());
+            }
+#endif
             auto resp = IsPlayerUrl(uri.Get()) ? PlayerResponse(uri.Get()) : EmptyResponse();
             if (resp) a->put_Response(resp.Get());
             return S_OK;

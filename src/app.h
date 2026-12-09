@@ -180,6 +180,8 @@ void SelfTestConfig();        // redirects ini/data into the test folder
 void SelfTestStart();
 void SelfTestOnNavigation();
 void SelfTestOnMessage(const std::wstring& msg);
+constexpr wchar_t kSelfTestEmbedUrl[] = L"https://www.youtube.com/embed/floatTest00";
+ComPtr<ICoreWebView2WebResourceResponse> SelfTestEmbedResponse(const std::wstring& uri);
 void SelfTestTimer(UINT id);
 extern int g_selftestExit;
 #endif
