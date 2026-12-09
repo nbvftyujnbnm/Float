@@ -30,6 +30,7 @@ struct Config {
   int bufferAhead = 30;             // seconds of video ahead (0 = no limit)
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
   bool trimInFit = true;            // memory target LOW while only the video is shown
+  bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
@@ -75,6 +76,7 @@ struct App {
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testHw = false;       // --hw-only: keep HardwareDecodeOnly on in --memtest runs
   int testAhead = -1;        // --ahead N: optional BufferAhead override
+  int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif

@@ -109,6 +109,45 @@
     };
   }
 
+  // ---- animation frames while fitted --------------------------------------
+  // While only the video is shown, the rest of the page is hidden but its
+  // requestAnimationFrame loops (comment layers, player UI, ads) keep drawing
+  // every frame. While this document has a video fitted, those callbacks run
+  // once a second instead. Players already cope with no frames at all (a
+  // background tab gets none), and the video itself does not use them.
+  const THROTTLE = /*{{THROTTLE}}*/false;  // ThrottleInFit in Float.ini (set by browser.cpp)
+  const slow = { on: false, queue: new Map(), timer: 0, next: 0x40000000, flush: null };
+  if (THROTTLE && typeof window.requestAnimationFrame === 'function') {
+    const raf = window.requestAnimationFrame, caf = window.cancelAnimationFrame;
+    slow.flush = () => {
+      clearTimeout(slow.timer);
+      slow.timer = 0;
+      if (!slow.queue.size) return;
+      const batch = [...slow.queue.values()];
+      slow.queue.clear();
+      raf.call(window, (ts) => {
+        for (const cb of batch) {
+          try { cb(ts); } catch (e) { setTimeout(() => { throw e; }); }
+        }
+      });
+    };
+    window.requestAnimationFrame = function requestAnimationFrame(cb) {
+      if (!slow.on || typeof cb !== 'function') return raf.call(window, cb);
+      const id = slow.next++;
+      slow.queue.set(id, cb);
+      if (!slow.timer) slow.timer = setTimeout(slow.flush, 1000);
+      return id;
+    };
+    window.cancelAnimationFrame = function cancelAnimationFrame(id) {
+      if (!slow.queue.delete(id)) caf.call(window, id);
+    };
+  }
+  const setSlow = (on) => {
+    if (!slow.flush || slow.on === on) return;
+    slow.on = on;
+    if (!on) slow.flush();  // back to every frame: run what is waiting now
+  };
+
   const FIT = 'data-float-fit';
   const TARGET = 'data-float-target';
   const CHAIN = 'data-float-chain';
@@ -302,6 +341,7 @@
       S.chain.push(n);
     }
     if (!fillsViewport(el)) return false;
+    setSlow(true);  // everything but the target is hidden now
     if (S.video) {
       S.video.controls = true;   // native controls: seek bar, volume, etc.
       S.video.addEventListener('resize', onVideoSize);
@@ -331,6 +371,7 @@
     for (const n of S.chain) n.removeAttribute(CHAIN);
     document.documentElement.removeAttribute(FIT);
     document.documentElement.removeAttribute(IDLE);
+    setSlow(false);
     S.el = S.video = S.frame = null;
     S.chain = [];
   }
@@ -480,7 +521,7 @@
   Object.defineProperty(window, '__float', {
     value: Object.freeze({
       fit: (on, wait, request) => fit(!!on, !!wait, request),
-      state: () => ({ on: S.on, target: S.el ? S.el.tagName : null }),
+      state: () => ({ on: S.on, target: S.el ? S.el.tagName : null, slow: slow.on }),
     }),
   });
 })();

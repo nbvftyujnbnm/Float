@@ -31,9 +31,10 @@ $all = @(
   @{ name = 'saver'; saver = $true },
   @{ name = 'default'; defaults = $true },
   @{ name = 'default+ahead0'; defaults = $true; ahead = 0 },
+  @{ name = 'default+throttle0'; defaults = $true; throttle = 0 },  # page animation frames not slowed
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'default', 'default+ahead0')
+$siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
@@ -42,7 +43,7 @@ if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
   # Player-only pages (embed) were measured once and do not autoplay here:
   # YouTube embed 93 MB / Niconico embed 84 MB working set (watch pages 181 / 243).
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default') }
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+throttle0') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
 }
 
@@ -57,6 +58,7 @@ foreach ($s in $scenarios) {
     if ($c.defaults) { $line += ' --product-defaults' }
     if ($c.saver) { $line += ' --saver' }
     if ($c.ContainsKey('ahead')) { $line += " --ahead $($c.ahead)" }
+    if ($c.ContainsKey('throttle')) { $line += " --throttle $($c.throttle)" }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru

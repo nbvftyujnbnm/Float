@@ -210,6 +210,44 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('codec: hw-only keeps VP8, Opus and other queries', h.vp8 && h.opus && hwInfo, h);
   await ctx2.close();
 
+  // 10. ThrottleInFit: hidden page's animation frames run about once a second while fitted
+  for (const throttle of [false, true]) {
+    const c4 = await browser.newContext();
+    await c4.addInitScript(STUB);
+    await c4.addInitScript(throttle ? FLOAT_JS.replace('/*{{THROTTLE}}*/false', 'true') : FLOAT_JS);
+    const p4 = await c4.newPage();
+    await p4.goto('http://127.0.0.1:8801/selftest.html'); await sleep(500);
+    await p4.evaluate(() => {
+      window.__raf = 0;
+      const loop = () => { window.__raf++; requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    });
+    const count = async (ms) => {
+      await p4.evaluate(() => { window.__raf = 0; });
+      await sleep(ms);
+      return p4.evaluate(() => window.__raf);
+    };
+    const before = await count(1000);
+    await p4.evaluate(() => __float.fit(true, false, '1')); await sleep(200);
+    const fitted = await count(2500);
+    const cancelled = await p4.evaluate(() => new Promise((done) => {
+      let ran = false;
+      cancelAnimationFrame(requestAnimationFrame(() => { ran = true; }));
+      setTimeout(() => done(!ran), 1500);
+    }));
+    const state = await p4.evaluate(() => __float.state());
+    await p4.evaluate(() => __float.fit(false)); await sleep(200);
+    const after = await count(1000);
+    if (throttle) {
+      check('raf: throttle on: about 1/s while fitted, full rate before and after',
+        before > 20 && fitted >= 1 && fitted <= 4 && after > 20 && state.slow === true, { before, fitted, after, state });
+      check('raf: throttle on: cancelAnimationFrame still cancels', cancelled, cancelled);
+    } else {
+      check('raf: throttle off: full rate while fitted', before > 20 && fitted > 50 && state.slow === false, { before, fitted, state });
+    }
+    await c4.close();
+  }
+
   // 9. BufferAhead: past the limit, appendBuffer fails like a full buffer (QuotaExceededError)
   const clip = path.join(__dirname, 'site', 'clip.webm');
   let ffmpegOk = fs.existsSync(clip);

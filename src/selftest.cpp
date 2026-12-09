@@ -686,8 +686,10 @@ void SelfTestConfig() {
       g.cfg.strictTracking = g.testStrict;
       g.cfg.bufferAhead = 0;
       g.cfg.trimInFit = g.testMemLow;
+      g.cfg.throttleInFit = false;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
+    if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;
     g.cfg.browserArgs = g.testArgs;
   }
 }

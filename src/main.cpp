@@ -36,6 +36,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testHw = true;
     } else if (a == L"--ahead" && i + 1 < argc) {
       g.testAhead = _wtoi(argv[++i]);
+    } else if (a == L"--throttle" && i + 1 < argc) {
+      g.testThrottle = _wtoi(argv[++i]);
     } else if (a == L"--strict") {
       g.testStrict = true;
 #endif

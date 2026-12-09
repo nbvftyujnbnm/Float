@@ -48,6 +48,7 @@ CI が各項目を自動で検証する（7 章）。
 | F-F4 | 動画が後から現れるページでは最大 10 秒待つ。選択した iframe から応答がない場合は最大 12 秒で iframe 自体の表示に切り替える | fit（late, none, sandboxed iframe） |
 | F-F5 | フィット中のキー：Space/K、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M、< > 速度、0〜9 位置。画面に表示する | fit（keys） |
 | F-F6 | フィットしていないときは、ページ自身のキー操作を奪わない | fit（unfit: page keeps its keys） |
+| F-F7 | `ThrottleInFit` が有効なら、フィット中のページのアニメーションフレームは 1 秒に 1 回程度。解除すると元の頻度に戻り、`cancelAnimationFrame` も効く | fit（raf） |
 
 ### 2.3 ナビゲーション
 
@@ -112,6 +113,7 @@ CI が各項目を自動で検証する（7 章）。
 | `DevTools` | 0 | F12 で DevTools |
 | `MemorySaver` | 1 | 補助プロセスをまとめる起動引数（5 章）を使う |
 | `TrimInFit` | 1 | フィットから 5 秒後に WebView2 のメモリ目標を LOW にする。フィット対象が切り替わったときも 5 秒後に再適用する |
+| `ThrottleInFit` | 1 | フィット中は、動画を表示している文書の `requestAnimationFrame` を 1 秒に 1 回にまとめる（隠れたコメント層・UI・広告の描画を止める） |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
 | `BufferAhead` | 30 | 動画に対応付けられた MSE バッファの先読み上限（秒）。0 で無制限、最大 3600 |

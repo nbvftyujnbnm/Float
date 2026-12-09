@@ -101,6 +101,7 @@ void ConfigInit() {
   c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
   c.memorySaver = ReadInt(L"MemorySaver", c.memorySaver) != 0;
   c.trimInFit = ReadInt(L"TrimInFit", c.trimInFit) != 0;
+  c.throttleInFit = ReadInt(L"ThrottleInFit", c.throttleInFit) != 0;
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
@@ -121,6 +122,8 @@ void ConfigInit() {
     WriteInt(L"MemorySaver", c.memorySaver);
   if (GetPrivateProfileIntW(kSec, L"TrimInFit", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"TrimInFit", c.trimInFit);
+  if (GetPrivateProfileIntW(kSec, L"ThrottleInFit", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"ThrottleInFit", c.throttleInFit);
   if (GetPrivateProfileIntW(kSec, L"HardwareDecodeOnly", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
   if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)
