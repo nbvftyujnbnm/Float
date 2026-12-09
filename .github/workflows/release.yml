@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build
         run: |
-          cmake -S . -B build -A ${{ matrix.arch }} -DFLOAT_RELEASE_TAG=${{ inputs.tag }}
+          cmake -S . -B build -A ${{ matrix.arch }} "-DFLOAT_RELEASE_TAG=${{ inputs.tag }}"  # quoted: PowerShell splits -D...=v2.0.0 at the dot
           cmake --build build --config MinSizeRel
       - name: Package
         shell: pwsh
@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build with --memtest
         run: |
-          cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON -DFLOAT_RELEASE_TAG=${{ inputs.tag }}
+          cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON "-DFLOAT_RELEASE_TAG=${{ inputs.tag }}"  # quoted: PowerShell splits -D...=v2.0.0 at the dot
           cmake --build build --config MinSizeRel
       - name: Test video (VP9 + Opus, 1280x720, 60 s)
         shell: pwsh
