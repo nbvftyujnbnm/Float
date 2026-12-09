@@ -114,7 +114,8 @@ foreach ($s in $scenarios) {
     if ($s.name -eq 'local' -and ($timedOut -or $p.ExitCode -ne 0 -or -not $j.playing -or $j.samples -ne 30)) {
       $localFailures += "$($c.name) did not complete local playback with 30 samples"
     }
-    $types = ($j.last.processes | ForEach-Object { '{0} {1}' -f $_.type, $_.ws_mb }) -join ', '
+    $types = ($j.last.processes | ForEach-Object {
+      if ($null -ne $_.cpu_pct) { '{0} {1} MB {2}%' -f $_.type, $_.ws_mb, $_.cpu_pct } else { '{0} {1} MB' -f $_.type, $_.ws_mb } }) -join ', '
     $row = [pscustomobject]@{
       scenario = $s.name; config = $c.name; playing = $j.playing; ahead = $j.buffer_ahead_s
       samples = $j.samples; fitted_samples = $j.fitted_samples; low_memory_samples = $j.low_memory_samples

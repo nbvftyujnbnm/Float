@@ -275,13 +275,26 @@ std::wstring Mb(SIZE_T b) {
   return t;
 }
 
-std::wstring SnapshotJson(const Snapshot& s) {
+// With `first` and the time since it: each process's CPU over that time, in
+// % of one core (null for a process that started later).
+std::wstring SnapshotJson(const Snapshot& s, const Snapshot* first = nullptr, ULONGLONG wallMs = 0) {
   std::wstring o = L"{\"ws_mb\": " + Mb(s.ws) + L", \"private_ws_mb\": " + Mb(s.pws) +
                    L", \"commit_mb\": " + Mb(s.commit) + L", \"processes\": [";
   for (size_t i = 0; i < s.procs.size(); ++i) {
     const Proc& p = s.procs[i];
     o += (i ? L", " : L"") + std::wstring(L"{\"type\": ") + JsonStr(p.type) + L", \"ws_mb\": " +
-         Mb(p.ws) + L", \"private_ws_mb\": " + Mb(p.pws) + L", \"commit_mb\": " + Mb(p.commit) + L"}";
+         Mb(p.ws) + L", \"private_ws_mb\": " + Mb(p.pws) + L", \"commit_mb\": " + Mb(p.commit);
+    if (first && wallMs) {
+      std::wstring cpu = L"null";
+      for (const auto& a : first->procs)
+        if (a.pid == p.pid && p.cpu >= a.cpu) {
+          wchar_t v[32];
+          swprintf(v, 32, L"%.1f", (p.cpu - a.cpu) / 10000.0 / wallMs * 100.0);
+          cpu = v;
+        }
+      o += L", \"cpu_pct\": " + cpu;
+    }
+    o += L"}";
   }
   return o + L"]}";
 }
@@ -658,7 +671,9 @@ void Finish(const std::wstring& play) {
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
       Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
       L",\n  \"page_main\": " + PageMainJson() +
-      L",\n  \"last\": " + (samples.empty() ? L"null" : SnapshotJson(samples.back())) + L"\n}\n";
+      L",\n  \"last\": " + (samples.empty() ? L"null"
+                                    : SnapshotJson(samples.back(), &samples.front(),
+                                                   times.back() - times.front())) + L"\n}\n";
   WriteUtf8(g.selftestDir + L"\\memtest.json", json);
   g_selftestExit = playing ? 0 : 3;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
