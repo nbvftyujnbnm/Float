@@ -60,39 +60,51 @@
   // ---- forward buffer limit ------------------------------------------------
   // Streaming players keep appending video far ahead of the playhead
   // (Niconico: 3 minutes), all of it held in the page's memory. Past AHEAD
-  // seconds, appendBuffer answers QuotaExceededError, exactly as Chromium
-  // does when its own buffer is full; players handle that by lowering their
-  // buffer goal and retrying later.
+  // seconds, appendBuffer can report QuotaExceededError. This is opt-in
+  // because players handle buffer pressure differently.
   const AHEAD = /*{{AHEAD}}*/0;  // BufferAhead in Float.ini (set by browser.cpp)
-  if (AHEAD > 0 && window.SourceBuffer) {
+  if (AHEAD > 0 && window.SourceBuffer && window.MediaSource) {
+    const urls = new WeakMap();     // MediaSource -> its object URLs
+    const sources = new WeakMap();  // SourceBuffer -> owning MediaSource
+    const createUrl = URL.createObjectURL;
+    URL.createObjectURL = function createObjectURL(object) {
+      const url = createUrl.call(this, object);
+      if (object instanceof MediaSource) {
+        let own = urls.get(object);
+        if (!own) urls.set(object, own = new Set());
+        own.add(url);
+      }
+      return url;
+    };
+    const add = MediaSource.prototype.addSourceBuffer;
+    MediaSource.prototype.addSourceBuffer = function addSourceBuffer(type) {
+      const buffer = add.call(this, type);
+      sources.set(buffer, this);
+      return buffer;
+    };
     const SB = SourceBuffer.prototype;
     const append = SB.appendBuffer;
-    // Position of the MSE-fed videos: the playing ones if any, else the
-    // paused ones (players fill the buffer before playback starts too).
-    const playhead = () => {
-      let play = null, all = null;
+    const mediaFor = (source) => {
+      const own = urls.get(source);
+      if (!own) return null;
       for (const v of document.querySelectorAll('video')) {
-        if (!v.src || !v.src.startsWith('blob:')) continue;
-        const t = v.currentTime;
-        all = all === null ? t : Math.min(all, t);
-        if (!v.paused) play = play === null ? t : Math.min(play, t);
+        if (own.has(v.currentSrc)) return v;
       }
-      return play !== null ? play : all;
+      return null;
     };
     SB.appendBuffer = function appendBuffer(data) {
+      const source = sources.get(this);
+      const video = source?.readyState === 'open' && !this.updating && mediaFor(source);
+      if (!video) return append.call(this, data);
+      let limited = false;
       try {
-        const t = playhead();
+        const t = video.currentTime;
         const b = this.buffered;
-        if (t !== null) {
-          for (let i = 0; i < b.length; i++) {
-            if (b.start(i) <= t + 0.5 && b.end(i) > t && b.end(i) - t > AHEAD) {
-              throw new DOMException('Float: buffer ahead limit', 'QuotaExceededError');
-            }
-          }
+        for (let i = 0; i < b.length; i++) {
+          if (b.start(i) <= t + 0.5 && b.end(i) - t > AHEAD) { limited = true; break; }
         }
-      } catch (e) {
-        if (e instanceof DOMException && e.name === 'QuotaExceededError') throw e;
-      }
+      } catch (_) { /* A removed buffer is handled by the original API. */ }
+      if (limited) throw new DOMException('Float: buffer ahead limit', 'QuotaExceededError');
       return append.call(this, data);
     };
   }
@@ -114,19 +126,32 @@
     for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === w) return true;
     return false;
   };
-  const RELAY = /^(?:drag|menu|grow|shrink|fit:[01]|aspect:\d{1,5}:\d{1,5})$/;
+  const GESTURE = /^(?:drag|menu|grow|shrink)$/;
+  const FIT_STATUS = /^(\d{1,10}):(fit:[01]|aspect:\d{1,5}:\d{1,5})$/;
+  const sendStatus = (msg, request = S.request) => { if (request) send(request + ':' + msg); };
 
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (!d || typeof d !== 'object' || typeof d.__float !== 'string') return;
-    e.stopImmediatePropagation();
     if (d.__float === 'up') {
-      if (!isChild(e.source) || typeof d.msg !== 'string' || !RELAY.test(d.msg)) return;
-      if (S.frame && e.source === S.frame && d.msg === 'fit:0') { stop(); }
+      if (typeof d.msg !== 'string' || !isChild(e.source)) return;
+      if (!GESTURE.test(d.msg)) {
+        const status = FIT_STATUS.exec(d.msg);
+        if (!status || !S.on || e.source !== S.frame || status[1] !== S.request) return;
+        if (status[2] === 'fit:0') stop();
+        else if (status[2] === 'fit:1') clearTimeout(S.frameReply);
+      }
+      e.stopImmediatePropagation();
       send(d.msg);
-    } else if (d.__float === 'down' && e.source === window.parent) {
-      if (d.cmd === 'fit') fit(!!d.on, true);
-      else if (d.cmd === 'key' && typeof d.key === 'string' && S.on) media(d.key);
+    } else if (!TOP && d.__float === 'down' && e.source === window.parent) {
+      if (d.cmd === 'fit' && typeof d.request === 'string' && /^\d{1,10}$/.test(d.request)) {
+        e.stopImmediatePropagation();
+        if (d.on && (!S.on || S.request !== d.request)) fit(true, true, d.request);
+        else if (!d.on && S.request === d.request) stop();
+      } else if (d.cmd === 'key' && typeof d.key === 'string' && S.on) {
+        e.stopImmediatePropagation();
+        media(d.key);
+      }
     }
   }, true);
 
@@ -188,8 +213,8 @@
   }
 
   const S = {
-    on: false, el: null, video: null, frame: null, chain: [],
-    controls: false, aspect: '', tries: 0, retry: 0, timer: 0, lost: 0, idle: 0,
+    on: false, request: '', el: null, video: null, frame: null, chain: [],
+    controls: false, aspect: '', tries: 0, retry: 0, timer: 0, lost: 0, idle: 0, frameReply: 0,
   };
 
   function videos() {
@@ -234,7 +259,20 @@
     const v = S.video;
     if (!v || !v.videoWidth || !v.videoHeight) return;
     const a = `aspect:${v.videoWidth}:${v.videoHeight}`;
-    if (a !== S.aspect) { S.aspect = a; send(a); }
+    if (a !== S.aspect) { S.aspect = a; sendStatus(a); }
+  }
+
+  function fillsViewport(el) {
+    const r = el.getBoundingClientRect();
+    return innerWidth > 0 && innerHeight > 0 && getComputedStyle(el).visibility === 'visible' &&
+      Math.abs(r.left) <= 2 && Math.abs(r.top) <= 2 &&
+      Math.abs(r.right - innerWidth) <= 2 && Math.abs(r.bottom - innerHeight) <= 2;
+  }
+
+  function requestFrameFit() {
+    clearTimeout(S.frameReply);
+    S.frame.postMessage({ __float: 'down', cmd: 'fit', on: true, request: S.request }, '*');
+    S.frameReply = setTimeout(() => failFit('動画をフィットできません'), 10000);
   }
 
   function apply(el) {
@@ -242,6 +280,7 @@
     S.el = el;
     S.video = el.tagName === 'VIDEO' ? el : null;
     S.frame = el.tagName === 'IFRAME' ? el.contentWindow : null;
+    S.controls = S.video?.controls ?? false;
     adopt(document, DOC_CSS);
     document.documentElement.setAttribute(FIT, '');
     el.setAttribute(TARGET, '');
@@ -256,17 +295,19 @@
       n.setAttribute(CHAIN, '');
       S.chain.push(n);
     }
+    if (!fillsViewport(el)) return false;
     if (S.video) {
-      S.controls = S.video.controls;
       S.video.controls = true;   // native controls: seek bar, volume, etc.
       S.video.addEventListener('resize', onVideoSize);
       S.video.addEventListener('loadedmetadata', onVideoSize);
       S.aspect = '';
+      sendStatus('fit:1');
       onVideoSize();
-      send('fit:1');
     } else if (S.frame) {
-      S.frame.postMessage({ __float: 'down', cmd: 'fit', on: true }, '*');
+      el.addEventListener('load', requestFrameFit);
+      requestFrameFit();
     }
+    return true;
   }
 
   function release() {
@@ -276,7 +317,9 @@
       S.video.removeEventListener('loadedmetadata', onVideoSize);
     }
     if (S.frame) {
-      try { S.frame.postMessage({ __float: 'down', cmd: 'fit', on: false }, '*'); } catch (_) {}
+      clearTimeout(S.frameReply);
+      S.el.removeEventListener('load', requestFrameFit);
+      try { S.frame.postMessage({ __float: 'down', cmd: 'fit', on: false, request: S.request }, '*'); } catch (_) {}
     }
     if (S.el) S.el.removeAttribute(TARGET);
     for (const n of S.chain) n.removeAttribute(CHAIN);
@@ -293,6 +336,14 @@
     clearTimeout(S.idle);
     S.timer = 0;
     release();
+    S.request = '';
+  }
+
+  function failFit(text) {
+    const request = S.request;
+    stop();
+    if (TOP && text) osd(text);
+    sendStatus('fit:0', request);
   }
 
   // Keeps following the page: players get replaced, SPAs swap documents.
@@ -303,32 +354,36 @@
       S.lost = 0;
       adopt(document, DOC_CSS);   // some pages reset adoptedStyleSheets
       if (!document.documentElement.hasAttribute(FIT)) document.documentElement.setAttribute(FIT, '');
+      if (!fillsViewport(el)) { failFit('動画をフィットできません'); return; }
       if (S.video && !S.video.controls) S.video.controls = true;
       return;
     }
     const next = pick();
-    if (next) { apply(next); return; }
-    if (++S.lost > 5) { stop(); send('fit:0'); }
+    if (next) {
+      if (!apply(next)) failFit('動画をフィットできません');
+      return;
+    }
+    if (++S.lost > 5) failFit();
   }
 
   function attempt(wait) {
     if (!S.on) return;
     const el = pick();
     if (el) {
-      apply(el);
+      if (!apply(el)) { failFit('動画をフィットできません'); return; }
       if (!S.timer) S.timer = setInterval(tick, 1000);
       return;
     }
     if (wait && ++S.tries < 25) { S.retry = setTimeout(() => attempt(true), 400); return; }
-    stop();
-    if (TOP) osd('動画が見つかりません');
-    send('fit:0');
+    failFit('動画が見つかりません');
   }
 
-  function fit(on, wait) {
-    if (!on) { stop(); return; }
-    clearTimeout(S.retry);
+  function fit(on, wait, request) {
+    stop();
+    if (!on || typeof request !== 'string' || !/^\d{1,10}$/.test(request)) return;
     S.on = true;
+    S.request = request;
+    S.lost = 0;
     S.tries = 0;
     attempt(wait);
   }
@@ -416,7 +471,7 @@
 
   Object.defineProperty(window, '__float', {
     value: Object.freeze({
-      fit: (on, wait) => fit(!!on, !!wait),
+      fit: (on, wait, request) => fit(!!on, !!wait, request),
       state: () => ({ on: S.on, target: S.el ? S.el.tagName : null }),
     }),
   });

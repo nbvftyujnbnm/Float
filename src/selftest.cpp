@@ -570,6 +570,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"trimmed\": " + (g.trimNow ? L"true" : L"false") +
       L",\n  \"hw_decode_only\": " + (g.cfg.hwDecodeOnly ? L"true" : L"false") +
       L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
+      L",\n  \"buffer_ahead_s\": " + std::to_wstring(g.cfg.bufferAhead) +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
@@ -651,12 +652,15 @@ void SelfTestConfig() {
   g.cfg = Config();  // defaults, whatever the machine's Float.ini says
   g.cfg.sites = sites;
   g.cfg.restoreLastUrl = false;
-  if (g.memtest) {  // the benchmark sets every flag itself
-    g.cfg.memorySaver = g.testSaver;
-    g.cfg.hwDecodeOnly = g.testHw;
-    g.cfg.strictTracking = g.testStrict;
-    g.cfg.bufferAhead = g.testAhead;
-    g.cfg.trimInFit = g.testMemLow;  // the product's own LOW-after-fit path
+  if (g.memtest) {
+    if (!g.testProductDefaults) {
+      g.cfg.memorySaver = g.testSaver;
+      g.cfg.hwDecodeOnly = g.testHw;
+      g.cfg.strictTracking = g.testStrict;
+      g.cfg.bufferAhead = 0;
+      g.cfg.trimInFit = g.testMemLow;
+    }
+    if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     g.cfg.browserArgs = g.testArgs;
   }
 }

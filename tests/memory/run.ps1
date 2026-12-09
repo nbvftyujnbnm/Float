@@ -21,24 +21,15 @@ $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
-# saver = Float's default MemorySaver flag set; args = extra browser flags.
+# Product defaults come from the application's Config, including new options.
 $all = @(
   @{ name = 'base' },
-  @{ name = 'saver' },
-  @{ name = 'default' },  # Float's defaults (below)
-  @{ name = 'default+ahead0' },  # no forward buffer limit
+  @{ name = 'saver'; saver = $true },
+  @{ name = 'default'; defaults = $true },
+  @{ name = 'default+ahead30'; defaults = $true; ahead = 30 },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-# Parts of a name turn on: saver = MemorySaver flags, trim = TrimInFit,
-# hw = HardwareDecodeOnly, strict = StrictTracking; default = all four and
-# BufferAhead 30 (aheadN sets N seconds, ahead0 no limit).
-foreach ($c in $all) {
-  if ($c.name -match 'ahead(\d+)') { $c.ahead = [int]$Matches[1] } elseif ($c.name -match 'default') { $c.ahead = 30 }
-  $d = $c.name -match 'default'
-  $c.saver = $d -or $c.name -match 'saver'; $c.trim = $d -or $c.name -match 'trim'
-  $c.hw = $d -or $c.name -match '\bhw\b'; $c.strict = $d -or $c.name -match 'strict'
-}
-$siteConfigs = @('base', 'default', 'default+ahead0')
+$siteConfigs = @('base', 'default', 'default+ahead30')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
@@ -52,29 +43,36 @@ if ($Online) {
 }
 
 $rows = @()
+$localFailures = @()
 foreach ($s in $scenarios) {
   foreach ($c in ($all | Where-Object { $s.configs -contains $_.name })) {
     $dir = Join-Path $Out ("{0}-{1}" -f $s.name, ($c.name -replace '[^\w+-]', '_'))
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     $line = "--memtest `"$dir`""
     if ($c.args) { $line += " --browser-args `"$($c.args)`"" }
+    if ($c.defaults) { $line += ' --product-defaults' }
     if ($c.saver) { $line += ' --saver' }
-    if ($c.trim) { $line += ' --mem-low' }
-    if ($c.hw) { $line += ' --hw-only' }
-    if ($c.strict) { $line += ' --strict' }
-    if ($c.ahead) { $line += " --ahead $($c.ahead)" }
+    if ($c.ContainsKey('ahead')) { $line += " --ahead $($c.ahead)" }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
     $null = $p.Handle
-    if (-not $p.WaitForExit(200000)) { $p.Kill(); Write-Host '   timed out' }
+    $timedOut = -not $p.WaitForExit(200000)
+    if ($timedOut) { $p.Kill(); Write-Host '   timed out' }
     Start-Sleep -Seconds 3  # let the WebView2 processes of this profile exit
     $json = Join-Path $dir 'memtest.json'
-    if (-not (Test-Path $json)) { Write-Host '   no result'; continue }
+    if (-not (Test-Path $json)) {
+      Write-Host '   no result'
+      if ($s.name -eq 'local') { $localFailures += "$($c.name) produced no result" }
+      continue
+    }
     $j = Get-Content $json -Raw | ConvertFrom-Json
+    if ($s.name -eq 'local' -and ($timedOut -or $p.ExitCode -ne 0 -or -not $j.playing -or $j.samples -ne 30)) {
+      $localFailures += "$($c.name) did not complete local playback with 30 samples"
+    }
     $types = ($j.last.processes | ForEach-Object { '{0} {1}' -f $_.type, $_.ws_mb }) -join ', '
     $row = [pscustomobject]@{
-      scenario = $s.name; config = $c.name; playing = $j.playing
+      scenario = $s.name; config = $c.name; playing = $j.playing; ahead = $j.buffer_ahead_s
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
       dropped_pct = if ($j.playback.frames -gt 0) { [math]::Round(100.0 * $j.playback.dropped / $j.playback.frames, 2) } else { $null }
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
@@ -98,10 +96,10 @@ if ($machine) {
          "GPU: $($machine.gpus -join ' / '), $($machine.dpi) DPI"
   $md += ''
 }
-$md += @('| scenario | config | playing | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
-        '|---|---|---|---|---|---|---|---|---|')
+$md += @('| scenario | config | playing | BufferAhead (s) | working set MB (median / min / last) | private WS MB (median / last) | commit MB | processes | CPU % (1 core) | video |',
+        '|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in $rows) {
-  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
+  $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ahead) | $($r.ws) / $($r.ws_min) / $($r.ws_last) | $($r.private_ws) / $($r.pws_last) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"
 }
 $md += ''
 $md += '<details><summary>per-process working set (last sample) and command line</summary>'
@@ -119,6 +117,7 @@ if ($Budget -and (Test-Path $Budget)) {
   $md += '|---|---|---|---|---|---|'
   foreach ($b in (Get-Content $Budget -Raw | ConvertFrom-Json).memory) {
     if (-not ($scenarios | Where-Object { $_.name -eq $b.scenario })) { continue }  # e.g. offline run
+    if ($Configs -and $b.config -notin $Configs) { continue }
     $r = $rows | Where-Object { $_.scenario -eq $b.scenario -and $_.config -eq $b.config } | Select-Object -First 1
     $kind = if ($b.required) { 'required' } else { 'warning' }
     $v = if ($r) { $r.($b.metric) } else { $null }
@@ -141,4 +140,5 @@ if ($Budget -and (Test-Path $Budget)) {
 $md -join "`n" | Set-Content (Join-Path $Out 'results.md') -Encoding utf8
 if ($env:GITHUB_STEP_SUMMARY) { $md -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8 }
 $md -join "`n"
-if ($failed) { Write-Host "$failed required budget(s) exceeded"; exit 1 }
+if ($localFailures) { throw ($localFailures -join '; ') }
+if ($failed) { throw "$failed required benchmark budget(s) failed." }
