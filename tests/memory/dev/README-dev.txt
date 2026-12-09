@@ -22,10 +22,11 @@ Float 開発版（計測機能付き）
 
 1 本の動画を再生し続け、10 秒ごとにメモリを記録します。最初の 1 分（Float がメモリを
 整理し終わるまで）より後にどれだけ増えたかを、プロセスの種類（画面描画・GPU・
-ブラウザー本体など）ごとに表にします。
+ブラウザー本体など）ごとに表にします。Float の既定と、再生済みの動画を捨てない設定
+（MediaBufferMB=0、2.0.0-beta.2 までと同じ）の 2 回を続けて測ります。
 
-    long.cmd                    YouTube（Big Buck Bunny）を 9 分
-    long.cmd 30 "URL"           URL の動画を 30 分（増えるのに気づいた動画で）
+    long.cmd                    YouTube（Big Buck Bunny）を 9 分 × 2 回（約 20 分）
+    long.cmd 30 "URL"           URL の動画を 30 分 × 2 回（増えるのに気づいた動画で）
 
 終わるとメモ帳で results-long\results.md が開きます。results-long フォルダーの中の
 series.csv（10 秒ごとの全記録）も一緒に共有してもらえると、原因を絞り込めます。
