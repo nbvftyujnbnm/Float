@@ -33,6 +33,19 @@ Windows 10.0.26300、16 論理 CPU、31 GB、GPU：AMD Radeon 780M（内蔵）�
   ソフトページフォールト、または GPU 処理の統合が原因の候補。未調査。
 - **YouTube は窓の大きさに合った画質（480p）を選んでいた**。コマ落ちは 0.7%。
 
+## ThrottleInFit の効果（CI、2026-12-09、61b9f92）
+
+フィット中、隠れたページの `requestAnimationFrame` を 1 秒に 1 回にまとめる設定。
+
+| ニコニコ動画 sm9・既定設定 | CPU（1 コア） | 合計 WS / 専有 WS | コマ落ち |
+|---|---|---|---|
+| ThrottleInFit=0 | 21.1% | 225 / 153 MB | 1 / 743 |
+| **ThrottleInFit=1（既定）** | **9.1%（−57%）** | 217 / 127 MB | 2 / 749 |
+
+- YouTube（CI ではページのみ）は差がない：3.2% → 3.4%。
+- コメント層を模したページ（300 件のテキストを毎フレーム描く canvas）で、Chromium の
+  メインスレッド稼働率は 7.1〜7.8% → 0.2%、再描画は 60 → 1 回/秒（`tests/fit` と同じ環境）。
+
 ## CI：GitHub Actions（GPU なし）
 
 Windows Server 2025、4 CPU、16 GB、GPU なし（Microsoft Hyper-V Video）、WebView2 158。
