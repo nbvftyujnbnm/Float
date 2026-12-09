@@ -476,6 +476,7 @@ int polls = 0;
 bool playing = false;
 std::vector<Snapshot> samples;
 std::vector<ULONGLONG> times;
+std::wstring timeline;  // experiment: [ws MB, fitShown, memLow] per sample
 
 const wchar_t kPlayJs[] =
     L"(()=>{const vs=[...document.querySelectorAll('video')];"
@@ -568,6 +569,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
       L",\n  \"trim_in_fit\": " + (g.cfg.trimInFit ? L"true" : L"false") +
       L",\n  \"trimmed\": " + (g.trimNow ? L"true" : L"false") +
+      L",\n  \"timeline\": [" + timeline + L"]" +
       L",\n  \"hw_decode_only\": " + (g.cfg.hwDecodeOnly ? L"true" : L"false") +
       L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
       L",\n  \"buffer_ahead_s\": " + std::to_wstring(g.cfg.bufferAhead) +
@@ -609,6 +611,7 @@ void Step() {
     case 5:
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
+      timeline += (timeline.empty() ? L"" : L",") + std::wstring(L"[") + std::to_wstring((int)(samples.back().ws >> 20)) + L"," + (g.fitShown ? L"1" : L"0") + L"," + (g.memLow ? L"1" : L"0") + L"]";
       if (samples.size() < 30) return Tick(1000);
       Preview(L"memtest", [] {  // what the page showed, then the final playback state
         Eval(kPlayJs, [](const std::wstring& r) {

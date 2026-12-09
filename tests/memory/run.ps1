@@ -29,16 +29,15 @@ $all = @(
   @{ name = 'default+ahead30'; defaults = $true; ahead = 30 },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'default', 'default+ahead30')
+$siteConfigs = @('default', 'default+ahead30')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = @('base', 'default')
+$localConfigs = @('default')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
   # Player-only pages (embed) were measured once and do not autoplay here:
   # YouTube embed 93 MB / Niconico embed 84 MB working set (watch pages 181 / 243).
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
 }
 
@@ -83,6 +82,7 @@ foreach ($s in $scenarios) {
     Write-Host ("   playing={0} ws={1} MB private_ws={2} MB commit={3} MB procs={4} cpu={5}%" -f `
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
+    Write-Host ("   timeline: " + (($j.timeline | ForEach-Object { '{0}{1}{2}' -f $_[0], $(if ($_[1]) { 'F' } else { '' }), $(if ($_[2]) { 'L' } else { '' }) }) -join ' '))
     if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | $($j.playback.text)" }
   }
 }
