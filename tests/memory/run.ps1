@@ -10,13 +10,17 @@
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [string]$Out = 'memtest-out',
-  [string]$Media = (Join-Path $PSScriptRoot 'media.html'),
+  [string]$Media,   # default: media.html next to this script
   [switch]$Online,
   [string[]]$Configs,
   # Spec budgets (docs/SPEC.md, chapter 3): required ones fail the run.
-  [string]$Budget = (Join-Path $PSScriptRoot '..\budget.json')
+  [string]$Budget   # default: ..\budget.json
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults.
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Media) { $Media = Join-Path $here 'media.html' }
+if (-not $Budget) { $Budget = Join-Path $here '..\budget.json' }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
