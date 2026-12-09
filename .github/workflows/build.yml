@@ -1,0 +1,104 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msvc:
+    name: MSVC ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A ${{ matrix.arch }}
+      - name: Build
+        run: cmake --build build --config MinSizeRel
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "Float-win-${{ matrix.arch }}".ToLower()
+          New-Item -ItemType Directory $out | Out-Null
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $out
+          Get-ChildItem $out | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: float-win-${{ matrix.arch }}
+          path: float-win-*
+
+  selftest:
+    name: Self-test (Windows, real WebView2)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with --selftest
+        run: |
+          cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON
+          cmake --build build --config MinSizeRel
+      - name: Ensure WebView2 runtime
+        shell: pwsh
+        run: |
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $keys = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id",
+                  "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$id",
+                  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$id"
+          $v = $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } |
+               Where-Object { $_ -and $_ -ne '0.0.0.0' } | Select-Object -First 1
+          if (-not $v) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2setup.exe
+            Start-Process .\wv2setup.exe -ArgumentList '/silent', '/install' -Wait
+          }
+          "WebView2 runtime: $v"
+      - name: Run self-test
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'selftest-out'
+          $p = Start-Process build\MinSizeRel\Float.exe -ArgumentList '--selftest', "`"$dir`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'self-test timed out' }
+          Get-Content (Join-Path $dir 'selftest.json')
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-results
+          path: |
+            selftest-out/*.json
+            selftest-out/*.png
+            selftest-out/*.bmp
+
+  mingw:
+    name: MinGW-w64 cross build (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix ninja-build
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+          cmake --build build
+          ls -l build/Float.exe build/WebView2Loader.dll
+
+  fit-js:
+    name: Video-fit script (Chromium)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tests/fit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node run.js

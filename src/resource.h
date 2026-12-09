@@ -1,0 +1,41 @@
+#pragma once
+
+#define IDI_APP        1
+#define IDR_FLOAT_JS   101
+#define IDR_HOME_HTML  102
+#ifdef FLOAT_SELFTEST
+#define IDR_TEST_HTML  103
+#endif
+
+// Menu commands
+#define IDM_OPENURL      1001
+#define IDM_PASTEURL     1002
+#define IDM_HOME         1003
+#define IDM_BACK         1004
+#define IDM_FORWARD      1005
+#define IDM_RELOAD       1006
+#define IDM_FIT          1010
+#define IDM_TOPMOST      1011
+#define IDM_ASPECT       1012
+#define IDM_MUTE         1013
+#define IDM_CLICKTHROUGH 1014
+#define IDM_FULLSCREEN   1015
+#define IDM_FS_MONITOR   1016
+#define IDM_SETTINGS     1020
+#define IDM_EXIT         1021
+#define IDM_NONE         1030  /* consumed key, nothing to do */
+#define IDM_ESCAPE       1031
+#define IDM_OPACITY_UP   1032
+#define IDM_OPACITY_DOWN 1033
+#define IDM_GROW         1034
+#define IDM_SHRINK       1035
+#define IDM_APPLY_ASPECT 1036
+#define IDM_OPACITY_0    1100  /* +0..7  -> 100%,90%..30% */
+#define IDM_CORNER_0     1120  /* +0..3  -> TL,TR,BL,BR */
+#define IDM_SIZE_0       1130  /* +0..3  -> S,M,L,XL */
+#define IDM_SITE_0       1200  /* +0..99 -> Config::sites */
+
+// System menu (low 4 bits must be zero)
+#define IDM_SYS_CLICKTHROUGH 0x0110
+#define IDM_SYS_TOPMOST      0x0120
+#define IDM_SYS_RESETPOS     0x0130

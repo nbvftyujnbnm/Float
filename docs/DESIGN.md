@@ -1,0 +1,184 @@
+# Float 設計書 — Windows 用・最軽量 PiP 動画サイト再生専用ブラウザ
+
+## 1. 目的と要件
+
+動画サイト（YouTube / Twitch / ニコニコ動画 など）を、**画面の隅に浮かぶ小さな窓**で
+「ながら見」するためのブラウザ。汎用ブラウザの機能は削り、PiP 再生だけに特化する。
+
+| 区分 | 要件 |
+|---|---|
+| 軽さ | 配布物が小さい／追加ランタイムが要らない／ホスト側の常駐メモリと待機 CPU が最小 |
+| PiP | 常に最前面・枠なし・ドラッグ移動・サイズ変更・縦横比維持・半透明・クリックスルー・画面の隅へ移動 |
+| 動画特化 | どのサイトでも「動画だけを窓いっぱい」にできる。サイトごとの個別対応に頼らない |
+| 再生専用 | ポップアップ・ダウンロード・通知・パスワード保存などのブラウザ機能は持たない |
+| 対応 OS | Windows 10 / 11（x64・ARM64） |
+
+## 2. 技術選定
+
+| 方式 | 配布サイズ | 追加ランタイム | 評価 |
+|---|---|---|---|
+| Electron | 100 MB〜（Chromium 同梱） | 不要 | ✗ 重い |
+| CEF | 100 MB〜（Chromium 同梱） | 不要 | ✗ 重い |
+| Tauri（Rust + WebView2） | 数 MB | 不要 | △ 軽いがフレームワーク層が乗る |
+| WinForms / WPF + WebView2 | 数百 KB + DLL 群 | .NET | △ |
+| **C++ / Win32 + WebView2（採用）** | **exe 1 本・数百 KB** | **不要** | ◎ |
+
+**採用理由**
+
+- **WebView2 ランタイムは Windows 10/11 に標準搭載**（Evergreen 版。Edge と同じエンジンで自動更新）。
+  Chromium を同梱しないので配布物は exe だけになる。H.264/AAC、ハードウェアデコード、
+  最新の Web 標準がそのまま使える。
+- ホスト側は **Win32 API と COM を直接呼ぶ C++** だけ。フレームワーク・GUI ツールキット・
+  .NET・VC++ 再頒布パッケージのどれにも依存しない（CRT は静的リンク）。
+- 動画のデコードと描画は WebView2（= Edge）側で行われるため、
+  ホストを軽くしても再生性能は Edge と同等。
+
+> 正直な注記：メモリの大半は WebView2 のブラウザ / GPU / レンダラーの各プロセスが使う
+> （Edge のタブ 1 つ分に相当）。Float が削れるのはホスト側と、不要なブラウザ機能の分。
+
+## 3. 全体構成
+
+```
+Float.exe（ホスト。単一スレッド STA、メッセージループのみ）
+ ├─ main.cpp     起動・引数・メッセージループ
+ ├─ window.cpp   枠なし窓、ヒットテスト、縦横比、不透明度、クリックスルー、
+ │               全画面、メニュー、ショートカット、URL バー
+ ├─ browser.cpp  WebView2 の生成・設定・イベント処理
+ ├─ config.cpp   Float.ini（UTF-16）の読み書き
+ ├─ util.cpp     入力 → URL / 検索 URL 変換 など
+ └─ リソース     float.js（全ページ・全 iframe に注入） / home.html（スタートページ）
+                 / アイコン / マニフェスト（Per-Monitor V2 DPI）
+        │ COM
+        ▼
+Microsoft Edge WebView2 Runtime（OS 同梱・共有）
+        ▲  chrome.webview.postMessage("drag" | "grow" | "menu" | "fit:1" | "aspect:W:H")
+        │  ExecuteScript("__float.fit(true)")
+float.js（各ページ・各 iframe。待機中はイベントリスナー数個だけ）
+```
+
+WebView2 のイベントハンドラー内では入れ子のメッセージループ（メニュー、ダイアログ、
+ウィンドウ移動）を回さず、`PostMessage` でウィンドウプロシージャへ戻してから実行する。
+
+## 4. 詳細設計
+
+### 4.1 ウィンドウ（PiP の器）
+
+| 機能 | 実装 |
+|---|---|
+| 枠なし | `WS_POPUP \| WS_THICKFRAME` + `WM_NCCALCSIZE` で 0 を返し、クライアント領域＝ウィンドウ全体にする |
+| サイズ変更 | 周囲 4 px（DPI 倍率）だけ WebView を避けて残し、`WM_NCHITTEST` で `HTLEFT` などを返す。OS 標準のリサイズとカーソルがそのまま使える |
+| 移動 | **Alt + ドラッグ**。float.js が検出 → ホストが `ReleaseCapture` + `WM_NCLBUTTONDOWN(HTCAPTION)` |
+| 拡大縮小 | **Alt + ホイール**（±10%）。画面の隅に近い角を固定し、作業領域内に収める |
+| 縦横比 | `WM_SIZING` で動画領域の比率を保つ。フィット中は実際の動画解像度（`videoWidth/Height`）に追従 |
+| 最前面 | `HWND_TOPMOST`（既定オン） |
+| 不透明度 | `WS_EX_LAYERED` + `SetLayeredWindowAttributes`。**100% のときは Layered を外す**（合成コストを払わない） |
+| クリックスルー | `WS_EX_LAYERED \| WS_EX_TRANSPARENT`。解除用のグローバルホットキー Ctrl+Alt+F は**有効中だけ**登録。タスクバーのシステムメニューからも解除できる |
+| 画面の隅へ | Ctrl+1〜4 で作業領域の四隅へ |
+| 全画面 | Alt+Enter でモニター全体（角丸・枠を一時解除） |
+| 最小化 | WebView を非表示にし、メモリ使用目標を LOW に（音声は継続） |
+| DPI | Per-Monitor V2。`WM_DPICHANGED` で再配置 |
+| Windows 11 | 小さい角丸、ダークのシステム UI |
+
+### 4.2 動画フィット（このアプリの核）
+
+サイトごとの個別対応（YouTube の embed URL への変換など）は行わず、**どのサイトでも動く汎用処理**にした。
+
+1. **対象の選択**：ページ内の `<video>`（開いた Shadow DOM 内も含む）を
+   「面積 × 再生中 × 読み込み済み × ミュートでない」でスコア化し、最大のものを選ぶ。
+   無ければ最大の `<iframe>` を選び、その中の float.js に処理を委ねる（**クロスオリジンでも可**）。
+2. **DOM は一切動かさない**：対象に属性を付け、Constructable Stylesheet
+   （`adoptedStyleSheets`）で以下を適用する。
+   - 対象：`position: fixed` で全面、`object-fit: contain`、最前面
+   - それ以外：`visibility: hidden`（クリックも素通りする）
+   - 祖先：`transform` / `filter` / `contain` / `opacity` など、`position: fixed` を閉じ込める
+     プロパティを無効化（Shadow DOM の境界もまたぐ）
+3. **CSP に阻まれない**：`<style>` 要素を挿入しないので、`style-src` を制限したサイトでも効く。
+4. **サイトのプレイヤーは動いたまま**：広告・字幕・画質切替・自動再生はサイト側の処理のまま。
+   隠れたサイト UI の代わりに、ネイティブの `controls`（シークバー・音量）、
+   キー操作（Space/K、←→、J/L、↑↓、M、0〜9、< >）、OSD 表示を提供する。
+5. **追従**：1 秒ごとに対象が生きているか確認し、プレイヤーが差し替わったら（SPA 遷移など）選び直す。
+   ページを移動してもフィットは維持し、新しいページで動画が現れるまで最大 10 秒待つ。
+6. **縦横比の連動**：動画の解像度をホストへ通知し、窓の形を動画に合わせる（4:3 なら 4:3 に）。
+
+もう一つの方法として、**サイトの全画面ボタン**も使える。`ContainsFullScreenElementChanged` を
+既定では無視するので、サイトの全画面表示がこの小窓の中いっぱいになる
+（＝サイト自身のコントロール付きの PiP）。設定でモニター全画面に切り替えられる。
+
+### 4.3 「再生専用」にするための制限
+
+| 項目 | 挙動 |
+|---|---|
+| ポップアップ | ユーザー操作によるものだけ同じ窓で開く。広告などの自動ポップアップは破棄 |
+| ダウンロード | すべてキャンセル |
+| 権限 | 自動再生のみ許可。カメラ・マイク・位置情報・通知・クリップボード読み取りなどは拒否 |
+| フォーム | パスワード保存・自動入力オフ |
+| 誤操作 | タッチパッドのスワイプによる戻る／進むをオフ |
+| 右クリック | ブラウザのメニューを Float のメニューに置換（テキスト入力欄と選択中は標準のまま） |
+| 配色 | ページには `prefers-color-scheme: dark` を通知（YouTube などがダークテーマになる） |
+
+### 4.4 軽量化の工夫
+
+| 対象 | 工夫 |
+|---|---|
+| 実行ファイル | C++/Win32 のみ。CRT 静的リンク、`/O1 /GL /OPT:REF /OPT:ICF`。MSVC 版はローダーも静的リンクして **exe 1 本** |
+| ランタイム | OS 同梱の WebView2 を共有するので追加ダウンロードなし |
+| 待機中 | タイマーもポーリングもない（フィット中の 1 秒ごとの確認のみ）。ページへの注入スクリプトもイベントを待つだけ |
+| ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`（Edge 独自 UI と SmartScreen 照会を停止） |
+| 起動時 | 既定背景を黒にして白いフラッシュを防ぐ |
+| 描画 | 不透明度 100% では Layered ウィンドウにしない。最小化中は WebView を非表示にしてメモリ目標 LOW |
+| 機能 | ダウンロード、通知、パスワード管理、ステータスバーなど再生に不要なものを無効化 |
+
+### 4.5 セキュリティ
+
+- ページからホストへのメッセージは `drag` などの決まった文字列だけを受け付ける。
+  さらにホスト側で**物理的なキー／マウスの状態**（Alt、Shift、左ボタン）を確認するので、
+  ページのスクリプトだけでは窓を動かしたりメニューを開いたりできない。
+- `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。
+- 新しいウィンドウ要求は http/https のときだけ、同じ窓で開く。
+
+### 4.6 設定ファイル（Float.ini）
+
+`%LOCALAPPDATA%\Float\Float.ini`（UTF-16）。exe と同じフォルダーに `Float.ini` を置くと
+**ポータブルモード**になり、設定と WebView2 のデータ（Cookie など）を `Float.data\` に保存する。
+
+| キー | 既定値 | 内容 |
+|---|---|---|
+| `Topmost` | 1 | 最前面に固定 |
+| `Opacity` | 100 | 不透明度（20〜100） |
+| `AspectLock` | 1 | 縦横比を固定 |
+| `FrameWidth` | 4 | リサイズ用の枠の太さ（0〜16、DIP） |
+| `RestoreLastUrl` | 1 | 前回のページを開いて起動 |
+| `HomeUrl` | （空） | 空ならスタートページ |
+| `SearchUrl` | YouTube 検索 | URL でない入力の検索先（`%s` が語句） |
+| `FullscreenToMonitor` | 0 | サイトの全画面をモニター全体にする |
+| `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数 |
+| `DevTools` | 0 | F12 で DevTools を開けるようにする |
+| `[Sites]` | YouTube ほか | メニューとスタートページに出すサイト（`名前=URL`） |
+
+## 5. ビルドと配布
+
+| 方法 | 成果物 |
+|---|---|
+| MSVC（推奨・CI のリリース） | `Float.exe` 単体（`WebView2LoaderStatic.lib` を静的リンク） |
+| MinGW-w64（Linux からのクロスビルドにも対応） | `Float.exe` + `WebView2Loader.dll` |
+
+- CMake が WebView2 SDK（NuGet パッケージ）を SHA-256 検証付きで取得する。必要なのはヘッダーとローダーだけ。
+- GCC は `__declspec(uuid)` を持たないので、`WebView2.h` からインターフェース ID を抽出して
+  `__CRT_UUID_DECL` を生成する（`cmake/webview2.cmake`）。
+- 再頒布物には WebView2 SDK のライセンス（`WebView2-LICENSE.txt`）を同梱する。
+
+## 6. テスト
+
+| テスト | 内容 |
+|---|---|
+| `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
+| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、結果 JSON とスクリーンショットを出力 |
+| GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
+
+## 7. 既知の制約と今後
+
+- DRM 保護されたサイト（Netflix など）が再生できるかは WebView2 ランタイム次第（未検証）。
+- フィット中はサイト独自の UI（画質設定、広告スキップなど）が隠れる。Esc で戻すか、サイトの全画面ボタンを使う。
+- 閉じた（closed）Shadow DOM の中の動画は検出できない。
+- 広告ブロックは持たない（軽さと互換性を優先）。
+- 今後の候補：タスクトレイ常駐、URL を Float で開く「送る」メニュー、窓ごとのプリセット。

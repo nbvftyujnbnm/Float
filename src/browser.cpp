@@ -1,0 +1,443 @@
+// WebView2 setup and events.
+#include "app.h"
+
+#include <cwchar>
+#include "resource.h"
+#include "version.h"
+
+namespace {
+
+// Light-weight defaults: autoplay without a click, no SmartScreen lookups,
+// no out-of-process Edge UI for things a player never shows.
+const wchar_t kBaseArgs[] =
+    L"--autoplay-policy=no-user-gesture-required "
+    L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+// Any Evergreen runtime from the first stable release on is accepted; newer
+// APIs are probed with QueryInterface and skipped when missing.
+const wchar_t kMinRuntime[] = L"86.0.616.0";
+
+class EnvOptions final : public ICoreWebView2EnvironmentOptions {
+ public:
+  explicit EnvOptions(std::wstring args) : args_(std::move(args)) {}
+  virtual ~EnvOptions() = default;
+
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+    if (!out) return E_POINTER;
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ICoreWebView2EnvironmentOptions))) {
+      *out = static_cast<ICoreWebView2EnvironmentOptions*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&ref_); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    LONG r = InterlockedDecrement(&ref_);
+    if (r == 0) delete this;
+    return (ULONG)r;
+  }
+
+  HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR* v) override { return Dup(args_, v); }
+  HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR v) override { args_ = v ? v : L""; return S_OK; }
+  HRESULT STDMETHODCALLTYPE get_Language(LPWSTR* v) override { return Dup(lang_, v); }
+  HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR v) override { lang_ = v ? v : L""; return S_OK; }
+  HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR* v) override { return Dup(ver_, v); }
+  HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR v) override { ver_ = v ? v : L""; return S_OK; }
+  HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL* v) override {
+    if (!v) return E_POINTER;
+    *v = FALSE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL) override { return S_OK; }
+
+ private:
+  static HRESULT Dup(const std::wstring& s, LPWSTR* out) {
+    if (!out) return E_POINTER;
+    size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    *out = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+    if (!*out) return E_OUTOFMEMORY;
+    memcpy(*out, s.c_str(), bytes);
+    return S_OK;
+  }
+  LONG ref_ = 1;
+  std::wstring args_, lang_, ver_ = kMinRuntime;
+};
+
+using CreateEnvFn = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*,
+                                             ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
+
+HRESULT CreateEnvironment(PCWSTR dataDir, ICoreWebView2EnvironmentOptions* opts,
+                          ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* done) {
+#ifdef FLOAT_STATIC_LOADER
+  return CreateCoreWebView2EnvironmentWithOptions(nullptr, dataDir, opts, done);
+#else
+  static CreateEnvFn fn = nullptr;
+  if (!fn) {
+    // Only from our own folder, never from the search path.
+    std::wstring dll = ExeDir() + L"\\WebView2Loader.dll";
+    HMODULE m = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!m) return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    fn = reinterpret_cast<CreateEnvFn>(
+        reinterpret_cast<void*>(GetProcAddress(m, "CreateCoreWebView2EnvironmentWithOptions")));
+    if (!fn) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+  }
+  return fn(nullptr, dataDir, opts, done);
+#endif
+}
+
+bool IsWebUrl(const std::wstring& u) {
+  return StartsWithI(u, L"http://") || StartsWithI(u, L"https://");
+}
+
+std::wstring JsString(const std::wstring& s) {
+  std::wstring o = L"\"";
+  for (wchar_t c : s) {
+    switch (c) {
+      case L'"': o += L"\\\""; break;
+      case L'\\': o += L"\\\\"; break;
+      case L'\n': o += L"\\n"; break;
+      case L'\r': o += L"\\r"; break;
+      case L'<': o += L"\\u003c"; break;
+      default:
+        if (c < 0x20) {
+          wchar_t b[8];
+          wsprintfW(b, L"\\u%04x", (unsigned)c);
+          o += b;
+        } else {
+          o += c;
+        }
+    }
+  }
+  return o + L"\"";
+}
+
+void Replace(std::wstring& s, const wchar_t* key, const std::wstring& value) {
+  size_t n = wcslen(key);
+  for (size_t p = s.find(key); p != std::wstring::npos; p = s.find(key, p + value.size()))
+    s.replace(p, n, value);
+}
+
+// Messages posted by float.js. Physical key / button state is re-checked
+// here so that a page cannot drive the window on its own.
+void OnWebMessage(const std::wstring& m) {
+#ifdef FLOAT_SELFTEST
+  SelfTestOnMessage(m);
+#endif
+  if (m == L"drag") {
+    if (g.fullscreen || GetAsyncKeyState(VK_LBUTTON) >= 0 || GetAsyncKeyState(VK_MENU) >= 0) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    ReleaseCapture();
+    PostMessageW(g.hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+  } else if (m == L"grow" || m == L"shrink") {
+    if (GetAsyncKeyState(VK_MENU) >= 0) return;
+    PostMessageW(g.hwnd, WM_APP_CMD, m == L"grow" ? IDM_GROW : IDM_SHRINK, 0);
+  } else if (m == L"menu") {
+    if (GetAsyncKeyState(VK_SHIFT) >= 0) return;
+    PostMessageW(g.hwnd, WM_APP_MENU, 0, 0);
+  } else if (m == L"fit:1") {
+    g.fit = true;
+  } else if (m == L"fit:0") {
+    g.fit = false;
+  } else if (m.compare(0, 7, L"aspect:") == 0) {
+    unsigned w = 0, h = 0;
+    if (g.fit && swscanf(m.c_str() + 7, L"%u:%u", &w, &h) == 2 && w > 0 && h > 0) {
+      g.aspect = (double)w / h;
+      PostMessageW(g.hwnd, WM_APP_CMD, IDM_APPLY_ASPECT, 0);
+    }
+  }
+}
+
+void InitialNavigation() {
+#ifdef FLOAT_SELFTEST
+  if (!g.selftestDir.empty()) {
+    SelfTestStart();
+    return;
+  }
+#endif
+  if (!g.url.empty() && g.url != L"about:blank") {  // recreated after a crash
+    g.wv->Navigate(g.url.c_str());
+  } else if (!g.startUrl.empty()) {
+    Navigate(g.startUrl);
+  } else if (g.cfg.restoreLastUrl && IsWebUrl(g.cfg.lastUrl)) {
+    g.wv->Navigate(g.cfg.lastUrl.c_str());
+  } else {
+    NavigateHome();
+  }
+  if (g.startFit) g.fit = true;  // applied when the page has loaded
+}
+
+void OnControllerCreated(ICoreWebView2Controller* c) {
+  if (!g.hwnd) {  // window closed while we were starting
+    c->Close();
+    return;
+  }
+  g.ctrl = ComPtr<ICoreWebView2Controller>::Ref(c);
+  g.ctrl->get_CoreWebView2(g.wv.Put());
+  if (!g.wv) return;
+
+  if (auto c2 = g.ctrl.As<ICoreWebView2Controller2>()) {
+    COREWEBVIEW2_COLOR black{255, 0, 0, 0};
+    c2->put_DefaultBackgroundColor(black);
+  }
+  if (auto c4 = g.ctrl.As<ICoreWebView2Controller4>()) c4->put_AllowExternalDrop(TRUE);
+
+  ComPtr<ICoreWebView2Settings> s;
+  g.wv->get_Settings(s.Put());
+  if (s) {
+    s->put_IsStatusBarEnabled(FALSE);
+    s->put_AreDevToolsEnabled(g.cfg.devTools);
+    s->put_IsZoomControlEnabled(TRUE);
+    s->put_IsBuiltInErrorPageEnabled(TRUE);
+    s->put_IsWebMessageEnabled(TRUE);
+    if (auto s4 = s.As<ICoreWebView2Settings4>()) {
+      s4->put_IsPasswordAutosaveEnabled(FALSE);
+      s4->put_IsGeneralAutofillEnabled(FALSE);
+    }
+    if (auto s6 = s.As<ICoreWebView2Settings6>()) s6->put_IsSwipeNavigationEnabled(FALSE);
+    if (auto s8 = s.As<ICoreWebView2Settings8>()) s8->put_IsReputationCheckingRequired(FALSE);
+  }
+  if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
+    ComPtr<ICoreWebView2Profile> p;
+    if (SUCCEEDED(w13->get_Profile(p.Put())) && p)
+      p->put_PreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
+  }
+  if (g.muted) SetMuted(true);
+
+  std::wstring js = LoadTextResource(IDR_FLOAT_JS);
+  g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
+
+  EventRegistrationToken t;
+  g.wv->add_WebMessageReceived(
+      Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
+            CoStr s;
+            if (SUCCEEDED(a->TryGetWebMessageAsString(s.Put()))) OnWebMessage(s.Get());
+            return S_OK;
+          }).Get(), &t);
+
+  // Popups: user clicks open in this window, everything else is dropped.
+  g.wv->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
+            BOOL user = FALSE;
+            a->get_IsUserInitiated(&user);
+            a->put_Handled(TRUE);
+            CoStr uri;
+            if (user && SUCCEEDED(a->get_Uri(uri.Put())) && IsWebUrl(uri.Get()))
+              g.wv->Navigate(uri.Get());
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_DocumentTitleChanged(
+      Callback<ICoreWebView2DocumentTitleChangedEventHandler>(
+          [](ICoreWebView2* w, IUnknown*) -> HRESULT {
+            CoStr title;
+            w->get_DocumentTitle(title.Put());
+            UpdateTitle(title.Get());
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_SourceChanged(
+      Callback<ICoreWebView2SourceChangedEventHandler>(
+          [](ICoreWebView2* w, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
+            CoStr src;
+            w->get_Source(src.Put());
+            g.url = src.Get();
+            if (IsWebUrl(g.url)) g.cfg.lastUrl = g.url;
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_NavigationCompleted(
+      Callback<ICoreWebView2NavigationCompletedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+            if (g.fit) RunScript(L"window.__float&&__float.fit(true,true)");
+#ifdef FLOAT_SELFTEST
+            SelfTestOnNavigation();
+#endif
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_ContainsFullScreenElementChanged(
+      Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
+          [](ICoreWebView2* w, IUnknown*) -> HRESULT {
+            // Default: the page's fullscreen fills this (small) window.
+            BOOL fs = FALSE;
+            w->get_ContainsFullScreenElement(&fs);
+            if (fs && g.cfg.fullscreenToMonitor && !g.fullscreen) ToggleFullscreen(true);
+            else if (!fs && g.fullscreen && g.fullscreenByPage) ToggleFullscreen(false);
+            return S_OK;
+          }).Get(), &t);
+
+  // A player never needs camera, mic, location, notifications...
+  g.wv->add_PermissionRequested(
+      Callback<ICoreWebView2PermissionRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* a) -> HRESULT {
+            COREWEBVIEW2_PERMISSION_KIND k = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+            a->get_PermissionKind(&k);
+            if (k == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY)
+              a->put_State(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            else if (k != COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION)
+              a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_ProcessFailed(
+      Callback<ICoreWebView2ProcessFailedEventHandler>(
+          [](ICoreWebView2* w, ICoreWebView2ProcessFailedEventArgs* a) -> HRESULT {
+            COREWEBVIEW2_PROCESS_FAILED_KIND k;
+            if (FAILED(a->get_ProcessFailedKind(&k))) return S_OK;
+            if (k == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
+              PostMessageW(g.hwnd, WM_APP_REINIT, 0, 0);
+            else if (k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)
+              w->Reload();
+            return S_OK;
+          }).Get(), &t);
+
+  // Playback only: no downloads.
+  if (auto w4 = g.wv.As<ICoreWebView2_4>()) {
+    w4->add_DownloadStarting(
+        Callback<ICoreWebView2DownloadStartingEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) -> HRESULT {
+              a->put_Cancel(TRUE);
+              a->put_Handled(TRUE);
+              return S_OK;
+            }).Get(), &t);
+  }
+
+  // Replace the browser context menu with Float's (keep it for text fields
+  // and selections so copy / paste still work).
+  if (auto w11 = g.wv.As<ICoreWebView2_11>()) {
+    w11->add_ContextMenuRequested(
+        Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* a) -> HRESULT {
+              ComPtr<ICoreWebView2ContextMenuTarget> target;
+              a->get_ContextMenuTarget(target.Put());
+              BOOL editable = FALSE, selection = FALSE;
+              if (target) {
+                target->get_IsEditable(&editable);
+                target->get_HasSelection(&selection);
+              }
+              if (editable || selection) return S_OK;
+              a->put_Handled(TRUE);
+              PostMessageW(g.hwnd, WM_APP_MENU, 0, 0);
+              return S_OK;
+            }).Get(), &t);
+  }
+
+  g.ctrl->add_AcceleratorKeyPressed(
+      Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+          [](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* a) -> HRESULT {
+            COREWEBVIEW2_KEY_EVENT_KIND kind;
+            a->get_KeyEventKind(&kind);
+            if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN &&
+                kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+              return S_OK;
+            UINT vk = 0;
+            a->get_VirtualKey(&vk);
+            COREWEBVIEW2_PHYSICAL_KEY_STATUS st{};
+            a->get_PhysicalKeyStatus(&st);
+            if (UINT cmd = KeyToCommand(vk, st.WasKeyDown != 0)) {
+              a->put_Handled(TRUE);
+              PostMessageW(g.hwnd, WM_APP_CMD, cmd, 0);
+            }
+            return S_OK;
+          }).Get(), &t);
+
+  Layout();
+  g.ctrl->put_IsVisible(!IsIconic(g.hwnd));
+  if (GetForegroundWindow() == g.hwnd && !g.urlBar)
+    g.ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  InitialNavigation();
+}
+
+}  // namespace
+
+void BrowserInit() {
+  // Black instead of a white flash while the first page loads.
+  SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR", L"FF000000");
+  std::wstring args = kBaseArgs;
+  if (!g.cfg.browserArgs.empty()) args += L" " + g.cfg.browserArgs;
+  auto opts = ComPtr<ICoreWebView2EnvironmentOptions>::Adopt(new EnvOptions(args));
+
+  HRESULT hr = CreateEnvironment(
+      g.dataDir.c_str(), opts.Get(),
+      Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+          [](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
+            if (!g.hwnd) return S_OK;
+            if (FAILED(hr) || !env) {
+              PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
+              return S_OK;
+            }
+            g.env = ComPtr<ICoreWebView2Environment>::Ref(env);
+            HRESULT h2 = env->CreateCoreWebView2Controller(
+                g.hwnd,
+                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                    [](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
+                      if (FAILED(hr) || !c) {
+                        if (g.hwnd) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
+                        return S_OK;
+                      }
+                      OnControllerCreated(c);
+                      return S_OK;
+                    }).Get());
+            if (FAILED(h2)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)h2, 0);
+            return S_OK;
+          }).Get());
+  if (FAILED(hr)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
+}
+
+void BrowserShutdown() {
+  if (g.ctrl) g.ctrl->Close();
+  g.wv.Reset();
+  g.ctrl.Reset();
+  g.env.Reset();
+}
+
+void Navigate(const std::wstring& input) {
+  if (!g.wv) return;
+  std::wstring u = NormalizeInput(input, g.cfg.searchUrl);
+  if (u.empty()) return;
+  if (FAILED(g.wv->Navigate(u.c_str()))) {
+    // Not a valid URL after all: search for it instead.
+    g.wv->Navigate(MakeSearchUrl(Trim(input), g.cfg.searchUrl).c_str());
+  }
+}
+
+void NavigateHome() {
+  if (!g.wv) return;
+  if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
+  else g.wv->NavigateToString(HomeHtml().c_str());
+}
+
+void GoBack() { if (g.wv) g.wv->GoBack(); }
+void GoForward() { if (g.wv) g.wv->GoForward(); }
+void Reload() { if (g.wv) g.wv->Reload(); }
+
+void SetFit(bool on) {
+  g.fit = on;
+  RunScript(on ? L"window.__float&&__float.fit(true,false)" : L"window.__float&&__float.fit(false)");
+}
+
+void SetMuted(bool on) {
+  g.muted = on;
+  if (auto w8 = g.wv.As<ICoreWebView2_8>()) w8->put_IsMuted(on);
+}
+
+void RunScript(const wchar_t* js) {
+  if (g.wv) g.wv->ExecuteScript(js, nullptr);
+}
+
+std::wstring HomeHtml() {
+  std::wstring html = LoadTextResource(IDR_HOME_HTML);
+  std::wstring sites;
+  for (const auto& s : g.cfg.sites) {
+    sites += L"<a href=\"" + HtmlEscape(s.second) + L"\">" + HtmlEscape(s.first) + L"</a>";
+  }
+  Replace(html, L"{{SITES}}", sites);
+  Replace(html, L"{{SEARCH}}", JsString(g.cfg.searchUrl));
+  Replace(html, L"{{VERSION}}", L"" FLOAT_VER_TEXT);
+  return html;
+}

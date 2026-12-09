@@ -1,0 +1,146 @@
+// Runs src/float.js in headless Chromium against local test pages served
+// from two origins (cross-origin iframe case). Usage: node tests/fit/run.js
+const { chromium } = require('playwright');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '../..');
+const FLOAT_JS = fs.readFileSync(path.join(ROOT, 'src/float.js'), 'utf8');
+const OUT = process.env.FIT_SCREENSHOTS || '';
+const shot = (page, name) => OUT ? page.screenshot({ path: path.join(OUT, name) }) : null;
+
+// selftest.html comes from src/, the rest from tests/fit/site/.
+function serve(port) {
+  const server = http.createServer((req, res) => {
+    const name = path.basename(new URL(req.url, 'http://x').pathname);
+    const file = name === 'selftest.html' ? path.join(ROOT, 'src', name) : path.join(__dirname, 'site', name);
+    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    const headers = { 'Content-Type': name.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8' };
+    // csp.html: inline <style> is forbidden, Float must still be able to style the page.
+    if (name === 'csp.html') headers['Content-Security-Policy'] = "style-src 'self'; script-src 'self' 'unsafe-inline'";
+    res.writeHead(200, headers);
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
+}
+
+const STUB = `if (window === window.top) { window.__msgs = []; window.chrome = window.chrome || {};
+  window.chrome.webview = { postMessage: (m) => window.__msgs.push(m) }; }`;
+const results = [];
+const check = (name, cond, detail) => { results.push({ name, pass: !!cond, detail }); };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const servers = [await serve(8801), await serve(8802)];
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+  await ctx.addInitScript(STUB);
+  await ctx.addInitScript(FLOAT_JS);
+  const page = await ctx.newPage();
+  page.on('pageerror', e => console.log('PAGEERROR', e.message));
+
+  const fitState = `(() => { const t = document.querySelector('[data-float-target]');
+    const r = t ? t.getBoundingClientRect() : null; const hdr = document.querySelector('header');
+    return { target: t && t.tagName, rect: r && [r.left, r.top, r.width, r.height], vp: [innerWidth, innerHeight],
+      hit: (document.elementFromPoint(innerWidth/2, innerHeight/2) || {}).tagName,
+      header: hdr && getComputedStyle(hdr).visibility, msgs: window.__msgs, controls: t && t.controls,
+      fitAttr: document.documentElement.hasAttribute('data-float-fit') }; })()`;
+  const full = (s) => s.rect && Math.abs(s.rect[0]) < 1 && Math.abs(s.rect[1]) < 1 && Math.abs(s.rect[2] - s.vp[0]) < 1 && Math.abs(s.rect[3] - s.vp[1]) < 1;
+
+  // 1. plain page with transformed / translucent / overflow-hidden ancestors + overlay
+  await page.goto('http://127.0.0.1:8801/selftest.html'); await sleep(800);
+  check('basic: page css has transform trap', await page.evaluate(() => getComputedStyle(document.querySelector('.player')).transform !== 'none'));
+  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  let s = await page.evaluate(fitState);
+  check('basic: video fills viewport', full(s) && s.target === 'VIDEO', s);
+  check('basic: video is top hit target', s.hit === 'VIDEO', s.hit);
+  check('basic: rest hidden', s.header === 'hidden', s.header);
+  check('basic: native controls on', s.controls === true, s.controls);
+  check('basic: messages', s.msgs.includes('fit:1') && s.msgs.includes('aspect:960:720'), s.msgs);
+  await shot(page, 'basic-fit.png');
+  // keyboard while fitted
+  const vol0 = await page.evaluate(() => { const v = document.querySelector('video'); v.volume = 0.5; return v.volume; });
+  await page.keyboard.press('ArrowUp');
+  const vol1 = await page.evaluate(() => document.querySelector('video').volume);
+  check('keys: ArrowUp raises volume', Math.abs(vol1 - 0.55) < 0.001, [vol0, vol1]);
+  await page.keyboard.press('Space');
+  const paused = await page.evaluate(() => document.querySelector('video').paused);
+  check('keys: Space pauses', paused === true, paused);
+  await page.keyboard.press('k');
+  const paused2 = await page.evaluate(() => document.querySelector('video').paused);
+  check('keys: k resumes', paused2 === false, paused2);
+  // unfit
+  await page.evaluate(() => __float.fit(false)); await sleep(200);
+  s = await page.evaluate(fitState);
+  const left = await page.evaluate(() => document.querySelectorAll('[data-float-chain],[data-float-target]').length);
+  check('unfit: restored', !s.fitAttr && s.header === 'visible' && left === 0 &&
+    (await page.evaluate(() => document.querySelector('video').controls)) === false, { s, left });
+  // keys are not intercepted when not fitted
+  await page.evaluate(() => { window.__k = 0; document.addEventListener('keydown', () => window.__k++); });
+  await page.keyboard.press('ArrowUp');
+  check('unfit: page keeps its keys', (await page.evaluate(() => window.__k)) === 1);
+
+  // 2. cross-origin iframe holding the video
+  await page.goto('http://127.0.0.1:8801/parent.html'); await sleep(1200);
+  await page.evaluate(() => __float.fit(true, false)); await sleep(1500);
+  s = await page.evaluate(fitState);
+  const frame = page.frames().find(f => f.url().includes(':8802'));
+  const fs2 = frame && await frame.evaluate(fitState);
+  check('iframe: iframe fills viewport + hit', full(s) && s.target === 'IFRAME' && s.hit === 'IFRAME', s);
+  check('iframe: child video fills iframe + hit', fs2 && full(fs2) && fs2.target === 'VIDEO' && fs2.hit === 'VIDEO', fs2);
+  check('iframe: relayed messages', s.msgs.includes('fit:1') && s.msgs.some(m => m.startsWith('aspect:')), s.msgs);
+  await shot(page, 'iframe-fit.png');
+  // key forwarded from top to child
+  await page.evaluate(() => document.body.focus());
+  const pv0 = await frame.evaluate(() => document.querySelector('video').paused);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+  await sleep(200);
+  const pv1 = await frame.evaluate(() => document.querySelector('video').paused);
+  check('iframe: key forwarded to child', pv0 === false && pv1 === true, [pv0, pv1]);
+  await page.evaluate(() => __float.fit(false)); await sleep(300);
+  const childLeft = await frame.evaluate(() => document.documentElement.hasAttribute('data-float-fit'));
+  check('iframe: unfit propagates', !childLeft, childLeft);
+
+  // 3. video in open shadow DOM under transformed hosts
+  await page.goto('http://127.0.0.1:8801/shadow.html'); await sleep(800);
+  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  const sh = await page.evaluate(() => { const v = document.getElementById('host').shadowRoot.querySelector('video');
+    const r = v.getBoundingClientRect(); return { rect: [r.left, r.top, r.width, r.height], vp: [innerWidth, innerHeight], target: v.hasAttribute('data-float-target') ? 'VIDEO' : null, vis: getComputedStyle(v).visibility, hit: document.elementFromPoint(innerWidth/2, innerHeight/2).id,
+      header: getComputedStyle(document.querySelector('header')).visibility }; });
+  check('shadow: video fills viewport + visible', full(sh) && sh.target === 'VIDEO' && sh.header === 'hidden' && sh.vis === 'visible' && sh.hit === 'host', sh);
+  await shot(page, 'shadow-fit.png');
+
+  // 4. strict CSP (style-src 'self') must not block the fit stylesheet
+  await page.goto('http://127.0.0.1:8801/csp.html'); await sleep(800);
+  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  s = await page.evaluate(fitState);
+  check('csp: still fits + hit', full(s) && s.header === 'hidden' && s.hit === 'VIDEO', s);
+  check('csp: page css applied (transform trap present)', await page.evaluate(() => getComputedStyle(document.querySelector('.player'), null).overflow === 'hidden'));
+
+  // 5. wait mode finds a late video; 6. no video reports fit:0
+  await page.goto('http://127.0.0.1:8801/late.html');
+  await page.evaluate(() => __float.fit(true, true)); await sleep(2500);
+  s = await page.evaluate(fitState);
+  check('late: waits for video', full(s) && s.hit === 'VIDEO' && s.msgs.includes('fit:1'), s);
+  await page.goto('http://127.0.0.1:8801/novideo.html');
+  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  s = await page.evaluate(fitState);
+  check('none: reports fit:0', s.msgs.includes('fit:0') && !s.fitAttr, s);
+  await shot(page, 'novideo.png');
+
+  // 7. gestures: Alt+drag / Alt+wheel / Shift+right-click post messages and are swallowed
+  await page.evaluate(() => { window.__seen = 0; document.addEventListener('mousedown', (e) => { if (e.button === 0) window.__seen++; }); document.addEventListener('contextmenu', () => window.__seen++); });
+  await page.keyboard.down('Alt'); await page.mouse.move(100, 100); await page.mouse.down(); await page.mouse.up();
+  await page.mouse.wheel(0, -100); await sleep(100); await page.keyboard.up('Alt');
+  await page.keyboard.down('Shift'); await page.mouse.click(100, 100, { button: 'right' }); await page.keyboard.up('Shift');
+  s = await page.evaluate(() => ({ msgs: window.__msgs, seen: window.__seen }));
+  check('gestures: drag/grow/menu sent, page not notified', s.msgs.includes('drag') && s.msgs.includes('grow') && s.msgs.includes('menu') && s.seen === 0, s);
+
+  await browser.close();
+  servers.forEach((s) => s.close());
+  let fail = 0;
+  for (const r of results) { if (!r.pass) fail++; console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.pass ? '' : '  ' + JSON.stringify(r.detail))); }
+  console.log(`${results.length - fail}/${results.length} passed`);
+  process.exit(fail ? 1 : 0);
+})();

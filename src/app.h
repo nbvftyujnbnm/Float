@@ -1,0 +1,132 @@
+// Shared state and module interfaces of Float.
+#pragma once
+#include <windows.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "com.h"
+#include "WebView2.h"
+#if defined(__MINGW32__)
+#include "wv2_uuids.h"
+#endif
+
+// ---------------------------------------------------------------------------
+// Settings (Float.ini). Window geometry is stored in physical pixels.
+// ---------------------------------------------------------------------------
+struct Config {
+  int x = 0, y = 0, w = 0, h = 0;  // w == 0: not saved yet -> default placement
+  bool topmost = true;
+  int opacity = 100;                // 20..100 (%)
+  bool aspectLock = true;
+  bool restoreLastUrl = true;
+  bool fullscreenToMonitor = false;  // page fullscreen -> whole monitor
+  bool devTools = false;
+  int frame = 4;                    // resize border in DIPs (0..16)
+  std::wstring homeUrl;             // empty: built-in start page
+  std::wstring lastUrl;
+  std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
+  std::wstring browserArgs;         // appended to the WebView2 command line
+  std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
+};
+
+struct App {
+  HINSTANCE inst = nullptr;
+  HWND hwnd = nullptr;
+  HWND urlEdit = nullptr;
+  HFONT urlFont = nullptr;
+  UINT dpi = 96;
+
+  Config cfg;
+  std::wstring iniPath;
+  std::wstring dataDir;      // WebView2 user data folder
+  std::wstring startUrl;     // from the command line
+  bool startFit = false;     // --fit
+
+  ComPtr<ICoreWebView2Environment> env;
+  ComPtr<ICoreWebView2Controller> ctrl;
+  ComPtr<ICoreWebView2> wv;
+  std::wstring url;          // current document URL
+
+  bool fit = false;          // video-fit mode (sticky across navigations)
+  bool clickThrough = false;
+  bool muted = false;
+  bool fullscreen = false;   // window covers the monitor
+  bool fullscreenByPage = false;
+  bool urlBar = false;
+  bool hotkey = false;       // global click-through hotkey registered
+  RECT restoreRect{};        // geometry before fullscreen
+  RECT normalRect{};         // last geometry while neither minimized nor fullscreen
+  double aspect = 16.0 / 9.0;
+
+#ifdef FLOAT_SELFTEST
+  std::wstring selftestDir;
+#endif
+};
+extern App g;
+
+// Custom window messages.
+// Work triggered from inside WebView2 event handlers is posted back to the
+// window procedure so that no nested message loop runs inside a handler.
+enum : UINT {
+  WM_APP_CMD = WM_APP + 1,  // wParam = IDM_* command
+  WM_APP_MENU,              // show the menu at the cursor
+  WM_APP_HIDEURL,           // hide the URL bar
+  WM_APP_INITFAIL,          // wParam = HRESULT
+  WM_APP_REINIT,            // recreate WebView2 after the browser process died
+  WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
+};
+
+// ---- config.cpp ----
+void ConfigInit();            // resolves paths and loads Float.ini
+void ConfigSave();
+
+// ---- window.cpp ----
+bool WindowCreate(int nCmdShow);
+int  Scale(int dip);          // DIPs -> pixels for the current DPI
+int  FrameWidth();            // current resize border in pixels
+void Layout();
+void SetTopmost(bool on);
+void SetOpacity(int percent);
+void SetClickThrough(bool on);
+void ToggleFullscreen(bool byPage);
+void SetAspect(double aspect, bool resize);
+void ResizeContent(double factor);  // keeps the anchored corner in place
+void MoveToCorner(int corner);      // 0 TL, 1 TR, 2 BL, 3 BR
+void ShowUrlBar(bool show);
+void ShowMenuAt(POINT screenPt);
+UINT KeyToCommand(UINT vk, bool repeat);  // 0 = not a Float shortcut
+void OnCommand(UINT id);
+void UpdateTitle(const wchar_t* pageTitle);  // nullptr = keep the page title
+
+// ---- browser.cpp ----
+void BrowserInit();
+void BrowserShutdown();
+void Navigate(const std::wstring& input);  // URL, path or search words
+void NavigateHome();
+void GoBack();
+void GoForward();
+void Reload();
+void SetFit(bool on);
+void SetMuted(bool on);
+void RunScript(const wchar_t* js);
+std::wstring HomeHtml();
+
+// ---- util.cpp ----
+std::wstring Trim(const std::wstring& s);
+std::wstring NormalizeInput(const std::wstring& input, const std::wstring& searchUrl);
+std::wstring MakeSearchUrl(const std::wstring& words, const std::wstring& searchUrl);
+std::wstring LoadTextResource(int id);
+std::wstring HtmlEscape(const std::wstring& s);
+std::wstring ExeDir();
+bool StartsWithI(const std::wstring& s, const wchar_t* prefix);
+
+// ---- selftest.cpp ----
+#ifdef FLOAT_SELFTEST
+void SelfTestConfig();        // redirects ini/data into the test folder
+void SelfTestStart();
+void SelfTestOnNavigation();
+void SelfTestOnMessage(const std::wstring& msg);
+void SelfTestTimer(UINT id);
+extern int g_selftestExit;
+#endif

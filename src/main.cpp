@@ -1,0 +1,52 @@
+// Float - a tiny always-on-top (PiP) browser for video sites.
+//
+//   Float.exe [--fit] [URL | search words]
+//
+// One Win32 window hosting the WebView2 runtime that ships with Windows.
+#include "app.h"
+
+#include <shellapi.h>
+
+App g;
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
+  g.inst = inst;
+
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  for (int i = 1; argv && i < argc; ++i) {
+    std::wstring a = argv[i];
+    if (a == L"--fit") {
+      g.startFit = true;
+#ifdef FLOAT_SELFTEST
+    } else if (a == L"--selftest" && i + 1 < argc) {
+      g.selftestDir = argv[++i];
+#endif
+    } else if (!a.empty()) {
+      if (!g.startUrl.empty()) g.startUrl += L' ';
+      g.startUrl += a;  // several words = one search
+    }
+  }
+  if (argv) LocalFree(argv);
+
+  // STA for WebView2; OLE for drag & drop of links and files.
+  if (FAILED(OleInitialize(nullptr))) return 1;
+
+  ConfigInit();
+#ifdef FLOAT_SELFTEST
+  if (!g.selftestDir.empty()) SelfTestConfig();
+#endif
+  if (!WindowCreate(nCmdShow)) {
+    OleUninitialize();
+    return 1;
+  }
+  BrowserInit();
+
+  MSG msg{};
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  OleUninitialize();
+  return (int)msg.wParam;
+}

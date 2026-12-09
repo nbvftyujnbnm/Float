@@ -1,0 +1,4 @@
+<!doctype html><html><body><p>video appears after 1.2s</p><script>
+setTimeout(()=>{const v=document.createElement('video');v.muted=true;v.style.cssText='width:300px;height:200px';document.body.appendChild(v);
+const c=document.createElement('canvas');c.width=300;c.height=200;c.getContext('2d').fillRect(0,0,300,200);v.srcObject=c.captureStream(5);v.play();},1200);
+</script></body></html>

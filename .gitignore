@@ -1,0 +1,7 @@
+/build*/
+/out/
+/.vs/
+/selftest-out*/
+*.user
+node_modules/
+package-lock.json

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Float</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#101010;color:#d8d8d8;
+  font:13px/1.5 "Segoe UI","Yu Gothic UI","Meiryo UI",sans-serif}
+main{min-height:100%;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:14px;padding:16px}
+h1{margin:0;font-size:22px;font-weight:600;color:#fff;letter-spacing:.03em}
+h1 b{color:#4ea1ff;font-weight:600}
+form{width:min(520px,100%)}
+input{width:100%;padding:8px 12px;border-radius:8px;border:1px solid #333;
+  background:#1b1b1b;color:#fff;font:inherit;outline:none}
+input:focus{border-color:#4ea1ff}
+nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:560px}
+nav a{padding:5px 12px;border-radius:999px;background:#1d1d1d;border:1px solid #2b2b2b;
+  color:#eee;text-decoration:none}
+nav a:hover,nav a:focus{border-color:#4ea1ff;background:#252525;outline:none}
+details{width:min(560px,100%);color:#aaa}
+summary{cursor:pointer;text-align:center;color:#888;list-style:none}
+summary::after{content:" ▾"}
+table{width:100%;border-collapse:collapse;margin-top:6px}
+td{padding:3px 6px;border-bottom:1px solid #1e1e1e;vertical-align:top}
+td:first-child{white-space:nowrap;color:#fff;font:12px Consolas,monospace;padding-top:4px}
+small{color:#555}
+</style>
+</head>
+<body>
+<main>
+  <h1>Float <b>PiP</b></h1>
+  <form id="f"><input id="q" placeholder="URL を入力 / キーワードで検索して Enter" autocomplete="off" autofocus></form>
+  <nav>{{SITES}}</nav>
+  <details>
+    <summary>操作方法</summary>
+    <table>
+      <tr><td>F11 / Ctrl+F</td><td>動画フィット：動画だけをウィンドウいっぱいに表示</td></tr>
+      <tr><td>Alt + ドラッグ</td><td>ウィンドウを移動（枠のドラッグでサイズ変更）</td></tr>
+      <tr><td>Alt + ホイール</td><td>ウィンドウを拡大・縮小</td></tr>
+      <tr><td>右クリック</td><td>メニュー（動画の上では Shift + 右クリック）</td></tr>
+      <tr><td>Ctrl+L</td><td>URL を開く / 検索</td></tr>
+      <tr><td>Ctrl+Shift+V</td><td>クリップボードの URL を開く（リンクのドロップも可）</td></tr>
+      <tr><td>Ctrl+T</td><td>最前面に固定 / 解除</td></tr>
+      <tr><td>Ctrl+↑ / ↓</td><td>不透明度</td></tr>
+      <tr><td>Ctrl+Alt+F</td><td>クリックスルー（下のウィンドウを操作できる）</td></tr>
+      <tr><td>Ctrl+1〜4</td><td>画面の左上・右上・左下・右下へ</td></tr>
+      <tr><td>Ctrl+M</td><td>ミュート</td></tr>
+      <tr><td>Alt+Enter</td><td>全画面</td></tr>
+      <tr><td>Alt+← / →</td><td>戻る / 進む</td></tr>
+      <tr><td>Ctrl+W</td><td>閉じる</td></tr>
+      <tr><td>フィット中</td><td>Space/K 再生・停止　← → 5秒　J/L 10秒　↑ ↓ 音量　M ミュート　0〜9 位置　&lt; &gt; 速度　Esc 解除</td></tr>
+    </table>
+  </details>
+  <small>Float {{VERSION}}</small>
+</main>
+<script>
+(() => {
+  const SEARCH = {{SEARCH}};
+  const q = document.getElementById('q');
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const s = q.value.trim();
+    if (!s) return;
+    let url;
+    if (/^https?:\/\//i.test(s)) url = s;
+    else if (!/\s/.test(s) && (s.includes('.') || /^localhost/i.test(s))) url = 'https://' + s;
+    else url = SEARCH.includes('%s') ? SEARCH.replace('%s', encodeURIComponent(s)) : SEARCH + encodeURIComponent(s);
+    location.href = url;
+  });
+})();
+</script>
+</body>
+</html>

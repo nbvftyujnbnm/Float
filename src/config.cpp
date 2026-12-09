@@ -1,0 +1,134 @@
+// Float.ini handling. The file is UTF-16LE with BOM so that the
+// GetPrivateProfile* APIs read and write Unicode (Japanese site names etc).
+//
+// Location:
+//   portable : <exe folder>\Float.ini exists -> data in <exe folder>\Float.data
+//   default  : %LOCALAPPDATA%\Float\Float.ini, data in %LOCALAPPDATA%\Float\WebView2
+#include "app.h"
+
+static const wchar_t kSec[] = L"Float";
+
+static bool FileExists(const std::wstring& p) {
+  DWORD a = GetFileAttributesW(p.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void CreateUnicodeIni(const std::wstring& path) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return;
+  const unsigned char bom[2] = {0xFF, 0xFE};
+  DWORD w = 0;
+  WriteFile(f, bom, 2, &w, nullptr);
+  CloseHandle(f);
+}
+
+static int ReadInt(const wchar_t* key, int def) {
+  return (int)GetPrivateProfileIntW(kSec, key, def, g.iniPath.c_str());
+}
+static std::wstring ReadStr(const wchar_t* key, const std::wstring& def) {
+  std::wstring buf(4096, L'\0');
+  DWORD n = GetPrivateProfileStringW(kSec, key, def.c_str(), &buf[0], (DWORD)buf.size(),
+                                     g.iniPath.c_str());
+  buf.resize(n);
+  return buf;
+}
+static void WriteInt(const wchar_t* key, int v) {
+  WritePrivateProfileStringW(kSec, key, std::to_wstring(v).c_str(), g.iniPath.c_str());
+}
+static void WriteStr(const wchar_t* key, const std::wstring& v) {
+  WritePrivateProfileStringW(kSec, key, v.c_str(), g.iniPath.c_str());
+}
+static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+static void LoadSites() {
+  std::wstring buf(32768, L'\0');
+  DWORD n = GetPrivateProfileSectionW(L"Sites", &buf[0], (DWORD)buf.size(), g.iniPath.c_str());
+  if (n == 0) {
+    // First run: write the default list so that it can be edited.
+    static const wchar_t kDefaults[] =
+        L"YouTube=https://www.youtube.com/\0"
+        L"Twitch=https://www.twitch.tv/\0"
+        L"ニコニコ動画=https://www.nicovideo.jp/\0"
+        L"ABEMA=https://abema.tv/\0"
+        L"TVer=https://tver.jp/\0"
+        L"Vimeo=https://vimeo.com/\0";
+    WritePrivateProfileSectionW(L"Sites", kDefaults, g.iniPath.c_str());
+    buf.assign(kDefaults, sizeof(kDefaults) / sizeof(wchar_t));
+    n = (DWORD)buf.size() - 1;
+  }
+  g.cfg.sites.clear();
+  for (const wchar_t* p = buf.c_str(); *p && p < buf.c_str() + n; p += wcslen(p) + 1) {
+    std::wstring line(p);
+    size_t eq = line.find(L'=');
+    if (eq == std::wstring::npos) continue;
+    std::wstring name = Trim(line.substr(0, eq)), url = Trim(line.substr(eq + 1));
+    if (!name.empty() && !url.empty() && g.cfg.sites.size() < 100)
+      g.cfg.sites.emplace_back(name, url);
+  }
+}
+
+void ConfigInit() {
+  std::wstring dir = ExeDir();
+  std::wstring portable = dir + L"\\Float.ini";
+  if (FileExists(portable)) {
+    g.iniPath = portable;
+    g.dataDir = dir + L"\\Float.data";
+  } else {
+    wchar_t lad[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH);
+    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(lad) + L"\\Float" : dir + L"\\Float.data";
+    CreateDirectoryW(base.c_str(), nullptr);
+    g.iniPath = base + L"\\Float.ini";
+    g.dataDir = base + L"\\WebView2";
+  }
+  if (!FileExists(g.iniPath)) CreateUnicodeIni(g.iniPath);
+
+  Config& c = g.cfg;
+  c.x = ReadInt(L"X", 0);
+  c.y = ReadInt(L"Y", 0);
+  c.w = ReadInt(L"Width", 0);
+  c.h = ReadInt(L"Height", 0);
+  c.topmost = ReadInt(L"Topmost", 1) != 0;
+  c.opacity = Clamp(ReadInt(L"Opacity", 100), 20, 100);
+  c.aspectLock = ReadInt(L"AspectLock", 1) != 0;
+  c.restoreLastUrl = ReadInt(L"RestoreLastUrl", 1) != 0;
+  c.fullscreenToMonitor = ReadInt(L"FullscreenToMonitor", 0) != 0;
+  c.devTools = ReadInt(L"DevTools", 0) != 0;
+  c.frame = Clamp(ReadInt(L"FrameWidth", 4), 0, 16);
+  c.homeUrl = Trim(ReadStr(L"HomeUrl", L""));
+  c.lastUrl = Trim(ReadStr(L"LastUrl", L""));
+  c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
+  c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
+  LoadSites();
+
+  // Make the keys visible in the file for people who edit it by hand.
+  if (GetPrivateProfileIntW(kSec, L"FrameWidth", -1, g.iniPath.c_str()) == (UINT)-1) {
+    WriteInt(L"FrameWidth", c.frame);
+    WriteStr(L"HomeUrl", c.homeUrl);
+    WriteStr(L"SearchUrl", c.searchUrl);
+    WriteInt(L"RestoreLastUrl", c.restoreLastUrl);
+    WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
+    WriteStr(L"BrowserArguments", c.browserArgs);
+    WriteInt(L"DevTools", c.devTools);
+  }
+}
+
+void ConfigSave() {
+#ifdef FLOAT_SELFTEST
+  if (!g.selftestDir.empty()) return;  // never touch the user's settings in tests
+#endif
+  RECT r = g.fullscreen ? g.restoreRect : g.normalRect;
+  Config& c = g.cfg;
+  if (r.right > r.left && r.bottom > r.top) {
+    WriteInt(L"X", r.left);
+    WriteInt(L"Y", r.top);
+    WriteInt(L"Width", r.right - r.left);
+    WriteInt(L"Height", r.bottom - r.top);
+  }
+  WriteInt(L"Topmost", c.topmost);
+  WriteInt(L"Opacity", c.opacity);
+  WriteInt(L"AspectLock", c.aspectLock);
+  WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
+  if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
+}

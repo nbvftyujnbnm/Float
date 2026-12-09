@@ -1,0 +1,771 @@
+// The host window: borderless, resizable from a thin frame, optionally
+// topmost / translucent / click-through, plus the menu, shortcuts and URL bar.
+#include "app.h"
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "resource.h"
+
+namespace {
+
+const wchar_t kClass[] = L"FloatPiPWindow";
+const int kHotkeyId = 1;
+const int kMinW = 160, kMinH = 90;  // minimum video area (DIPs)
+
+// Not in older SDK headers.
+const DWORD kDwmUseDarkMode = 20;       // DWMWA_USE_IMMERSIVE_DARK_MODE
+const DWORD kDwmCornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+const DWORD kDwmBorderColor = 34;       // DWMWA_BORDER_COLOR
+const DWORD kCornerDefault = 0, kCornerNone = 1, kCornerSmall = 3;
+
+WNDPROC g_editProc = nullptr;
+HBRUSH g_barBrush = nullptr;
+bool g_active = false;
+std::wstring g_pageTitle;
+
+const COLORREF kBarColor = RGB(30, 30, 30);
+
+int UrlBarHeight() { return g.urlBar ? Scale(32) : 0; }
+
+RECT WorkArea() {
+  MONITORINFO mi{sizeof(mi)};
+  GetMonitorInfoW(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+  return mi.rcWork;
+}
+
+RECT ContentRect() {
+  RECT rc;
+  GetClientRect(g.hwnd, &rc);
+  int b = FrameWidth();
+  rc.left += b;
+  rc.top += b + UrlBarHeight();
+  rc.right -= b;
+  rc.bottom -= b;
+  if (rc.right < rc.left) rc.right = rc.left;
+  if (rc.bottom < rc.top) rc.bottom = rc.top;
+  return rc;
+}
+
+void SetCorners(DWORD pref) {
+  DwmSetWindowAttribute(g.hwnd, kDwmCornerPreference, &pref, sizeof(pref));
+}
+
+void ApplyLayered() {
+  LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
+  bool layered = g.cfg.opacity < 100 || g.clickThrough;
+  LONG_PTR nex = ex & ~(LONG_PTR)(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+  if (layered) nex |= WS_EX_LAYERED;
+  if (g.clickThrough) nex |= WS_EX_TRANSPARENT;
+  if (nex != ex) SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, nex);
+  if (layered) {
+    SetLayeredWindowAttributes(g.hwnd, 0, (BYTE)MulDiv(g.cfg.opacity, 255, 100), LWA_ALPHA);
+  }
+}
+
+// Resizes the window so that the video area becomes cw x ch, keeping the
+// corner closest to the screen corner in place, and stays on screen.
+void ApplyContentSize(int cw, int ch) {
+  if (g.fullscreen || IsIconic(g.hwnd)) return;
+  RECT wr;
+  GetWindowRect(g.hwnd, &wr);
+  RECT wa = WorkArea();
+  int b = FrameWidth(), extraW = 2 * b, extraH = 2 * b + UrlBarHeight();
+  int maxW = (wa.right - wa.left) - extraW, maxH = (wa.bottom - wa.top) - extraH;
+  if (cw > maxW || ch > maxH) {
+    double k = std::min((double)maxW / cw, (double)maxH / ch);
+    cw = (int)std::lround(cw * k);
+    ch = (int)std::lround(ch * k);
+  }
+  cw = std::max(cw, Scale(kMinW));
+  ch = std::max(ch, Scale(kMinH) / 2);
+  int W = cw + extraW, H = ch + extraH;
+  bool right = (wr.left + wr.right) / 2 > (wa.left + wa.right) / 2;
+  bool bottom = (wr.top + wr.bottom) / 2 > (wa.top + wa.bottom) / 2;
+  int x = right ? wr.right - W : wr.left;
+  int y = bottom ? wr.bottom - H : wr.top;
+  x = std::max<int>(wa.left, std::min<int>(x, wa.right - W));
+  y = std::max<int>(wa.top, std::min<int>(y, wa.bottom - H));
+  SetWindowPos(g.hwnd, nullptr, x, y, W, H, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+RECT DefaultRect() {
+  RECT wa{};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  int b = Scale(g.cfg.frame), m = Scale(24);
+  int W = Scale(480) + 2 * b, H = Scale(270) + 2 * b;
+  RECT r{wa.right - m - W, wa.bottom - m - H, 0, 0};
+  r.right = r.left + W;
+  r.bottom = r.top + H;
+  return r;
+}
+
+void OpenClipboardUrl() {
+  if (!OpenClipboard(g.hwnd)) return;
+  std::wstring text;
+  if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+    if (auto* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+      text = p;
+      GlobalUnlock(h);
+    }
+  }
+  CloseClipboard();
+  text = Trim(text);
+  if (!text.empty() && text.size() < 8192) Navigate(text);
+}
+
+void RecreateFont() {
+  if (g.urlFont) DeleteObject(g.urlFont);
+  g.urlFont = CreateFontW(-Scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+  if (g.urlEdit) SendMessageW(g.urlEdit, WM_SETFONT, (WPARAM)g.urlFont, TRUE);
+}
+
+LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+  switch (m) {
+    case WM_KEYDOWN:
+      if (wp == VK_RETURN) {
+        int n = GetWindowTextLengthW(h);
+        std::wstring text(n + 1, L'\0');
+        GetWindowTextW(h, &text[0], n + 1);
+        text.resize(n);
+        ShowUrlBar(false);
+        Navigate(text);
+        return 0;
+      }
+      if (wp == VK_ESCAPE) {
+        ShowUrlBar(false);
+        return 0;
+      }
+      if (UINT cmd = KeyToCommand((UINT)wp, (lp >> 30) & 1)) {
+        OnCommand(cmd);
+        return 0;
+      }
+      break;
+    case WM_SYSKEYDOWN:
+      if (UINT cmd = KeyToCommand((UINT)wp, (lp >> 30) & 1)) {
+        OnCommand(cmd);
+        return 0;
+      }
+      break;
+    case WM_CHAR:
+      if (wp == L'\r' || wp == 27) return 0;  // no beep
+      if (wp == 1) {                           // Ctrl+A
+        SendMessageW(h, EM_SETSEL, 0, -1);
+        return 0;
+      }
+      break;
+    case WM_KILLFOCUS:
+      PostMessageW(g.hwnd, WM_APP_HIDEURL, 0, 0);
+      break;
+  }
+  return CallWindowProcW(g_editProc, h, m, wp, lp);
+}
+
+void PaintFrame(HDC dc) {
+  RECT rc;
+  GetClientRect(g.hwnd, &rc);
+  int b = FrameWidth();
+  if (b > 0) {
+    HBRUSH br = CreateSolidBrush(g_active ? RGB(72, 72, 72) : RGB(28, 28, 28));
+    RECT e;
+    e = {0, 0, rc.right, b};                    FillRect(dc, &e, br);
+    e = {0, rc.bottom - b, rc.right, rc.bottom}; FillRect(dc, &e, br);
+    e = {0, b, b, rc.bottom - b};               FillRect(dc, &e, br);
+    e = {rc.right - b, b, rc.right, rc.bottom - b}; FillRect(dc, &e, br);
+    DeleteObject(br);
+  }
+  if (g.urlBar) {
+    RECT bar{b, b, rc.right - b, b + UrlBarHeight()};
+    FillRect(dc, &bar, g_barBrush);
+  }
+  RECT in = ContentRect();
+  FillRect(dc, &in, (HBRUSH)GetStockObject(BLACK_BRUSH));
+}
+
+LRESULT HitTest(LPARAM lp) {
+  if (g.fullscreen) return HTCLIENT;
+  POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(g.hwnd, &pt);
+  RECT rc;
+  GetClientRect(g.hwnd, &rc);
+  int b = FrameWidth();
+  int c = std::max(b, Scale(16));  // corner grab length along the edges
+  bool L = pt.x < b, R = pt.x >= rc.right - b, T = pt.y < b, B = pt.y >= rc.bottom - b;
+  if (T || B) {
+    if (pt.x < c) return T ? HTTOPLEFT : HTBOTTOMLEFT;
+    if (pt.x >= rc.right - c) return T ? HTTOPRIGHT : HTBOTTOMRIGHT;
+    return T ? HTTOP : HTBOTTOM;
+  }
+  if (L || R) {
+    if (pt.y < c) return L ? HTTOPLEFT : HTTOPRIGHT;
+    if (pt.y >= rc.bottom - c) return L ? HTBOTTOMLEFT : HTBOTTOMRIGHT;
+    return L ? HTLEFT : HTRIGHT;
+  }
+  return HTCAPTION;  // visible only before the page is up: drag anywhere
+}
+
+// Keeps the video area at g.aspect while the user drags the frame.
+void OnSizing(WPARAM edge, RECT* r) {
+  if (!g.cfg.aspectLock || g.fullscreen) return;
+  int b = FrameWidth(), extraW = 2 * b, extraH = 2 * b + UrlBarHeight();
+  int cw = std::max(1, (int)(r->right - r->left) - extraW);
+  int ch = std::max(1, (int)(r->bottom - r->top) - extraH);
+  const double a = g.aspect;
+  switch (edge) {
+    case WMSZ_LEFT:
+    case WMSZ_RIGHT:
+      r->bottom = r->top + (LONG)std::lround(cw / a) + extraH;
+      return;
+    case WMSZ_TOP:
+    case WMSZ_BOTTOM:
+      r->right = r->left + (LONG)std::lround(ch * a) + extraW;
+      return;
+    default:
+      break;
+  }
+  if ((double)cw / ch > a) ch = (int)std::lround(cw / a);
+  else cw = (int)std::lround(ch * a);
+  if (edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) r->left = r->right - cw - extraW;
+  else r->right = r->left + cw + extraW;
+  if (edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) r->top = r->bottom - ch - extraH;
+  else r->bottom = r->top + ch + extraH;
+}
+
+void UpdateSystemMenu() {
+  HMENU sys = GetSystemMenu(g.hwnd, FALSE);
+  CheckMenuItem(sys, IDM_SYS_CLICKTHROUGH, MF_BYCOMMAND | (g.clickThrough ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(sys, IDM_SYS_TOPMOST, MF_BYCOMMAND | (g.cfg.topmost ? MF_CHECKED : MF_UNCHECKED));
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  switch (msg) {
+    case WM_NCCALCSIZE:
+      if (wp) return 0;  // client area == whole window (no caption, no border)
+      break;
+    case WM_NCHITTEST:
+      return HitTest(lp);
+    case WM_NCLBUTTONDBLCLK:
+      if (wp == HTCAPTION) return 0;
+      break;
+    case WM_NCRBUTTONUP:
+      ShowMenuAt(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+      return 0;
+    case WM_CONTEXTMENU: {
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      if (pt.x == -1 && pt.y == -1) {
+        RECT r;
+        GetWindowRect(hwnd, &r);
+        pt = {r.left + Scale(12), r.top + Scale(12)};
+      }
+      ShowMenuAt(pt);
+      return 0;
+    }
+    case WM_GETMINMAXINFO: {
+      auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
+      int b = FrameWidth();
+      mm->ptMinTrackSize.x = Scale(kMinW) + 2 * b;
+      mm->ptMinTrackSize.y = Scale(kMinH) / 2 + 2 * b + UrlBarHeight();
+      return 0;
+    }
+    case WM_SIZING:
+      OnSizing(wp, reinterpret_cast<RECT*>(lp));
+      return TRUE;
+    case WM_SIZE:
+      if (g.ctrl) {
+        bool minimized = wp == SIZE_MINIMIZED;
+        g.ctrl->put_IsVisible(!minimized);
+        if (auto w19 = g.wv.As<ICoreWebView2_19>()) {
+          w19->put_MemoryUsageTargetLevel(minimized ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                                    : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+        }
+      }
+      Layout();
+      return 0;
+    case WM_MOVE:
+      if (g.ctrl) g.ctrl->NotifyParentWindowPositionChanged();
+      return 0;
+    case WM_WINDOWPOSCHANGED:
+      if (!IsIconic(hwnd) && !g.fullscreen) GetWindowRect(hwnd, &g.normalRect);
+      break;  // DefWindowProc sends WM_SIZE / WM_MOVE
+    case WM_DPICHANGED: {
+      g.dpi = HIWORD(wp);
+      auto* r = reinterpret_cast<RECT*>(lp);
+      SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+      RecreateFont();
+      Layout();
+      return 0;
+    }
+    case WM_ACTIVATE:
+      g_active = LOWORD(wp) != WA_INACTIVE;
+      InvalidateRect(hwnd, nullptr, FALSE);
+      break;
+    case WM_SETFOCUS:
+      if (g.urlBar) SetFocus(g.urlEdit);
+      else if (g.ctrl) g.ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      return 0;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+      if (UINT cmd = KeyToCommand((UINT)wp, (lp >> 30) & 1)) {
+        OnCommand(cmd);
+        return 0;
+      }
+      break;
+    case WM_SYSCOMMAND:
+      switch (wp & 0xFFF0) {
+        case SC_KEYMENU:
+          if (lp == 0) return 0;  // a lone Alt press must not open the window menu
+          break;
+        case SC_MAXIMIZE:
+          return 0;
+        case IDM_SYS_CLICKTHROUGH: SetClickThrough(!g.clickThrough); return 0;
+        case IDM_SYS_TOPMOST: SetTopmost(!g.cfg.topmost); return 0;
+        case IDM_SYS_RESETPOS: {
+          if (g.fullscreen) ToggleFullscreen(false);
+          RECT r = DefaultRect();
+          SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                       SWP_NOZORDER);
+          return 0;
+        }
+      }
+      break;
+    case WM_HOTKEY:
+      if (wp == kHotkeyId) SetClickThrough(!g.clickThrough);
+      return 0;
+    case WM_CTLCOLOREDIT:
+      SetTextColor((HDC)wp, RGB(240, 240, 240));
+      SetBkColor((HDC)wp, kBarColor);
+      return (LRESULT)g_barBrush;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      HDC dc = BeginPaint(hwnd, &ps);
+      PaintFrame(dc);
+      EndPaint(hwnd, &ps);
+      return 0;
+    }
+    case WM_APP_CMD:
+      OnCommand((UINT)wp);
+      return 0;
+    case WM_APP_MENU: {
+      POINT pt;
+      GetCursorPos(&pt);
+      ShowMenuAt(pt);
+      return 0;
+    }
+    case WM_APP_HIDEURL:
+      if (g.urlBar && GetFocus() != g.urlEdit) ShowUrlBar(false);
+      return 0;
+    case WM_APP_HOTKEYFAIL:
+      MessageBoxW(hwnd,
+                  L"ショートカット Ctrl+Alt+F を登録できませんでした（他のアプリが使用中です）。\n"
+                  L"クリックスルーを解除するには、タスクバーのボタンを Shift+右クリックして\n"
+                  L"「クリックスルー」を選んでください。",
+                  L"Float", MB_OK | MB_ICONINFORMATION);
+      return 0;
+    case WM_APP_INITFAIL: {
+      HRESULT hr = (HRESULT)wp;
+      if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
+        if (MessageBoxW(hwnd,
+                        L"Microsoft Edge WebView2 ランタイムが見つかりません。\n"
+                        L"（Windows 11 と最新の Windows 10 には標準で入っています）\n\n"
+                        L"ダウンロードページを開きますか？",
+                        L"Float", MB_YESNO | MB_ICONWARNING) == IDYES) {
+          ShellExecuteW(nullptr, L"open",
+                        L"https://developer.microsoft.com/microsoft-edge/webview2/",
+                        nullptr, nullptr, SW_SHOWNORMAL);
+        }
+      } else if (hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)) {
+        MessageBoxW(hwnd, L"WebView2Loader.dll が Float.exe と同じフォルダーにありません。",
+                    L"Float", MB_OK | MB_ICONERROR);
+      } else {
+        wchar_t text[160];
+        wsprintfW(text, L"WebView2 を初期化できませんでした。\nエラー: 0x%08X", (unsigned)hr);
+        MessageBoxW(hwnd, text, L"Float", MB_OK | MB_ICONERROR);
+      }
+      DestroyWindow(hwnd);
+      return 0;
+    }
+    case WM_APP_REINIT:
+      BrowserShutdown();
+      BrowserInit();
+      return 0;
+#ifdef FLOAT_SELFTEST
+    case WM_TIMER:
+      SelfTestTimer((UINT)wp);
+      return 0;
+#endif
+    case WM_CLOSE:
+      ConfigSave();
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      if (g.hotkey) UnregisterHotKey(hwnd, kHotkeyId);
+      BrowserShutdown();
+      g.hwnd = nullptr;
+#ifdef FLOAT_SELFTEST
+      PostQuitMessage(g_selftestExit);
+#else
+      PostQuitMessage(0);
+#endif
+      return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+
+int Scale(int dip) { return MulDiv(dip, (int)g.dpi, 96); }
+
+int FrameWidth() { return g.fullscreen ? 0 : Scale(g.cfg.frame); }
+
+void Layout() {
+  if (!g.hwnd) return;
+  RECT rc;
+  GetClientRect(g.hwnd, &rc);
+  if (g.urlEdit && g.urlBar) {
+    int b = FrameWidth(), pad = Scale(10);
+    TEXTMETRICW tm{};
+    HDC dc = GetDC(g.urlEdit);
+    HGDIOBJ old = SelectObject(dc, g.urlFont);
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(g.urlEdit, dc);
+    int eh = tm.tmHeight + Scale(2);
+    int top = b + (UrlBarHeight() - eh) / 2;
+    MoveWindow(g.urlEdit, b + pad, top, std::max(0, (int)rc.right - 2 * (b + pad)), eh, TRUE);
+  }
+  if (g.ctrl) g.ctrl->put_Bounds(ContentRect());
+  InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+bool WindowCreate(int nCmdShow) {
+  WNDCLASSEXW wc{sizeof(wc)};
+  wc.lpfnWndProc = WndProc;
+  wc.hInstance = g.inst;
+  wc.hIcon = LoadIconW(g.inst, MAKEINTRESOURCEW(IDI_APP));
+  wc.hIconSm = (HICON)LoadImageW(g.inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
+                                 GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.lpszClassName = kClass;
+  if (!RegisterClassExW(&wc)) return false;
+
+  g.dpi = GetDpiForSystem();
+  g_barBrush = CreateSolidBrush(kBarColor);
+
+  RECT r{g.cfg.x, g.cfg.y, g.cfg.x + g.cfg.w, g.cfg.y + g.cfg.h};
+  if (g.cfg.w <= 0 || g.cfg.h <= 0 || !MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) r = DefaultRect();
+
+  DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
+  DWORD ex = g.cfg.topmost ? WS_EX_TOPMOST : 0;
+  g.hwnd = CreateWindowExW(ex, kClass, L"Float", style, r.left, r.top, r.right - r.left,
+                           r.bottom - r.top, nullptr, nullptr, g.inst, nullptr);
+  if (!g.hwnd) return false;
+  g.dpi = GetDpiForWindow(g.hwnd);
+
+  // Windows 11: small rounded corners, no light border.
+  SetCorners(kCornerSmall);
+  COLORREF none = 0xFFFFFFFE;  // DWMWA_COLOR_NONE
+  DwmSetWindowAttribute(g.hwnd, kDwmBorderColor, &none, sizeof(none));
+  BOOL dark = TRUE;
+  DwmSetWindowAttribute(g.hwnd, kDwmUseDarkMode, &dark, sizeof(dark));
+
+  g.urlEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, g.hwnd,
+                              nullptr, g.inst, nullptr);
+  g_editProc = (WNDPROC)SetWindowLongPtrW(g.urlEdit, GWLP_WNDPROC, (LONG_PTR)EditProc);
+  SendMessageW(g.urlEdit, EM_SETLIMITTEXT, 8192, 0);
+  RecreateFont();
+
+  HMENU sys = GetSystemMenu(g.hwnd, FALSE);
+  AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(sys, MF_STRING, IDM_SYS_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F");
+  AppendMenuW(sys, MF_STRING, IDM_SYS_TOPMOST, L"最前面に固定");
+  AppendMenuW(sys, MF_STRING, IDM_SYS_RESETPOS, L"位置とサイズをリセット");
+  UpdateSystemMenu();
+
+  ApplyLayered();
+  SetWindowPos(g.hwnd, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  ShowWindow(g.hwnd, nCmdShow);
+  UpdateWindow(g.hwnd);
+  GetWindowRect(g.hwnd, &g.normalRect);
+  return true;
+}
+
+void SetTopmost(bool on) {
+  g.cfg.topmost = on;
+  SetWindowPos(g.hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  UpdateSystemMenu();
+}
+
+void SetOpacity(int percent) {
+  g.cfg.opacity = std::max(20, std::min(100, percent));
+  ApplyLayered();
+}
+
+void SetClickThrough(bool on) {
+  if (on == g.clickThrough) return;
+  if (on) {
+    g.hotkey = RegisterHotKey(g.hwnd, kHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'F') != 0;
+    if (!g.hotkey) PostMessageW(g.hwnd, WM_APP_HOTKEYFAIL, 0, 0);
+  } else if (g.hotkey) {
+    UnregisterHotKey(g.hwnd, kHotkeyId);
+    g.hotkey = false;
+  }
+  g.clickThrough = on;
+  ApplyLayered();
+  UpdateSystemMenu();
+  UpdateTitle(nullptr);
+}
+
+void ToggleFullscreen(bool byPage) {
+  if (!g.fullscreen) {
+    GetWindowRect(g.hwnd, &g.restoreRect);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    g.fullscreen = true;
+    g.fullscreenByPage = byPage;
+    SetCorners(kCornerNone);
+    const RECT& m = mi.rcMonitor;
+    SetWindowPos(g.hwnd, nullptr, m.left, m.top, m.right - m.left, m.bottom - m.top,
+                 SWP_NOZORDER | SWP_FRAMECHANGED);
+  } else {
+    g.fullscreen = false;
+    g.fullscreenByPage = false;
+    SetCorners(kCornerSmall);
+    const RECT& r = g.restoreRect;
+    SetWindowPos(g.hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_FRAMECHANGED);
+  }
+  Layout();
+}
+
+void SetAspect(double aspect, bool resize) {
+  if (!(aspect > 0.2 && aspect < 5.0)) return;
+  g.aspect = aspect;
+  if (!resize || !g.cfg.aspectLock) return;
+  RECT c = ContentRect();
+  int cw = c.right - c.left;
+  ApplyContentSize(cw, (int)std::lround(cw / aspect));
+}
+
+void ResizeContent(double factor) {
+  RECT c = ContentRect();
+  int cw = (int)std::lround((c.right - c.left) * factor);
+  int ch = g.cfg.aspectLock ? (int)std::lround(cw / g.aspect)
+                            : (int)std::lround((c.bottom - c.top) * factor);
+  ApplyContentSize(cw, ch);
+}
+
+void MoveToCorner(int corner) {
+  if (g.fullscreen) ToggleFullscreen(false);
+  RECT wr, wa = WorkArea();
+  GetWindowRect(g.hwnd, &wr);
+  int W = wr.right - wr.left, H = wr.bottom - wr.top, m = Scale(16);
+  int x = (corner & 1) ? wa.right - m - W : wa.left + m;
+  int y = (corner & 2) ? wa.bottom - m - H : wa.top + m;
+  SetWindowPos(g.hwnd, nullptr, x, y, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void ShowUrlBar(bool show) {
+  if (show) {
+    if (!g.urlBar) {
+      g.urlBar = true;
+      Layout();
+      ShowWindow(g.urlEdit, SW_SHOW);
+    }
+    bool real = StartsWithI(g.url, L"http") || StartsWithI(g.url, L"file:");
+    SetWindowTextW(g.urlEdit, real ? g.url.c_str() : L"");
+    SetFocus(g.urlEdit);
+    SendMessageW(g.urlEdit, EM_SETSEL, 0, -1);
+  } else if (g.urlBar) {
+    g.urlBar = false;
+    ShowWindow(g.urlEdit, SW_HIDE);
+    Layout();
+    if (GetForegroundWindow() == g.hwnd && g.ctrl)
+      g.ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  }
+}
+
+void UpdateTitle(const wchar_t* pageTitle) {
+  if (pageTitle) g_pageTitle = Trim(pageTitle);
+  std::wstring t;
+  if (g.clickThrough) t += L"[クリックスルー] ";
+  if (!g_pageTitle.empty()) t += g_pageTitle + L" - ";
+  t += L"Float";
+  SetWindowTextW(g.hwnd, t.c_str());
+}
+
+void ShowMenuAt(POINT pt) {
+  HMENU m = CreatePopupMenu();
+  auto add = [](HMENU menu, UINT id, const wchar_t* text, bool checked = false, bool enabled = true) {
+    AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u) | (enabled ? 0u : MF_GRAYED), id, text);
+  };
+  auto sep = [](HMENU menu) { AppendMenuW(menu, MF_SEPARATOR, 0, nullptr); };
+
+  BOOL canBack = FALSE, canFwd = FALSE;
+  if (g.wv) {
+    g.wv->get_CanGoBack(&canBack);
+    g.wv->get_CanGoForward(&canFwd);
+  }
+
+  add(m, IDM_OPENURL, L"URL を開く / 検索...\tCtrl+L");
+  add(m, IDM_PASTEURL, L"クリップボードの URL を開く\tCtrl+Shift+V");
+  HMENU sites = CreatePopupMenu();
+  for (size_t i = 0; i < g.cfg.sites.size(); ++i)
+    add(sites, IDM_SITE_0 + (UINT)i, g.cfg.sites[i].first.c_str());
+  AppendMenuW(m, MF_POPUP | (g.cfg.sites.empty() ? MF_GRAYED : 0u), (UINT_PTR)sites, L"サイト");
+  add(m, IDM_HOME, L"ホーム\tAlt+Home");
+  add(m, IDM_BACK, L"戻る\tAlt+←", false, canBack);
+  add(m, IDM_FORWARD, L"進む\tAlt+→", false, canFwd);
+  add(m, IDM_RELOAD, L"再読み込み\tF5");
+  sep(m);
+  add(m, IDM_FIT, L"動画フィット\tF11", g.fit);
+  add(m, IDM_MUTE, L"ミュート\tCtrl+M", g.muted);
+  add(m, IDM_FULLSCREEN, L"全画面\tAlt+Enter", g.fullscreen);
+  sep(m);
+  add(m, IDM_TOPMOST, L"最前面に固定\tCtrl+T", g.cfg.topmost);
+  add(m, IDM_ASPECT, L"縦横比を固定", g.cfg.aspectLock);
+  HMENU op = CreatePopupMenu();
+  for (int i = 0; i < 8; ++i) {
+    int v = 100 - i * 10;
+    wchar_t t[16];
+    wsprintfW(t, L"%d%%", v);
+    add(op, IDM_OPACITY_0 + i, t, (g.cfg.opacity + 5) / 10 * 10 == v);
+  }
+  AppendMenuW(m, MF_POPUP, (UINT_PTR)op, L"不透明度\tCtrl+↑↓");
+  HMENU pos = CreatePopupMenu();
+  add(pos, IDM_CORNER_0 + 0, L"左上\tCtrl+1");
+  add(pos, IDM_CORNER_0 + 1, L"右上\tCtrl+2");
+  add(pos, IDM_CORNER_0 + 2, L"左下\tCtrl+3");
+  add(pos, IDM_CORNER_0 + 3, L"右下\tCtrl+4");
+  AppendMenuW(m, MF_POPUP, (UINT_PTR)pos, L"位置");
+  HMENU size = CreatePopupMenu();
+  add(size, IDM_SIZE_0 + 0, L"小 (320)");
+  add(size, IDM_SIZE_0 + 1, L"中 (480)");
+  add(size, IDM_SIZE_0 + 2, L"大 (640)");
+  add(size, IDM_SIZE_0 + 3, L"特大 (960)");
+  AppendMenuW(m, MF_POPUP, (UINT_PTR)size, L"サイズ\tAlt+ホイール");
+  add(m, IDM_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F", g.clickThrough);
+  sep(m);
+  add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
+  add(m, IDM_SETTINGS, L"設定ファイルを開く");
+  sep(m);
+  add(m, IDM_EXIT, L"閉じる\tCtrl+W");
+
+  SetForegroundWindow(g.hwnd);
+  UINT cmd = (UINT)TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0,
+                                  g.hwnd, nullptr);
+  DestroyMenu(m);
+  if (cmd) OnCommand(cmd);
+}
+
+UINT KeyToCommand(UINT vk, bool repeat) {
+  bool ctrl = GetKeyState(VK_CONTROL) < 0;
+  bool shift = GetKeyState(VK_SHIFT) < 0;
+  bool alt = GetKeyState(VK_MENU) < 0;
+  auto once = [repeat](UINT id) -> UINT { return repeat ? IDM_NONE : id; };
+
+  if (ctrl && alt && !shift) return vk == 'F' ? once(IDM_CLICKTHROUGH) : 0;
+  if (ctrl && !alt) {
+    switch (vk) {
+      case 'L': return IDM_OPENURL;
+      case 'V': return shift ? once(IDM_PASTEURL) : 0;
+      case 'T': return shift ? 0 : once(IDM_TOPMOST);
+      case 'F': return shift ? 0 : once(IDM_FIT);
+      case 'M': return shift ? 0 : once(IDM_MUTE);
+      case 'W':
+      case 'Q': return once(IDM_EXIT);
+      case VK_UP: return IDM_OPACITY_UP;
+      case VK_DOWN: return IDM_OPACITY_DOWN;
+      case '1': case '2': case '3': case '4':
+        return shift ? 0 : IDM_CORNER_0 + (vk - '1');
+    }
+    return 0;
+  }
+  if (alt && !ctrl && !shift) {
+    switch (vk) {
+      case VK_LEFT: return IDM_BACK;
+      case VK_RIGHT: return IDM_FORWARD;
+      case VK_HOME: return IDM_HOME;
+      case VK_RETURN: return once(IDM_FULLSCREEN);
+      case 'D': return IDM_OPENURL;
+    }
+    return 0;
+  }
+  if (!ctrl && !alt) {
+    switch (vk) {
+      case VK_F11: return once(IDM_FIT);
+      case VK_F6: return IDM_OPENURL;
+      case VK_F5: return IDM_RELOAD;
+      case VK_BROWSER_BACK: return IDM_BACK;
+      case VK_BROWSER_FORWARD: return IDM_FORWARD;
+      case VK_BROWSER_HOME: return IDM_HOME;
+      case VK_ESCAPE:
+        if (g.urlBar || g.fit || (g.fullscreen && !g.fullscreenByPage)) return once(IDM_ESCAPE);
+        return 0;
+    }
+  }
+  return 0;
+}
+
+void OnCommand(UINT id) {
+  switch (id) {
+    case IDM_NONE: return;
+    case IDM_OPENURL: ShowUrlBar(true); return;
+    case IDM_PASTEURL: OpenClipboardUrl(); return;
+    case IDM_HOME: NavigateHome(); return;
+    case IDM_BACK: GoBack(); return;
+    case IDM_FORWARD: GoForward(); return;
+    case IDM_RELOAD: Reload(); return;
+    case IDM_FIT: SetFit(!g.fit); return;
+    case IDM_MUTE: SetMuted(!g.muted); return;
+    case IDM_FULLSCREEN: ToggleFullscreen(false); return;
+    case IDM_TOPMOST: SetTopmost(!g.cfg.topmost); return;
+    case IDM_ASPECT:
+      g.cfg.aspectLock = !g.cfg.aspectLock;
+      SetAspect(g.aspect, true);
+      return;
+    case IDM_CLICKTHROUGH: SetClickThrough(!g.clickThrough); return;
+    case IDM_FS_MONITOR: g.cfg.fullscreenToMonitor = !g.cfg.fullscreenToMonitor; return;
+    case IDM_SETTINGS: {
+      ConfigSave();
+      std::wstring args = L"\"" + g.iniPath + L"\"";
+      ShellExecuteW(g.hwnd, nullptr, L"notepad.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+      return;
+    }
+    case IDM_EXIT: PostMessageW(g.hwnd, WM_CLOSE, 0, 0); return;
+    case IDM_ESCAPE:
+      if (g.urlBar) ShowUrlBar(false);
+      else if (g.fit) SetFit(false);
+      else if (g.fullscreen) ToggleFullscreen(false);
+      return;
+    case IDM_OPACITY_UP: SetOpacity(g.cfg.opacity + 10); return;
+    case IDM_OPACITY_DOWN: SetOpacity(g.cfg.opacity - 10); return;
+    case IDM_GROW: ResizeContent(1.1); return;
+    case IDM_SHRINK: ResizeContent(1.0 / 1.1); return;
+    case IDM_APPLY_ASPECT: SetAspect(g.aspect, true); return;
+  }
+  if (id >= IDM_OPACITY_0 && id < IDM_OPACITY_0 + 8) {
+    SetOpacity(100 - (int)(id - IDM_OPACITY_0) * 10);
+  } else if (id >= IDM_CORNER_0 && id < IDM_CORNER_0 + 4) {
+    MoveToCorner((int)(id - IDM_CORNER_0));
+  } else if (id >= IDM_SIZE_0 && id < IDM_SIZE_0 + 4) {
+    static const int widths[] = {320, 480, 640, 960};
+    if (g.fullscreen) ToggleFullscreen(false);
+    int cw = Scale(widths[id - IDM_SIZE_0]);
+    ApplyContentSize(cw, (int)std::lround(cw / (g.cfg.aspectLock ? g.aspect : 16.0 / 9.0)));
+  } else if (id >= IDM_SITE_0 && id < IDM_SITE_0 + g.cfg.sites.size()) {
+    Navigate(g.cfg.sites[id - IDM_SITE_0].second);
+  }
+}

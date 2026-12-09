@@ -1,0 +1,7 @@
+{
+  "name": "float-fit-tests",
+  "private": true,
+  "description": "Runs src/float.js (video fit) in real Chromium",
+  "scripts": { "test": "node run.js" },
+  "devDependencies": { "playwright": "^1.49.0" }
+}

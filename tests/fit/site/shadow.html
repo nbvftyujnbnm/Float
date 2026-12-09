@@ -1,0 +1,9 @@
+<!doctype html><html><body style="margin:0">
+<header style="height:50px;background:#c00">HEADER</header>
+<div id="host" style="transform:scale(.8);width:320px;height:240px"></div>
+<script>
+const r = document.getElementById('host').attachShadow({mode:'open'});
+r.innerHTML = '<style>.box{transform:rotate(1deg);overflow:hidden;width:320px;height:240px}</style><div class="box"><video muted autoplay style="width:100%;height:100%"></video></div>';
+const c=document.createElement('canvas');c.width=640;c.height=360;const x=c.getContext('2d');(function d(){x.fillStyle='#0f0';x.fillRect(0,0,640,360);requestAnimationFrame(d)})();
+const v=r.querySelector('video');v.srcObject=c.captureStream(10);v.play();
+</script></body></html>
