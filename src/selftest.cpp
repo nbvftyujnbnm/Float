@@ -553,6 +553,14 @@ const wchar_t kKickJs[] =
     L"'[aria-label*=\"play\" i],[title*=\"play\" i],[class*=\"play\" i] button,button[class*=\"play\" i]');"
     L"if(b)b.click();}})()";
 
+// If play() was not enough: a real click (with user activation) in the
+// middle of the largest video, or of the page.
+const wchar_t kCenterJs[] =
+    L"(()=>{const v=[...document.querySelectorAll('video')].sort((a,b)=>"
+    L"b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];"
+    L"const r=v&&v.clientWidth?v.getBoundingClientRect():{left:0,top:0,width:innerWidth,height:innerHeight};"
+    L"return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)})()";
+
 void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
 
 std::wstring Stats(SIZE_T Snapshot::*field) {
@@ -616,6 +624,20 @@ void Cdp(const wchar_t* method, const wchar_t* params, std::function<void(const 
             return S_OK;
           }).Get());
   if (FAILED(hr)) cb(L"null");
+}
+
+void ClickCenter() {
+  Eval(kCenterJs, [](const std::wstring& r) {
+    int x = 0, y = 0;
+    if (swscanf(r.c_str(), L"\"%d,%d\"", &x, &y) != 2) return;
+    wchar_t down[160], up[160];
+    swprintf(down, 160, L"{\"type\":\"mousePressed\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"clickCount\":1}", x, y);
+    swprintf(up, 160, L"{\"type\":\"mouseReleased\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"clickCount\":1}", x, y);
+    std::wstring u = up;
+    Cdp(L"Input.dispatchMouseEvent", down, [u](const std::wstring&) {
+      Cdp(L"Input.dispatchMouseEvent", u.c_str(), [](const std::wstring&) {});
+    });
+  });
 }
 
 // Performance.getMetrics at the start and end of sampling: how busy the
@@ -691,6 +713,7 @@ void Step() {
       Eval(kPlayJs, [](const std::wstring& r) {
         playing = r.find(L"\"playing\":true") != std::wstring::npos;
         if (!playing && ++polls == 8) RunScript(kKickJs);  // a player that waits for a click
+        if (!playing && polls == 14) ClickCenter();
         if (!playing && polls < 45) return Tick(1000);
         SetFit(true);  // as used: only the video is shown
         phase = 5;
