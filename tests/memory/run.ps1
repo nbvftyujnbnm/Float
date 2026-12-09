@@ -23,10 +23,9 @@ $Out = (Resolve-Path $Out).Path
 $all = @(
   @{ name = 'base' },
   @{ name = 'saver' },
-  @{ name = 'saver+trim' },
-  @{ name = 'default' },  # Float's defaults: saver + trim + hw + strict
-  @{ name = 'default+v8-size'; args = '--js-flags=--optimize-for-size' },
-  @{ name = 'default+v8-semi2'; args = '--js-flags=--max-semi-space-size=2' },
+  @{ name = 'default' },  # Float's defaults (below)
+  @{ name = 'default+ahead30'; ahead = 30 },
+  @{ name = 'default+ahead15'; ahead = 15 },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 # Parts of a name turn on: saver = MemorySaver flags, trim = TrimInFit,
@@ -36,15 +35,17 @@ foreach ($c in $all) {
   $c.saver = $d -or $c.name -match 'saver'; $c.trim = $d -or $c.name -match 'trim'
   $c.hw = $d -or $c.name -match '\bhw\b'; $c.strict = $d -or $c.name -match 'strict'
 }
-$siteConfigs = @('base', 'saver+trim', 'default', 'default+v8-size', 'default+v8-semi2')
+$siteConfigs = @('base', 'default', 'default+ahead30', 'default+ahead15')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = @('base', 'saver', 'default', 'default+v8-size', 'ref:single-process')
+$localConfigs = @('base', 'default')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default') }
+  $scenarios += @{ name = 'youtube-embed'; url = 'https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1'; configs = @('default') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
+  $scenarios += @{ name = 'niconico-embed'; url = 'https://embed.nicovideo.jp/watch/sm9?autoplay=1'; configs = @('default', 'default+ahead30') }
 }
 
 $rows = @()
@@ -58,6 +59,7 @@ foreach ($s in $scenarios) {
     if ($c.trim) { $line += ' --mem-low' }
     if ($c.hw) { $line += ' --hw-only' }
     if ($c.strict) { $line += ' --strict' }
+    if ($c.ahead) { $line += " --ahead $($c.ahead)" }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru

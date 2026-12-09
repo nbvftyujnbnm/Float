@@ -16,7 +16,8 @@ function serve(port) {
     const name = path.basename(new URL(req.url, 'http://x').pathname);
     const file = name === 'selftest.html' ? path.join(ROOT, 'src', name) : path.join(__dirname, 'site', name);
     if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
-    const headers = { 'Content-Type': name.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8' };
+    const type = name.endsWith('.css') ? 'text/css' : name.endsWith('.webm') ? 'video/webm' : 'text/html; charset=utf-8';
+    const headers = { 'Content-Type': type };
     // csp.html: inline <style> is forbidden, Float must still be able to style the page.
     if (name === 'csp.html') headers['Content-Security-Policy'] = "style-src 'self'; script-src 'self' 'unsafe-inline'";
     res.writeHead(200, headers);
@@ -163,6 +164,29 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('codec: hw-only hides VP9/AV1 without a GPU decoder', !h.vp9 && !h.vp09 && !h.av1 && h.canPlay === '' && !h.decoding, h);
   check('codec: hw-only keeps VP8, Opus and other queries', h.vp8 && h.opus && hwInfo, h);
   await ctx2.close();
+
+  // 9. BufferAhead: past the limit, appendBuffer fails like a full buffer (QuotaExceededError)
+  const clip = path.join(__dirname, 'site', 'clip.webm');
+  let ffmpegOk = fs.existsSync(clip);
+  if (!ffmpegOk) {
+    ffmpegOk = require('child_process').spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15', '-t', '20', '-c:v', 'libvpx', '-b:v', '200k', clip]).status === 0;
+  }
+  if (!ffmpegOk) {
+    console.log('SKIP buffer limit tests (no ffmpeg)');
+  } else {
+    for (const [ahead, want] of [[0, 'appended'], [10, 'QuotaExceededError']]) {
+      const c3 = await browser.newContext();
+      await c3.addInitScript(STUB);
+      await c3.addInitScript(FLOAT_JS.replace('/*{{AHEAD}}*/0', String(ahead)));
+      const p3 = await c3.newPage();
+      await p3.goto('http://127.0.0.1:8801/mse.html');
+      await p3.waitForFunction(() => window.__mse && window.__mse.state !== 'start', null, { timeout: 15000 }).catch(() => {});
+      const m = await p3.evaluate(() => window.__mse);
+      check(`buffer: ahead=${ahead} -> ${want}`, m.state === want, m);
+      await c3.close();
+    }
+  }
 
   await browser.close();
   servers.forEach((s) => s.close());

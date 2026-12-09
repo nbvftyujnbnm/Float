@@ -233,6 +233,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
 
   std::wstring js = LoadTextResource(IDR_FLOAT_JS);
   if (g.cfg.hwDecodeOnly) Replace(js, L"/*{{HWONLY}}*/false", L"true");
+  Replace(js, L"/*{{AHEAD}}*/0", std::to_wstring(g.cfg.bufferAhead));
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
 
   EventRegistrationToken t;

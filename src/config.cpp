@@ -103,6 +103,7 @@ void ConfigInit() {
   c.trimInFit = ReadInt(L"TrimInFit", 1) != 0;
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", 1) != 0;
   c.strictTracking = ReadInt(L"StrictTracking", 1) != 0;
+  c.bufferAhead = Clamp(ReadInt(L"BufferAhead", 30), 0, 3600);
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
@@ -122,6 +123,8 @@ void ConfigInit() {
     WriteInt(L"TrimInFit", c.trimInFit);
   if (GetPrivateProfileIntW(kSec, L"HardwareDecodeOnly", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"HardwareDecodeOnly", c.hwDecodeOnly);
+  if (GetPrivateProfileIntW(kSec, L"BufferAhead", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"BufferAhead", c.bufferAhead);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"StrictTracking", c.strictTracking);
 }

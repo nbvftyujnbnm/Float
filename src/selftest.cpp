@@ -654,6 +654,7 @@ void SelfTestConfig() {
     g.cfg.memorySaver = g.testSaver;
     g.cfg.hwDecodeOnly = g.testHw;
     g.cfg.strictTracking = g.testStrict;
+    g.cfg.bufferAhead = g.testAhead;
     g.cfg.trimInFit = g.testMemLow;  // the product's own LOW-after-fit path
     g.cfg.browserArgs = g.testArgs;
   }

@@ -57,6 +57,41 @@
     });
   }
 
+  // ---- forward buffer limit ------------------------------------------------
+  // Streaming players keep appending video far ahead of the playhead
+  // (Niconico: 3 minutes), all of it held in the page's memory. Past AHEAD
+  // seconds, appendBuffer answers QuotaExceededError, exactly as Chromium
+  // does when its own buffer is full; players handle that by lowering their
+  // buffer goal and retrying later.
+  const AHEAD = /*{{AHEAD}}*/0;  // BufferAhead in Float.ini (set by browser.cpp)
+  if (AHEAD > 0 && window.SourceBuffer) {
+    const SB = SourceBuffer.prototype;
+    const append = SB.appendBuffer;
+    const playhead = () => {
+      let t = null;
+      for (const v of document.querySelectorAll('video')) {
+        if (v.src && v.src.startsWith('blob:') && !v.paused) t = t === null ? v.currentTime : Math.min(t, v.currentTime);
+      }
+      return t;
+    };
+    SB.appendBuffer = function appendBuffer(data) {
+      try {
+        const t = playhead();
+        const b = this.buffered;
+        if (t !== null) {
+          for (let i = 0; i < b.length; i++) {
+            if (b.start(i) <= t + 0.5 && b.end(i) > t && b.end(i) - t > AHEAD) {
+              throw new DOMException('Float: buffer ahead limit', 'QuotaExceededError');
+            }
+          }
+        }
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'QuotaExceededError') throw e;
+      }
+      return append.call(this, data);
+    };
+  }
+
   const FIT = 'data-float-fit';
   const TARGET = 'data-float-target';
   const CHAIN = 'data-float-chain';

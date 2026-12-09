@@ -32,6 +32,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testMemLow = true;
     } else if (a == L"--hw-only") {
       g.testHw = true;
+    } else if (a == L"--ahead" && i + 1 < argc) {
+      g.testAhead = _wtoi(argv[++i]);
     } else if (a == L"--strict") {
       g.testStrict = true;
 #endif

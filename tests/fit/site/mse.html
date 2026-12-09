@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MSE buffer limit</title>
+<video id="v" muted autoplay playsinline></video>
+<script>
+// Appends the same 20 s clip twice through Media Source Extensions and
+// records what the second append does (Float limits the forward buffer).
+window.__mse = { state: 'start' };
+const v = document.getElementById('v');
+const ms = new MediaSource();
+v.src = URL.createObjectURL(ms);
+ms.addEventListener('sourceopen', async () => {
+  const sb = ms.addSourceBuffer('video/webm; codecs="vp8"');
+  const data = await (await fetch('clip.webm')).arrayBuffer();
+  const done = () => new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
+  sb.appendBuffer(data); await done();
+  await v.play().catch(() => {});
+  await new Promise((ok) => setTimeout(ok, 300));
+  window.__mse.first = sb.buffered.end(0);
+  try {
+    sb.timestampOffset = sb.buffered.end(0);
+    sb.appendBuffer(data); await done();
+    window.__mse.state = 'appended';
+  } catch (e) {
+    window.__mse.state = e.name;
+  }
+  window.__mse.end = sb.buffered.end(sb.buffered.length - 1);
+});
+</script>

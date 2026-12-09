@@ -7,3 +7,4 @@ node_modules/
 package-lock.json
 tests/memory/media.webm
 memtest-out/
+tests/fit/site/clip.webm
