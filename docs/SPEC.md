@@ -157,7 +157,7 @@ CI が各項目を自動で検証する（7 章）。
 | MinGW-w64 cross build | Linux からのクロスビルド | ビルド失敗 |
 | Video-fit script | 2 章の fit 検証 | テスト失敗 |
 | Self-test | Windows 実機の WebView2 で 2 章の self 検証 | テスト失敗 |
-| Playback memory benchmark | 3 章の計測。結果表と予算の判定をジョブのサマリーに出す | 必須予算の超過 |
+| Playback memory benchmark | 3 章の計測。結果表と予算の判定をジョブのサマリーに出す。計測機能付きの開発版（`float-dev-x64`）を作り、Windows PowerShell 5.1 で動くことを確かめる | 必須予算の超過、開発版の計測の失敗 |
 
 レビューでは加えて次を確認する（プルリクエストのテンプレートにチェック欄がある）。
 

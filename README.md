@@ -98,6 +98,13 @@ build-test\MinSizeRel\Float.exe --selftest out   # Windows 上で本体を自動
 
 GitHub Actions が push のたびに上記すべてを実行し、ビルド済みの exe を Artifacts に置きます。
 
+**開発版（計測機能付き）**
+
+Artifacts の `float-dev-x64` は、再生中のメモリを計測する機能を入れたビルドです。
+展開して `bench.cmd` を実行すると、CI と同じ計測（ローカル動画・YouTube・ニコニコ動画）を
+その PC で行い、`results\results.md` に結果の表を出します（約 10 分）。
+GPU のある実機と CI（GPU なし）の比較に使います。詳しくは同梱の `README-dev.txt`。
+
 ## ライセンスについて
 
 配布物には Microsoft WebView2 SDK のローダーが含まれるため、同梱の `WebView2-LICENSE.txt` を一緒に配布してください。
