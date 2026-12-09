@@ -40,6 +40,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   await ctx.addInitScript(FLOAT_JS);
   const page = await ctx.newPage();
   page.on('pageerror', e => console.log('PAGEERROR', e.message));
+  const fit = (wait = false) => page.evaluate(wait => __float.fit(true, wait, '1'), wait);
 
   const fitState = `(() => { const t = document.querySelector('[data-float-target]');
     const r = t ? t.getBoundingClientRect() : null; const hdr = document.querySelector('header');
@@ -52,13 +53,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   // 1. plain page with transformed / translucent / overflow-hidden ancestors + overlay
   await page.goto('http://127.0.0.1:8801/selftest.html'); await sleep(800);
   check('basic: page css has transform trap', await page.evaluate(() => getComputedStyle(document.querySelector('.player')).transform !== 'none'));
-  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  await fit(); await sleep(300);
   let s = await page.evaluate(fitState);
   check('basic: video fills viewport', full(s) && s.target === 'VIDEO', s);
   check('basic: video is top hit target', s.hit === 'VIDEO', s.hit);
   check('basic: rest hidden', s.header === 'hidden', s.header);
   check('basic: native controls on', s.controls === true, s.controls);
-  check('basic: messages', s.msgs.includes('fit:1') && s.msgs.includes('aspect:960:720'), s.msgs);
+  check('basic: messages', s.msgs.includes('1:fit:1') && s.msgs.includes('1:aspect:960:720'), s.msgs);
   await shot(page, 'basic-fit.png');
   // keyboard while fitted
   const vol0 = await page.evaluate(() => { const v = document.querySelector('video'); v.volume = 0.5; return v.volume; });
@@ -82,15 +83,41 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   await page.keyboard.press('ArrowUp');
   check('unfit: page keeps its keys', (await page.evaluate(() => window.__k)) === 1);
 
+  await page.evaluate(() => {
+    window.__msgs = [];
+    document.querySelector('video').style.setProperty('width', '300px', 'important');
+  });
+  await fit();
+  s = await page.evaluate(fitState);
+  check('inline layout conflict: restores the page and reports failure',
+    !s.fitAttr && s.header === 'visible' && s.msgs.includes('1:fit:0') && !s.msgs.includes('1:fit:1'), s);
+
+  const setVideoWidth = (width) => page.evaluate(width => {
+    document.querySelector('video').style.setProperty('width', width, 'important');
+  }, width);
+  await setVideoWidth('');
+  await fit();
+  await setVideoWidth('300px');
+  await sleep(1300);
+  await setVideoWidth('');
+  s = await page.evaluate(fitState);
+  check('fit: tolerates a short layout change', s.fitAttr && full(s), s);
+  await sleep(1200);
+  await setVideoWidth('300px');
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-float-fit'),
+    null, {timeout: 5500});
+  s = await page.evaluate(fitState);
+  check('fit: persistent layout conflict restores the page', !s.fitAttr && s.header === 'visible', s);
+
   // 2. cross-origin iframe holding the video
   await page.goto('http://127.0.0.1:8801/parent.html'); await sleep(1200);
-  await page.evaluate(() => __float.fit(true, false)); await sleep(1500);
+  await fit(); await sleep(1500);
   s = await page.evaluate(fitState);
   const frame = page.frames().find(f => f.url().includes(':8802'));
   const fs2 = frame && await frame.evaluate(fitState);
   check('iframe: iframe fills viewport + hit', full(s) && s.target === 'IFRAME' && s.hit === 'IFRAME', s);
   check('iframe: child video fills iframe + hit', fs2 && full(fs2) && fs2.target === 'VIDEO' && fs2.hit === 'VIDEO', fs2);
-  check('iframe: relayed messages', s.msgs.includes('fit:1') && s.msgs.some(m => m.startsWith('aspect:')), s.msgs);
+  check('iframe: relayed messages', s.msgs.includes('1:fit:1') && s.msgs.some(m => m.startsWith('1:aspect:')), s.msgs);
   await shot(page, 'iframe-fit.png');
   // key forwarded from top to child
   await page.evaluate(() => document.body.focus());
@@ -99,13 +126,31 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   await sleep(200);
   const pv1 = await frame.evaluate(() => document.querySelector('video').paused);
   check('iframe: key forwarded to child', pv0 === false && pv1 === true, [pv0, pv1]);
+  await frame.goto(frame.url() + '?reload');
+  await frame.waitForFunction(() => window.__float?.state().target === 'VIDEO');
+  const reloaded = await frame.evaluate(fitState);
+  check('iframe: reapplies fit after child navigation', full(reloaded) && reloaded.hit === 'VIDEO', reloaded);
   await page.evaluate(() => __float.fit(false)); await sleep(300);
   const childLeft = await frame.evaluate(() => document.documentElement.hasAttribute('data-float-fit'));
   check('iframe: unfit propagates', !childLeft, childLeft);
 
+  await page.goto('http://127.0.0.1:8801/parent.html');
+  await page.evaluate(() => {
+    const child = document.querySelector('iframe');
+    child.setAttribute('sandbox', '');
+    child.srcdoc = '<!doctype html><p>Sandboxed player</p>';
+    window.__msgs = [];
+  });
+  await fit();
+  await page.waitForFunction(() => window.__msgs.includes('1:fit:1'), null, {timeout: 16000});
+  s = await page.evaluate(fitState);
+  check('sandboxed iframe: fits outer box without a child response',
+    s.target === 'IFRAME' && full(s) && !s.msgs.includes('1:fit:0'), s);
+  await page.evaluate(() => __float.fit(false));
+
   // 3. video in open shadow DOM under transformed hosts
   await page.goto('http://127.0.0.1:8801/shadow.html'); await sleep(800);
-  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  await fit(); await sleep(300);
   const sh = await page.evaluate(() => { const v = document.getElementById('host').shadowRoot.querySelector('video');
     const r = v.getBoundingClientRect(); return { rect: [r.left, r.top, r.width, r.height], vp: [innerWidth, innerHeight], target: v.hasAttribute('data-float-target') ? 'VIDEO' : null, vis: getComputedStyle(v).visibility, hit: document.elementFromPoint(innerWidth/2, innerHeight/2).id,
       header: getComputedStyle(document.querySelector('header')).visibility }; });
@@ -114,20 +159,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   // 4. strict CSP (style-src 'self') must not block the fit stylesheet
   await page.goto('http://127.0.0.1:8801/csp.html'); await sleep(800);
-  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  await fit(); await sleep(300);
   s = await page.evaluate(fitState);
   check('csp: still fits + hit', full(s) && s.header === 'hidden' && s.hit === 'VIDEO', s);
   check('csp: page css applied (transform trap present)', await page.evaluate(() => getComputedStyle(document.querySelector('.player'), null).overflow === 'hidden'));
 
   // 5. wait mode finds a late video; 6. no video reports fit:0
   await page.goto('http://127.0.0.1:8801/late.html');
-  await page.evaluate(() => __float.fit(true, true)); await sleep(2500);
+  await fit(true); await sleep(2500);
   s = await page.evaluate(fitState);
-  check('late: waits for video', full(s) && s.hit === 'VIDEO' && s.msgs.includes('fit:1'), s);
+  check('late: waits for video', full(s) && s.hit === 'VIDEO' && s.msgs.includes('1:fit:1'), s);
   await page.goto('http://127.0.0.1:8801/novideo.html');
-  await page.evaluate(() => __float.fit(true, false)); await sleep(300);
+  await fit(); await sleep(300);
   s = await page.evaluate(fitState);
-  check('none: reports fit:0', s.msgs.includes('fit:0') && !s.fitAttr, s);
+  check('none: reports fit:0', s.msgs.includes('1:fit:0') && !s.fitAttr, s);
   await shot(page, 'novideo.png');
 
   // 7. gestures: Alt+drag / Alt+wheel / Shift+right-click post messages and are swallowed
@@ -175,7 +220,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   if (!ffmpegOk) {
     console.log('SKIP buffer limit tests (no ffmpeg)');
   } else {
-    for (const [ahead, want, q] of [[0, 'appended', ''], [10, 'QuotaExceededError', ''], [10, 'QuotaExceededError', '?paused']]) {
+    for (const [ahead, want, q] of [
+      [0, 'appended', ''], [10, 'QuotaExceededError', ''],
+      [10, 'QuotaExceededError', '?paused'], [10, 'appended', '?two']
+    ]) {
       const c3 = await browser.newContext();
       await c3.addInitScript(STUB);
       await c3.addInitScript(FLOAT_JS.replace('/*{{AHEAD}}*/0', String(ahead)));

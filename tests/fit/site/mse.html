@@ -6,6 +6,7 @@
 // Appends the same 20 s clip twice through Media Source Extensions and
 // records what the second append does (Float limits the forward buffer).
 // With ?paused the video is never started: players buffer before playback.
+// With ?two, another player is still near time zero while this one seeks ahead.
 window.__mse = { state: 'start' };
 const v = document.getElementById('v');
 const ms = new MediaSource();
@@ -15,7 +16,20 @@ ms.addEventListener('sourceopen', async () => {
   const data = await (await fetch('clip.webm')).arrayBuffer();
   const done = () => new Promise((ok) => sb.addEventListener('updateend', ok, { once: true }));
   sb.appendBuffer(data); await done();
-  if (!location.search.includes('paused')) await v.play().catch(() => {});
+  if (location.search === '?two') {
+    const other = document.createElement('video');
+    other.muted = true;
+    const otherSource = new MediaSource();
+    other.src = URL.createObjectURL(otherSource);
+    document.body.append(other);
+    await new Promise(ok => otherSource.addEventListener('sourceopen', ok, { once: true }));
+    const otherBuffer = otherSource.addSourceBuffer('video/webm; codecs="vp8"');
+    otherBuffer.appendBuffer(data);
+    await other.play();
+    const seeked = new Promise(ok => v.addEventListener('seeked', ok, { once: true }));
+    v.currentTime = sb.buffered.end(0) - 4;
+    await seeked;
+  } else if (location.search !== '?paused') await v.play().catch(() => {});
   await new Promise((ok) => setTimeout(ok, 300));
   window.__mse.first = sb.buffered.end(0);
   try {

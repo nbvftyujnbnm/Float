@@ -27,7 +27,7 @@ struct Config {
   std::wstring lastUrl;
   std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
   bool strictTracking = true;       // tracking prevention: strict (fewer ad/tracker frames)
-  int bufferAhead = 30;             // s of video a page may buffer ahead (0 = no limit)
+  int bufferAhead = 30;             // seconds of video ahead (0 = no limit)
   bool hwDecodeOnly = true;         // hide codecs the GPU cannot decode (-> H.264)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
@@ -70,10 +70,11 @@ struct App {
 #ifdef FLOAT_SELFTEST
   std::wstring selftestDir;
   bool memtest = false;      // --memtest: playback memory benchmark instead of the self-test
+  bool testProductDefaults = false;  // --product-defaults: use fresh profile defaults
   bool testSaver = false;    // --saver: keep MemorySaver on in --memtest runs
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testHw = false;       // --hw-only: keep HardwareDecodeOnly on in --memtest runs
-  int testAhead = 0;         // --ahead N: BufferAhead in --memtest runs
+  int testAhead = -1;        // --ahead N: optional BufferAhead override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif

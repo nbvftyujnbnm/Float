@@ -26,6 +26,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.memtest = true;
     } else if (a == L"--browser-args" && i + 1 < argc) {
       g.testArgs = argv[++i];
+    } else if (a == L"--product-defaults") {
+      g.testProductDefaults = true;
     } else if (a == L"--saver") {
       g.testSaver = true;
     } else if (a == L"--mem-low") {

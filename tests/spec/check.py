@@ -4,8 +4,8 @@
   python3 tests/spec/check.py
 
 - Chapter 3: the budget table matches tests/budget.json.
-- Chapter 4: every Float.ini key with a numeric default in src/config.cpp is
-  in the table, with the same default, and the table has no unknown keys.
+- Chapter 4: Float.ini defaults from src/config.cpp and Config in src/app.h
+  match the table, and the table has no unknown keys.
 - Chapter 5: the browser arguments match kBaseArgs / kSaverArgs in
   src/browser.cpp.
 Exits 1 (with GitHub annotations) on any mismatch.
@@ -59,7 +59,18 @@ for pid in rows.keys() - want.keys():
 
 # ---- chapter 4: Float.ini defaults -------------------------------------------
 config = (ROOT / 'src' / 'config.cpp').read_text(encoding='utf-8')
-code = {k: int(v) for k, v in re.findall(r'ReadInt\(L"(\w+)",\s*(-?\d+)\)', config)}
+config_defaults = (ROOT / 'src' / 'app.h').read_text(encoding='utf-8').split('struct App {', 1)[0]
+fields = dict(re.findall(r'\b(?:int|bool)\s+(\w+)\s*=\s*(-?\d+|true|false)\s*;', config_defaults))
+code = {}
+for key, default in re.findall(r'ReadInt\(L"(\w+)",\s*([^)]*)\)', config):
+    if default.startswith('c.'):
+        default = fields.get(default[2:], '')
+    if default in ('true', 'false'):
+        code[key] = int(default == 'true')
+    elif re.fullmatch(r'-?\d+', default):
+        code[key] = int(default)
+    else:
+        fail(f'could not read the default for Float.ini key {key}')
 for k in ('X', 'Y', 'Width', 'Height'):  # window placement, saved automatically
     code.pop(k, None)
 strings = set(re.findall(r'ReadStr\(L"(\w+)"', config)) - {'LastUrl'}

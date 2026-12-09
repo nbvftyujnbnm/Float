@@ -758,7 +758,7 @@ void OnCommand(UINT id) {
     case IDM_OPACITY_DOWN: SetOpacity(g.cfg.opacity - 10); return;
     case IDM_GROW: ResizeContent(1.1); return;
     case IDM_SHRINK: ResizeContent(1.0 / 1.1); return;
-    case IDM_APPLY_ASPECT: SetAspect(g.aspect, true); return;
+    case IDM_APPLY_ASPECT: if (g.fitShown) SetAspect(g.aspect, true); return;
   }
   if (id >= IDM_OPACITY_0 && id < IDM_OPACITY_0 + 8) {
     SetOpacity(100 - (int)(id - IDM_OPACITY_0) * 10);

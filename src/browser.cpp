@@ -9,11 +9,10 @@
 
 namespace {
 
-// Light-weight defaults: autoplay without a click, no SmartScreen lookups,
-// no out-of-process Edge UI for things a player never shows.
+// Autoplay without a click and no out-of-process Edge UI for a player.
 const wchar_t kBaseArgs[] =
     L"--autoplay-policy=no-user-gesture-required "
-    L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    L"--disable-features=msWebOOUI,msPdfOOUI";
 
 // MemorySaver=1 (default): fewer WebView2 helper processes. Each process
 // costs its own copy of the runtime's code pages and heaps, so running the
@@ -133,38 +132,69 @@ void Replace(std::wstring& s, const wchar_t* key, const std::wstring& value) {
     s.replace(p, n, value);
 }
 
-// Messages posted by float.js. Physical key / button state is re-checked
-// here so that a page cannot drive the window on its own.
+UINT64 committedNavigation = 0;
+UINT32 fitSequence = 0;
+UINT32 activeFitRequest = 0;
+
+void RequestFit() {
+  if (!g.wv) return;
+  if (++fitSequence == 0) ++fitSequence;
+  activeFitRequest = fitSequence;
+  const auto script = L"window.__float&&__float.fit(true,true,'" + std::to_wstring(activeFitRequest) + L"')";
+  RunScript(script.c_str());
+}
+
+unsigned ReadDimension(const wchar_t*& p) {
+  unsigned value = 0;
+  for (int i = 0; i < 5 && *p >= L'0' && *p <= L'9'; ++i) {
+    value = value * 10 + (*p++ - L'0');
+  }
+  return value;
+}
+
+// Gesture messages need physical input. Fit messages belong to a request
+// started by Float for the current document.
 void OnWebMessage(const std::wstring& m) {
-#ifdef FLOAT_SELFTEST
-  SelfTestOnMessage(m);
-#endif
-  if (m == L"drag") {
-    if (g.fullscreen || GetAsyncKeyState(VK_LBUTTON) >= 0 || GetAsyncKeyState(VK_MENU) >= 0) return;
-    POINT pt;
-    GetCursorPos(&pt);
-    ReleaseCapture();
-    PostMessageW(g.hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
-  } else if (m == L"grow" || m == L"shrink") {
-    if (GetAsyncKeyState(VK_MENU) >= 0) return;
-    PostMessageW(g.hwnd, WM_APP_CMD, m == L"grow" ? IDM_GROW : IDM_SHRINK, 0);
-  } else if (m == L"menu") {
-    if (GetAsyncKeyState(VK_SHIFT) >= 0) return;
-    PostMessageW(g.hwnd, WM_APP_MENU, 0, 0);
-  } else if (m == L"fit:1") {
-    g.fit = true;
+  if (m == L"drag" || m == L"grow" || m == L"shrink" || m == L"menu") {
+    POINT pt{};
+    if (!GetCursorPos(&pt) || GetAncestor(WindowFromPoint(pt), GA_ROOT) != g.hwnd) return;
+    if (m == L"drag") {
+      if (g.fullscreen || GetAsyncKeyState(VK_LBUTTON) >= 0 || GetAsyncKeyState(VK_MENU) >= 0) return;
+      ReleaseCapture();
+      PostMessageW(g.hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+    } else if (m == L"menu") {
+      if (GetAsyncKeyState(VK_SHIFT) >= 0) return;
+      PostMessageW(g.hwnd, WM_APP_MENU, 0, 0);
+    } else if (GetAsyncKeyState(VK_MENU) < 0) {
+      PostMessageW(g.hwnd, WM_APP_CMD, m == L"grow" ? IDM_GROW : IDM_SHRINK, 0);
+    }
+    return;
+  }
+  if (!g.fit || !activeFitRequest) return;
+  const auto prefix = std::to_wstring(activeFitRequest) + L":";
+  if (m.compare(0, prefix.size(), prefix) != 0) return;
+  const auto status = m.substr(prefix.size());
+  if (status == L"fit:1") {
+    // A replacement player can report fit again under the same request.
+    // Let it finish loading, then trim the working set for the new player.
     OnFitShown(true);
-  } else if (m == L"fit:0") {
+  } else if (status == L"fit:0") {
+    activeFitRequest = 0;
     g.fit = false;
     OnFitShown(false);
-  } else if (m.compare(0, 7, L"aspect:") == 0) {
-    wchar_t* end = nullptr;
-    unsigned long w = wcstoul(m.c_str() + 7, &end, 10), h = 0;
-    if (end && *end == L':') h = wcstoul(end + 1, nullptr, 10);
-    if (g.fit && w > 0 && h > 0) {
-      g.aspect = (double)w / h;
-      PostMessageW(g.hwnd, WM_APP_CMD, IDM_APPLY_ASPECT, 0);
-    }
+  } else if (g.fitShown && status.compare(0, 7, L"aspect:") == 0) {
+    const wchar_t* p = status.c_str() + 7;
+    const auto w = ReadDimension(p);
+    if (!w || *p++ != L':') return;
+    const auto h = ReadDimension(p);
+    if (!h || *p) return;
+    const double aspect = (double)w / h;
+    if (!(aspect > 0.2 && aspect < 5.0)) return;
+    g.aspect = aspect;
+#ifdef FLOAT_SELFTEST
+    SelfTestOnMessage(status);
+#endif
+    PostMessageW(g.hwnd, WM_APP_CMD, IDM_APPLY_ASPECT, 0);
   }
 }
 
@@ -215,7 +245,6 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
       s4->put_IsGeneralAutofillEnabled(FALSE);
     }
     if (auto s6 = s.As<ICoreWebView2Settings6>()) s6->put_IsSwipeNavigationEnabled(FALSE);
-    if (auto s8 = s.As<ICoreWebView2Settings8>()) s8->put_IsReputationCheckingRequired(FALSE);
   }
   if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
     ComPtr<ICoreWebView2Profile> p;
@@ -239,9 +268,12 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   EventRegistrationToken t;
   g.wv->add_WebMessageReceived(
       Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
-            CoStr s;
-            if (SUCCEEDED(a->TryGetWebMessageAsString(s.Put()))) OnWebMessage(s.Get());
+          [](ICoreWebView2* w, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get() || !g.hwnd) return S_OK;
+            CoStr source, current, message;
+            if (SUCCEEDED(a->get_Source(source.Put())) && SUCCEEDED(w->get_Source(current.Put())) &&
+                wcscmp(source.Get(), current.Get()) == 0 &&
+                SUCCEEDED(a->TryGetWebMessageAsString(message.Put()))) OnWebMessage(message.Get());
             return S_OK;
           }).Get(), &t);
 
@@ -277,17 +309,43 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             return S_OK;
           }).Get(), &t);
 
-  g.wv->add_NavigationStarting(
-      Callback<ICoreWebView2NavigationStartingEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) -> HRESULT {
+  // A download or an empty response can leave the current document in place.
+  // Retire its fit request only when WebView2 starts loading a replacement.
+  g.wv->add_ContentLoading(
+      Callback<ICoreWebView2ContentLoadingEventHandler>(
+          [](ICoreWebView2* w, ICoreWebView2ContentLoadingEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get()) return S_OK;
+            committedNavigation = 0;
+            BOOL errorPage = FALSE;
+            if (SUCCEEDED(a->get_IsErrorPage(&errorPage)) && !errorPage)
+              a->get_NavigationId(&committedNavigation);
+            activeFitRequest = 0;
             if (g.fitShown) OnFitShown(false);  // a new page loads at full speed
             return S_OK;
           }).Get(), &t);
 
+  if (auto w2 = g.wv.As<ICoreWebView2_2>()) {
+    w2->add_DOMContentLoaded(
+        Callback<ICoreWebView2DOMContentLoadedEventHandler>(
+            [](ICoreWebView2* w, ICoreWebView2DOMContentLoadedEventArgs* a) -> HRESULT {
+              if (w != g.wv.Get()) return S_OK;
+              UINT64 navigation = 0;
+              if (g.fit && !activeFitRequest && committedNavigation &&
+                  SUCCEEDED(a->get_NavigationId(&navigation)) && navigation == committedNavigation)
+                RequestFit();
+              return S_OK;
+            }).Get(), &t);
+  }
+
   g.wv->add_NavigationCompleted(
       Callback<ICoreWebView2NavigationCompletedEventHandler>(
-          [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-            if (g.fit) RunScript(L"window.__float&&__float.fit(true,true)");
+          [](ICoreWebView2* w, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get()) return S_OK;
+            UINT64 navigation = 0;
+            if (!committedNavigation || FAILED(a->get_NavigationId(&navigation)) ||
+                navigation != committedNavigation) return S_OK;
+            BOOL ok = FALSE;
+            if (g.fit && !activeFitRequest && SUCCEEDED(a->get_IsSuccess(&ok)) && ok) RequestFit();
 #ifdef FLOAT_SELFTEST
             SelfTestOnNavigation();
 #endif
@@ -426,6 +484,8 @@ std::wstring BrowserArguments() {
 }
 
 void BrowserShutdown() {
+  activeFitRequest = 0;
+  committedNavigation = 0;
   g.fitShown = g.trimNow = g.memLow = false;
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
@@ -445,7 +505,7 @@ void Navigate(const std::wstring& input) {
 
 void NavigateHome() {
   if (!g.wv) return;
-  g.fit = false;  // the start page has no video
+  SetFit(false);  // the start page has no video
   if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
   else g.wv->NavigateToString(HomeHtml().c_str());
 }
@@ -456,8 +516,12 @@ void Reload() { if (g.wv) g.wv->Reload(); }
 
 void SetFit(bool on) {
   g.fit = on;
-  if (!on) OnFitShown(false);
-  RunScript(on ? L"window.__float&&__float.fit(true,false)" : L"window.__float&&__float.fit(false)");
+  if (on) RequestFit();
+  else {
+    activeFitRequest = 0;
+    OnFitShown(false);
+    RunScript(L"window.__float&&__float.fit(false)");
+  }
 }
 
 // While a video is fitted, everything else on the page is hidden and idle.
@@ -510,8 +574,8 @@ void UpdateMemoryTarget() {
   auto w19 = g.wv.As<ICoreWebView2_19>();
   if (!w19 || !g.hwnd) return;
   bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow);
-  w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-                                      : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+  if (FAILED(w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                               : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL))) return;
   if (low && !g.memLow && g.cfg.trimInFit) TrimProcessTree();
   g.memLow = low;
 }

@@ -99,11 +99,11 @@ void ConfigInit() {
   c.homeUrl = Trim(ReadStr(L"HomeUrl", L""));
   c.lastUrl = Trim(ReadStr(L"LastUrl", L""));
   c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
-  c.memorySaver = ReadInt(L"MemorySaver", 1) != 0;
-  c.trimInFit = ReadInt(L"TrimInFit", 1) != 0;
-  c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", 1) != 0;
-  c.strictTracking = ReadInt(L"StrictTracking", 1) != 0;
-  c.bufferAhead = Clamp(ReadInt(L"BufferAhead", 30), 0, 3600);
+  c.memorySaver = ReadInt(L"MemorySaver", c.memorySaver) != 0;
+  c.trimInFit = ReadInt(L"TrimInFit", c.trimInFit) != 0;
+  c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
+  c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
+  c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
