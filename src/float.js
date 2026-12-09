@@ -4,24 +4,45 @@
   'use strict';
   if (window.__float) return;
 
-  const H264 = /*{{H264}}*/false;  // PreferH264 in Float.ini (set by browser.cpp)
+  const HWONLY = /*{{HWONLY}}*/false;  // HardwareDecodeOnly in Float.ini (set by browser.cpp)
   const TOP = window === window.top;
 
-  // ---- codec preference ---------------------------------------------------
-  // Video sites stream VP9 or AV1 when the browser says it can decode them.
-  // Laptop GPUs decode H.264 in hardware almost everywhere, AV1 often not at
-  // all (then the CPU does it). Answering "no" for VP9/AV1 makes the site send
-  // H.264 instead. Only the questions are changed; a file the page plays
+  // ---- codec choice -------------------------------------------------------
+  // Video sites stream VP9 or AV1 whenever the browser says it can play them.
+  // Where the GPU has no decoder for those, the CPU decodes every frame: the
+  // biggest cost of playback on a laptop. Float asks Chromium which of them
+  // the GPU decodes (MediaCapabilities "powerEfficient") and tells the page
+  // the others are unsupported, so the site sends H.264, which every laptop
+  // GPU decodes. Until the answer is in (a few ms), they count as not
+  // hardware-decoded. Only the questions change: a file the page plays
   // directly still plays whatever its codec.
-  if (H264) {
-    const blocked = (t) => typeof t === 'string' && /codecs\s*=.*\b(?:av01|vp0?9)\b/i.test(t);
+  if (HWONLY) {
+    const hw = { av1: false, vp9: false };
+    const MC = window.MediaCapabilities && MediaCapabilities.prototype;
+    const decodingInfo = MC && MC.decodingInfo;
+    const probe = (key, type) => {
+      try {
+        decodingInfo.call(navigator.mediaCapabilities, { type: 'media-source', video:
+          { contentType: type, width: 1920, height: 1080, bitrate: 4e6, framerate: 30 } })
+          .then((r) => { hw[key] = !!(r && r.supported && r.powerEfficient); }, () => {});
+      } catch (_) { /* no MediaCapabilities: stay with H.264 */ }
+    };
+    if (decodingInfo) {
+      probe('av1', 'video/mp4; codecs="av01.0.08M.08"');
+      probe('vp9', 'video/webm; codecs="vp09.00.40.08"');
+    }
+    const blocked = (t) => {
+      if (typeof t !== 'string' || !/codecs\s*=/i.test(t)) return false;
+      if (/\bav01\b/i.test(t)) return !hw.av1;
+      if (/\bvp0?9\b/i.test(t)) return !hw.vp9;
+      return false;
+    };
     const wrap = (obj, name, make) => {
       try {
         const orig = obj && obj[name];
         if (typeof orig === 'function') obj[name] = make(orig);
       } catch (_) { /* read-only: leave it */ }
     };
-    const no = { supported: false, smooth: false, powerEfficient: false };
     for (const MS of [window.MediaSource, window.ManagedMediaSource]) {
       wrap(MS, 'isTypeSupported', (o) => function isTypeSupported(t) {
         return blocked(t) ? false : o.call(this, t);
@@ -29,12 +50,13 @@
     }
     wrap(window.HTMLMediaElement && HTMLMediaElement.prototype, 'canPlayType', (o) =>
       function canPlayType(t) { return blocked(t) ? '' : o.call(this, t); });
-    wrap(window.MediaCapabilities && MediaCapabilities.prototype, 'decodingInfo', (o) =>
-      function decodingInfo(c) {
-        return blocked(c && c.video && c.video.contentType)
-          ? Promise.resolve(Object.assign({ configuration: c }, no)) : o.call(this, c);
-      });
+    wrap(MC, 'decodingInfo', (o) => function decodingInfo(c) {
+      return blocked(c && c.video && c.video.contentType)
+        ? Promise.resolve({ configuration: c, supported: false, smooth: false, powerEfficient: false })
+        : o.call(this, c);
+    });
   }
+
   const FIT = 'data-float-fit';
   const TARGET = 'data-float-target';
   const CHAIN = 'data-float-chain';

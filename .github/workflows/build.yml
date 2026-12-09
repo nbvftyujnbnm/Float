@@ -115,7 +115,7 @@ jobs:
           pwsh tests/memory/run.ps1 -Exe build/MinSizeRel/Float.exe -Out memtest-out -Online
           # what the site pages showed (base64 PNG, for log-only viewers)
           Get-ChildItem memtest-out -Recurse -Filter memtest.png |
-            Where-Object { $_.Directory.Name -match '^(youtube|vimeo)-(base|saver)$' } | ForEach-Object {
+            Where-Object { $_.Directory.Name -match '^[a-z]+-saver$' } | ForEach-Object {
               "::group::$($_.Directory.Name).png (base64)"
               [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks')
               '::endgroup::'

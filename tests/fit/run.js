@@ -137,7 +137,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   s = await page.evaluate(() => ({ msgs: window.__msgs, seen: window.__seen }));
   check('gestures: drag/grow/menu sent, page not notified', s.msgs.includes('drag') && s.msgs.includes('grow') && s.msgs.includes('menu') && s.seen === 0, s);
 
-  // 8. PreferH264: VP9 / AV1 are reported as unsupported (also in frames), audio untouched
+  // 8. HardwareDecodeOnly: headless Chromium has no GPU video decoder, so VP9 /
+  //    AV1 must be reported as unsupported; H.264 fallback and audio untouched
   const codecProbe = async (pg) => pg.evaluate(async () => {
     const t = (c) => MediaSource.isTypeSupported(c);
     const di = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source',
@@ -151,12 +152,16 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   check('codec: default leaves VP9 alone', plain.vp9 && plain.vp09 && plain.decoding, plain);
   const ctx2 = await browser.newContext({ viewport: { width: 640, height: 360 } });
   await ctx2.addInitScript(STUB);
-  await ctx2.addInitScript(FLOAT_JS.replace('/*{{H264}}*/false', 'true'));
+  await ctx2.addInitScript(FLOAT_JS.replace('/*{{HWONLY}}*/false', 'true'));
   const p2 = await ctx2.newPage();
-  await p2.goto('http://127.0.0.1:8801/selftest.html');
+  await p2.goto('http://127.0.0.1:8801/selftest.html'); await sleep(300);
+  const hwInfo = await p2.evaluate(async () => {
+    const r = await MediaCapabilities.prototype.decodingInfo.call(navigator.mediaCapabilities, { type: 'media-source',
+      video: { contentType: 'video/webm; codecs="vp8"', width: 640, height: 360, bitrate: 1e6, framerate: 30 } });
+    return r.supported; });
   const h = await codecProbe(p2);
-  check('codec: PreferH264 hides VP9/AV1', !h.vp9 && !h.vp09 && !h.av1 && h.canPlay === '' && !h.decoding, h);
-  check('codec: PreferH264 keeps VP8 and Opus', h.vp8 && h.opus, h);
+  check('codec: hw-only hides VP9/AV1 without a GPU decoder', !h.vp9 && !h.vp09 && !h.av1 && h.canPlay === '' && !h.decoding, h);
+  check('codec: hw-only keeps VP8, Opus and other queries', h.vp8 && h.opus && hwInfo, h);
   await ctx2.close();
 
   await browser.close();

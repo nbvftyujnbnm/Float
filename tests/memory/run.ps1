@@ -22,28 +22,30 @@ $Out = (Resolve-Path $Out).Path
 # saver = Float's default MemorySaver flag set; args = extra browser flags.
 $all = @(
   @{ name = 'base' },
-  @{ name = 'gpu-in-process';   args = '--in-process-gpu' },
-  @{ name = 'net-in-process';   args = '--enable-features=NetworkServiceInProcess2' },
-  @{ name = 'audio-in-process'; args = '--disable-features=AudioServiceOutOfProcess' },
-  @{ name = 'low-end-mode';     args = '--enable-low-end-device-mode' },
-  @{ name = 'saver';            saver = $true },
-  @{ name = 'saver+h264';       saver = $true; h264 = $true },
-  @{ name = 'saver+strict';     saver = $true; strict = $true },
-  @{ name = 'saver+low-end';    saver = $true; args = '--enable-low-end-device-mode' },
-  @{ name = 'saver+trim';       saver = $true; trim = $true },
-  @{ name = 'saver+low-end+trim'; saver = $true; trim = $true; args = '--enable-low-end-device-mode' },
-  @{ name = 'all';              saver = $true; trim = $true; strict = $true; h264 = $true; args = '--enable-low-end-device-mode' },
+  @{ name = 'saver' },
+  @{ name = 'saver+trim' },
+  @{ name = 'saver+trim+hw' },
+  @{ name = 'saver+trim+hw+strict' },
+  @{ name = 'saver+trim+hw+low-end'; args = '--enable-low-end-device-mode' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-# trim = TrimInFit (memory target LOW 5 s after the video is fitted)
-$siteConfigs = @('base', 'saver', 'saver+h264', 'saver+strict', 'saver+low-end', 'saver+trim', 'all')
+# Parts of a name turn on: saver = MemorySaver flags, trim = TrimInFit,
+# hw = HardwareDecodeOnly, strict = StrictTracking.
+foreach ($c in $all) {
+  $c.saver = $c.name -match 'saver'; $c.trim = $c.name -match 'trim'
+  $c.hw = $c.name -match '\bhw\b'; $c.strict = $c.name -match 'strict'
+}
+$siteConfigs = @('base', 'saver', 'saver+trim', 'saver+trim+hw', 'saver+trim+hw+strict', 'saver+trim+hw+low-end')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = $all.name | Where-Object { $_ -notmatch 'strict|h264' }  # no effect on a local file
+$localConfigs = @('base', 'saver', 'saver+trim', 'ref:single-process')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $siteConfigs }
-  $scenarios += @{ name = 'vimeo'; url = 'https://vimeo.com/76979871'; configs = $siteConfigs }
+  # YouTube refuses video data to datacenter addresses (CI): page weight only.
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'saver', 'saver+trim') }
+  $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
+  $scenarios += @{ name = 'commons'; url = 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm'; configs = $siteConfigs }
+  $scenarios += @{ name = 'archive'; url = 'https://archive.org/details/BigBuckBunny_124'; configs = $siteConfigs }
 }
 
 $rows = @()
@@ -55,7 +57,7 @@ foreach ($s in $scenarios) {
     if ($c.args) { $line += " --browser-args `"$($c.args)`"" }
     if ($c.saver) { $line += ' --saver' }
     if ($c.trim) { $line += ' --mem-low' }
-    if ($c.h264) { $line += ' --h264' }
+    if ($c.hw) { $line += ' --hw-only' }
     if ($c.strict) { $line += ' --strict' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"

@@ -122,17 +122,25 @@ bool ScreenShot(const wchar_t* name, COLORREF* center) {
 }
 
 // WebView2's own rendering of the page into <dir>\<name>.png.
-void Preview(const wchar_t* name) {
+void Preview(const wchar_t* name, std::function<void()> done = nullptr) {
   std::wstring path = g.selftestDir + L"\\" + name + L".png";
   IStream* s = nullptr;
   if (FAILED(SHCreateStreamOnFileEx(path.c_str(), STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL,
-                                    TRUE, nullptr, &s)))
+                                    TRUE, nullptr, &s))) {
+    if (done) done();
     return;
-  g.wv->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, s,
-                       Callback<ICoreWebView2CapturePreviewCompletedHandler>([s](HRESULT) -> HRESULT {
-                         s->Release();
-                         return S_OK;
-                       }).Get());
+  }
+  HRESULT hr = g.wv->CapturePreview(
+      COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, s,
+      Callback<ICoreWebView2CapturePreviewCompletedHandler>([s, done](HRESULT) -> HRESULT {
+        s->Release();
+        if (done) done();
+        return S_OK;
+      }).Get());
+  if (FAILED(hr)) {
+    s->Release();
+    if (done) done();
+  }
 }
 
 // ---- memory of Float and every process it started ----------------------
@@ -481,6 +489,15 @@ const wchar_t kPlayJs[] =
     L"mime:((performance.getEntriesByType('resource').map(e=>e.name)"
     L".filter(n=>/[?&]mime=video/.test(n)).pop()||'').match(/[?&]mime=([^&]*)/)||[])[1]}})()";
 
+// Like a user pressing play: the largest video on the page, if paused.
+const wchar_t kKickJs[] =
+    L"(()=>{const vs=[...document.querySelectorAll('video')].sort((a,b)=>"
+    L"b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight);"
+    L"if(vs[0]&&vs[0].paused)vs[0].play().catch(()=>{});"
+    L"else if(!vs.length){const b=document.querySelector("
+    L"'[aria-label*=\"play\" i],[title*=\"play\" i],[class*=\"play\" i] button,button[class*=\"play\" i]');"
+    L"if(b)b.click();}})()";
+
 void Tick(UINT ms) { SetTimer(g.hwnd, kStepTimer, ms, nullptr); }
 
 std::wstring Stats(SIZE_T Snapshot::*field) {
@@ -547,7 +564,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
       L",\n  \"trim_in_fit\": " + (g.cfg.trimInFit ? L"true" : L"false") +
       L",\n  \"trimmed\": " + (g.trimNow ? L"true" : L"false") +
-      L",\n  \"prefer_h264\": " + (g.cfg.preferH264 ? L"true" : L"false") +
+      L",\n  \"hw_decode_only\": " + (g.cfg.hwDecodeOnly ? L"true" : L"false") +
       L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
@@ -577,7 +594,8 @@ void Step() {
     case 4:
       Eval(kPlayJs, [](const std::wstring& r) {
         playing = r.find(L"\"playing\":true") != std::wstring::npos;
-        if (!playing && ++polls < 45) return Tick(1000);
+        if (!playing && ++polls == 8) RunScript(kKickJs);  // a player that waits for a click
+        if (!playing && polls < 45) return Tick(1000);
         SetFit(true);  // as used: only the video is shown
         phase = 5;
         Tick(10000);
@@ -587,10 +605,11 @@ void Step() {
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
       if (samples.size() < 20) return Tick(1000);
-      Preview(L"memtest");
-      Eval(kPlayJs, [](const std::wstring& r) {
-        playing = r.find(L"\"playing\":true") != std::wstring::npos;
-        Finish(r);
+      Preview(L"memtest", [] {  // what the page showed, then the final playback state
+        Eval(kPlayJs, [](const std::wstring& r) {
+          playing = r.find(L"\"playing\":true") != std::wstring::npos;
+          Finish(r);
+        });
       });
       return;
   }
@@ -630,7 +649,7 @@ void SelfTestConfig() {
   g.cfg.restoreLastUrl = false;
   if (g.memtest) {  // the benchmark sets every flag itself
     g.cfg.memorySaver = g.testSaver;
-    g.cfg.preferH264 = g.testH264;
+    g.cfg.hwDecodeOnly = g.testHw;
     g.cfg.strictTracking = g.testStrict;
     g.cfg.trimInFit = g.testMemLow;  // the product's own LOW-after-fit path
     g.cfg.browserArgs = g.testArgs;

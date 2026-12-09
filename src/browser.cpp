@@ -227,7 +227,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   if (g.muted) SetMuted(true);
 
   std::wstring js = LoadTextResource(IDR_FLOAT_JS);
-  if (g.cfg.preferH264) Replace(js, L"/*{{H264}}*/false", L"true");
+  if (g.cfg.hwDecodeOnly) Replace(js, L"/*{{HWONLY}}*/false", L"true");
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
 
   EventRegistrationToken t;

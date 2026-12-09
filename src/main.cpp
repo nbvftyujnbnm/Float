@@ -30,8 +30,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testSaver = true;
     } else if (a == L"--mem-low") {
       g.testMemLow = true;
-    } else if (a == L"--h264") {
-      g.testH264 = true;
+    } else if (a == L"--hw-only") {
+      g.testHw = true;
     } else if (a == L"--strict") {
       g.testStrict = true;
 #endif
