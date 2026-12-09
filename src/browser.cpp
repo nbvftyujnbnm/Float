@@ -12,7 +12,7 @@ namespace {
 // Autoplay without a click and no out-of-process Edge UI for a player.
 const wchar_t kBaseArgs[] =
     L"--autoplay-policy=no-user-gesture-required "
-    L"--disable-features=msWebOOUI,msPdfOOUI";
+    L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
 // MemorySaver=1 (default): fewer WebView2 helper processes. Each process
 // costs its own copy of the runtime's code pages and heaps, so running the
@@ -245,6 +245,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
       s4->put_IsGeneralAutofillEnabled(FALSE);
     }
     if (auto s6 = s.As<ICoreWebView2Settings6>()) s6->put_IsSwipeNavigationEnabled(FALSE);
+    if (auto s8 = s.As<ICoreWebView2Settings8>()) s8->put_IsReputationCheckingRequired(FALSE);
   }
   if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
     ComPtr<ICoreWebView2Profile> p;
