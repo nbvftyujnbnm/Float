@@ -640,7 +640,8 @@ void Step() {
 
 // ---- --memtest <dir> URL: playback memory benchmark -----------------------
 // Start page -> URL -> wait until a <video> plays -> fit mode -> 10 s warm-up
-// -> 30 samples, 1 s apart -> memtest.json.
+// -> 30 samples, 1 s apart -> memtest.json. With --minutes N: one sample every
+// 10 s for N minutes, each with the video's buffer, for memory that grows slowly.
 namespace mt {
 
 int phase = 0;  // 1 start page loading, 2 shown, 3 URL loading, 4 waiting for playback, 5 sampling
@@ -648,7 +649,11 @@ int polls = 0;
 bool playing = false;
 std::vector<Snapshot> samples;
 std::vector<ULONGLONG> times;
+std::vector<std::wstring> probes;  // --minutes: the video's state at each sample (kProbeJs)
+std::vector<bool> lowAt;           // memory target LOW at each sample
 unsigned fittedSamples = 0, lowMemorySamples = 0;
+
+bool Long() { return g.testMinutes > 0; }
 
 const wchar_t kPlayJs[] =
     L"(()=>{const vs=[...document.querySelectorAll('video')];"
@@ -683,6 +688,22 @@ const wchar_t kMarkJs[] =
     L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
     L"window.__mtStart={v,f:q.totalVideoFrames||0};})()";
 const int kMinProgressFrames = 150;  // ~5 s of video over the 30 s of samples
+
+// --minutes: what the page holds for the video at each sample. behind_s is
+// played video still buffered (a player or the browser removes it, or not),
+// ahead_s what is buffered past the playhead.
+const wchar_t kProbeJs[] =
+    L"(()=>{const vs=[...document.querySelectorAll('video')];"
+    L"const v=vs.find(v=>!v.paused&&v.readyState>=2)||vs[0];if(!v)return null;"
+    L"const b=v.buffered,t=v.currentTime;let behind=0,ahead=0,all=0;"
+    L"for(let i=0;i<b.length;i++){const s=b.start(i),e=b.end(i);all+=e-s;"
+    L"behind+=Math.max(0,Math.min(e,t)-s);if(s<=t+0.5&&e>t)ahead=e-t;}"
+    L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
+    L"return {t:Math.round(t),paused:v.paused,ended:v.ended,buffered_s:Math.round(all),"
+    L"behind_s:Math.round(behind),ahead_s:Math.round(ahead),ranges:b.length,"
+    L"frames:q.totalVideoFrames||0,dropped:q.droppedVideoFrames||0,h:v.videoHeight,"
+    L"heap_mb:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576):null,"
+    L"nodes:document.getElementsByTagName('*').length}})()";
 
 // Like a user pressing play: the largest video on the page, if paused.
 const wchar_t kKickJs[] =
@@ -779,6 +800,38 @@ std::wstring Stats(SIZE_T Snapshot::*field) {
   if (v.empty()) return L"null";
   return L"{\"min\": " + Mb(v.front()) + L", \"median\": " + Mb(v[v.size() / 2]) +
          L", \"max\": " + Mb(v.back()) + L"}";
+}
+
+// Every sample: the totals, the same per process type (renderers summed:
+// the page and its cross-site frames), the memory target and, with
+// --minutes, the video's buffer.
+std::wstring SeriesJson() {
+  std::wstring o = L"[";
+  for (size_t i = 0; i < samples.size(); ++i) {
+    const Snapshot& s = samples[i];
+    struct Sum { std::wstring type; int n = 0; SIZE_T ws = 0, pws = 0, commit = 0; };
+    std::vector<Sum> types;
+    for (const auto& p : s.procs) {
+      auto it = std::find_if(types.begin(), types.end(), [&](const Sum& t) { return t.type == p.type; });
+      if (it == types.end()) it = types.insert(types.end(), Sum{p.type});
+      ++it->n;
+      it->ws += p.ws;
+      it->pws += p.pws;
+      it->commit += p.commit;
+    }
+    o += (i ? L",\n    " : L"\n    ") + std::wstring(L"{\"t_s\": ") +
+         std::to_wstring((times[i] - times.front()) / 1000) + L", \"low\": " +
+         (lowAt[i] ? L"true" : L"false") + L", \"ws_mb\": " + Mb(s.ws) + L", \"private_ws_mb\": " +
+         Mb(s.pws) + L", \"commit_mb\": " + Mb(s.commit) + L", \"types\": {";
+    for (size_t k = 0; k < types.size(); ++k)
+      o += (k ? L", " : L"") + JsonStr(types[k].type) + L": {\"n\": " + std::to_wstring(types[k].n) +
+           L", \"ws_mb\": " + Mb(types[k].ws) + L", \"private_ws_mb\": " + Mb(types[k].pws) +
+           L", \"commit_mb\": " + Mb(types[k].commit) + L"}";
+    o += L"}";
+    if (i < probes.size() && !probes[i].empty()) o += L", \"video\": " + probes[i];
+    o += L"}";
+  }
+  return o + L"\n  ]";
 }
 
 // Average CPU of the whole process tree over the sampling window, in % of one core.
@@ -915,9 +968,11 @@ void Finish(const std::wstring& play) {
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
       Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
       L",\n  \"page_main\": " + PageMainJson() +
+      L",\n  \"minutes\": " + std::to_wstring(g.testMinutes) +
       L",\n  \"last\": " + (samples.empty() ? L"null"
                                     : SnapshotJson(samples.back(), &samples.front(),
-                                                   times.back() - times.front())) + L"\n}\n";
+                                                   times.back() - times.front())) +
+      L",\n  \"series\": " + SeriesJson() + L"\n}\n";
   WriteUtf8(g.selftestDir + L"\\memtest.json", json);
   g_selftestExit = playing ? 0 : 3;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
@@ -965,9 +1020,19 @@ void Step() {
       if (g.testPage && !g.testBackground && samples.size() % 3 == 0) HoverThumbnail((int)samples.size() / 3);
       fittedSamples += g.fitShown;
       lowMemorySamples += g.memLow;
+      lowAt.push_back(g.memLow);
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
-      if (samples.size() < 30) return Tick(1000);
+      if (Long()) {
+        probes.emplace_back();
+        size_t i = probes.size() - 1;
+        VideoEval(kProbeJs, [i](const std::wstring& r) {
+          if (i < probes.size() && r != L"null") probes[i] = r;
+        });
+        if (times.back() - times.front() < (ULONGLONG)g.testMinutes * 60000) return Tick(10000);
+      } else if (samples.size() < 30) {
+        return Tick(1000);
+      }
       Cdp(L"Performance.getMetrics", L"{}", [](const std::wstring& r) {
         metricsEnd = r;
         if (!g.testProfile) return Done();
@@ -1002,7 +1067,7 @@ void Start() {
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
-  SetTimer(g.hwnd, kWatchdogTimer, 150000, nullptr);
+  SetTimer(g.hwnd, kWatchdogTimer, 150000 + std::max(0, std::min(g.testMinutes, 600)) * 60000, nullptr);
   WatchFrames();
   phase = 1;
   NavigateHome();  // as a normal start does
@@ -1052,6 +1117,7 @@ void SelfTestConfig() {
     if (g.testBrowse >= 0) g.cfg.youtubeClean = g.cfg.blockAds = g.testBrowse != 0;
     if (g.testYouTubeHome >= 0) g.cfg.youtubeHome = g.testYouTubeHome != 0;
     if (g.testMaxHeight >= 0) g.cfg.maxVideoHeight = std::min(g.testMaxHeight, 4320);
+    if (g.testTrim >= 0) g.cfg.trimInFit = g.cfg.trimInBackground = g.cfg.trimAfterLoad = g.testTrim != 0;
     g.cfg.browserArgs = g.testArgs;
   }
 }

@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Float memory test (MSE)</title>
+<!-- media.webm played the way streaming sites play video: Media Source
+     Extensions, video and audio in their own buffers, appended a piece at a
+     time as playback goes on, looping forever. Like many players (hls.js by default), it never removes what has
+     been played: only the browser's own limit evicts it. Opened from a file,
+     it needs --allow-file-access-from-files (run.ps1 adds it). -->
+<style>
+html,body{margin:0;height:100%;background:#000;color:#aaa;font:14px system-ui,sans-serif}
+video{width:100%;height:100%}
+p{position:fixed;top:0;left:0;margin:4px}
+</style>
+<video autoplay playsinline></video>
+<script>
+'use strict';
+(() => {
+  const AHEAD = 60;          // seconds the player wants past the playhead
+  const PIECE = 256 * 1024;  // bytes per appendBuffer: about 1.4 s of this video
+  const TRACKS = [           // one buffer per track, as sites do (made from media.webm by CI)
+    { file: 'media-v.webm', type: 'video/webm; codecs="vp9"' },
+    { file: 'media-a.webm', type: 'audio/webm; codecs="opus"' },
+  ];
+  const v = document.querySelector('video');
+  const say = (text) => { const p = document.createElement('p'); p.textContent = text; document.body.append(p); };
+
+  const load = (file) => new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', file);
+    x.responseType = 'arraybuffer';
+    x.onload = () => (x.response ? resolve(new Uint8Array(x.response)) : reject());
+    x.onerror = reject;
+    x.send();
+  });
+
+  // Appends `data` a piece at a time while less than AHEAD seconds are
+  // buffered, starting over at the end: the next pass follows on (sequence mode).
+  function stream(ms, track, data) {
+    const sb = ms.addSourceBuffer(track.type);
+    sb.mode = 'sequence';
+    let pos = 0, retry = 0;
+    const ahead = () => {
+      const b = sb.buffered;
+      return b.length ? b.end(b.length - 1) - v.currentTime : 0;
+    };
+    const feed = () => {
+      if (sb.updating || retry || ms.readyState !== 'open' || (pos > 0 && ahead() >= AHEAD)) return;
+      const end = Math.min(pos + PIECE, data.length);
+      try {
+        sb.appendBuffer(data.subarray(pos, end));
+        pos = end === data.length ? 0 : end;
+      } catch (e) {
+        if (e.name !== 'QuotaExceededError') return say(`${e.name}: ${e.message}`);
+        retry = setTimeout(() => { retry = 0; feed(); }, 1000);  // full for now: try again later
+      }
+    };
+    sb.addEventListener('updateend', feed);
+    v.addEventListener('timeupdate', feed);
+    feed();
+  }
+
+  Promise.all(TRACKS.map((t) => load(t.file))).then((files) => {
+    if (!window.MediaSource || !TRACKS.every((t) => MediaSource.isTypeSupported(t.type))) {
+      return say('MSE で再生できません');
+    }
+    const ms = new MediaSource();
+    v.src = URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen', () => TRACKS.forEach((t, i) => stream(ms, t, files[i])), { once: true });
+  }, () => say('テスト動画を読めません（ファイルから開くときは --allow-file-access-from-files が必要）'));
+})();
+</script>

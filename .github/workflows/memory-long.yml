@@ -1,0 +1,56 @@
+name: memory-long
+
+# Memory over a long playback: a sample every 10 s for N minutes
+# (tests/memory/run.ps1 -Minutes), one job per scenario and configuration,
+# all at once. Started by hand: Actions > memory-long > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of playback in each run
+        default: '10'
+      scenarios:
+        description: Scenarios, a JSON array (local = file video, local-mse = the same through MSE)
+        default: '["local", "local-mse"]'
+      configs:
+        description: Configurations, a JSON array (see run.ps1)
+        default: '["default", "default+trim0", "base"]'
+
+permissions:
+  contents: read
+
+jobs:
+  long:
+    name: ${{ matrix.scenario }} / ${{ matrix.config }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(inputs.scenarios) }}
+        config: ${{ fromJSON(inputs.configs) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tags: the version the update check compares with (CMakeLists.txt)
+      - name: Build with --memtest
+        run: |
+          cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON
+          cmake --build build --config MinSizeRel
+      - name: Test video (VP9 + Opus, 1280x720, 60 s)
+        shell: pwsh
+        run: pwsh tests/memory/media.ps1
+      - name: Measure
+        shell: pwsh
+        run: >
+          pwsh tests/memory/run.ps1 -Exe build/MinSizeRel/Float.exe -Out long-out
+          -Minutes ${{ inputs.minutes }} -Scenarios '${{ matrix.scenario }}' -Configs '${{ matrix.config }}'
+          -Budget none
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: long-${{ matrix.scenario }}-${{ matrix.config }}
+          path: |
+            long-out/results.*
+            long-out/*/memtest.json
+            long-out/*/series.csv
