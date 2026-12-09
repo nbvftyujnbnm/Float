@@ -1,0 +1,111 @@
+name: release
+
+# Builds the release packages and publishes them as a GitHub release.
+# Started by hand (Actions > release > Run workflow): the tag is created on
+# the commit that was built.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag, e.g. v1.0.0-beta.1'
+        required: true
+      prerelease:
+        description: 'Mark as pre-release (beta)'
+        type: boolean
+        default: true
+      notes:
+        description: 'Release notes file in the repository'
+        default: .github/release/beta.md
+
+permissions:
+  contents: read
+
+jobs:
+  msvc:
+    name: MSVC ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: |
+          cmake -S . -B build -A ${{ matrix.arch }}
+          cmake --build build --config MinSizeRel
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "Float-${{ inputs.tag }}-win-${{ matrix.arch }}".ToLower() -replace '^float-v', 'Float-'
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $d
+          Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
+          Get-Item "$d.zip" | Format-Table Name, Length
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zip-${{ matrix.arch }}
+          path: '*.zip'
+
+  dev:
+    name: Dev build (benchmark)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build with --memtest
+        run: |
+          cmake -S . -B build -A x64 -DFLOAT_SELFTEST=ON
+          cmake --build build --config MinSizeRel
+      - name: Test video (VP9 + Opus, 1280x720, 60 s)
+        shell: pwsh
+        run: |
+          python -m pip install --quiet imageio-ffmpeg
+          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30 `
+                -f lavfi -i sine=frequency=440:sample_rate=48000 -t 60 `
+                -c:v libvpx-vp9 -b:v 1500k -deadline realtime -cpu-used 8 -row-mt 1 `
+                -c:a libopus -b:a 96k tests/memory/media.webm
+          if ($LASTEXITCODE) { throw "ffmpeg failed: $LASTEXITCODE" }
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "Float-${{ inputs.tag }}-dev-x64".ToLower() -replace '^float-v', 'Float-'
+          New-Item -ItemType Directory -Force "$d/tests/memory" | Out-Null
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $d
+          Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/README-dev.txt $d
+          Copy-Item tests/memory/media.html, tests/memory/media.webm "$d/tests/memory"
+          Copy-Item tests/budget.json "$d/tests"
+          # Windows PowerShell 5.1 reads a .ps1 without BOM in the ANSI code page
+          $ps = Get-Content tests/memory/run.ps1 -Raw -Encoding utf8
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path $d) 'tests/memory/run.ps1'), $ps, [Text.UTF8Encoding]::new($true))
+          Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
+          Get-Item "$d.zip" | Format-Table Name, Length
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zip-dev
+          path: '*.zip'
+
+  publish:
+    needs: [msvc, dev]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: zip-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        run: cd dist && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          PRE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          [ "$PRE" = "true" ] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Float $TAG" \
+            --notes-file "$NOTES" "${flags[@]}"
