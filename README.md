@@ -2,6 +2,7 @@
 
 **Windows 用の最軽量 PiP（ピクチャー・イン・ピクチャー）YouTube 再生専用ブラウザ。**
 YouTube を、画面の隅に浮かぶ小さな窓で「ながら見」できます。
+ビルド済みの exe は [Releases](https://github.com/nbvftyujnbnm/Float/releases) からダウンロードできます（zip を展開して起動するだけ）。
 
 > 開発は YouTube 特化に切り替えました。Twitch・ニコニコ動画などどのサイトでも使える汎用版は
 > [v1.0.0-beta.1](https://github.com/nbvftyujnbnm/Float/releases/tag/v1.0.0-beta.1)（ブランチ `general-1.x`）です。
