@@ -212,8 +212,15 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   }
   if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
     ComPtr<ICoreWebView2Profile> p;
-    if (SUCCEEDED(w13->get_Profile(p.Put())) && p)
+    if (SUCCEEDED(w13->get_Profile(p.Put())) && p) {
       p->put_PreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
+      // Strict: Edge's own tracker list also keeps most ad/analytics frames
+      // (each a renderer process of its own) from loading.
+      if (auto p3 = p.As<ICoreWebView2Profile3>())
+        p3->put_PreferredTrackingPreventionLevel(g.cfg.strictTracking
+                                                     ? COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT
+                                                     : COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED);
+    }
   }
   if (g.muted) SetMuted(true);
 

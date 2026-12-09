@@ -472,11 +472,12 @@ std::vector<ULONGLONG> times;
 const wchar_t kPlayJs[] =
     L"(()=>{const vs=[...document.querySelectorAll('video')];"
     L"const v=vs.find(v=>!v.paused&&v.readyState>=2)||vs[0];"
-    L"if(!v)return {playing:false,videos:0};"
+    L"const text=()=>(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200);"
+    L"if(!v)return {playing:false,videos:0,title:document.title.slice(0,60),text:text()};"
     L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
     L"return {playing:!v.paused&&v.readyState>=2&&v.currentTime>0.5,t:Math.round(v.currentTime*10)/10,"
     L"w:v.videoWidth,h:v.videoHeight,dropped:q.droppedVideoFrames,frames:q.totalVideoFrames,"
-    L"title:document.title.slice(0,60),"
+    L"title:document.title.slice(0,60),text:v.paused||v.readyState<2?text():'',"
     L"mime:((performance.getEntriesByType('resource').map(e=>e.name)"
     L".filter(n=>/[?&]mime=video/.test(n)).pop()||'').match(/[?&]mime=([^&]*)/)||[])[1]}})()";
 
@@ -546,6 +547,7 @@ void Finish(const std::wstring& play) {
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
       L",\n  \"mem_low\": " + (g.testMemLow ? L"true" : L"false") +
       L",\n  \"prefer_h264\": " + (g.cfg.preferH264 ? L"true" : L"false") +
+      L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
       L",\n  \"samples\": " + std::to_wstring(samples.size()) + L",\n  \"cpu_percent\": " + cpu +
       L",\n  \"ws_mb\": " + Stats(&Snapshot::ws) + L",\n  \"private_ws_mb\": " +
@@ -590,6 +592,7 @@ void Step() {
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
       if (samples.size() < 20) return Tick(1000);
+      Preview(L"memtest");
       Eval(kPlayJs, [](const std::wstring& r) {
         playing = r.find(L"\"playing\":true") != std::wstring::npos;
         Finish(r);
@@ -633,6 +636,7 @@ void SelfTestConfig() {
   if (g.memtest) {  // the benchmark sets every flag itself
     g.cfg.memorySaver = g.testSaver;
     g.cfg.preferH264 = g.testH264;
+    g.cfg.strictTracking = g.testStrict;
     g.cfg.browserArgs = g.testArgs;
   }
 }

@@ -101,6 +101,7 @@ void ConfigInit() {
   c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
   c.memorySaver = ReadInt(L"MemorySaver", 1) != 0;
   c.preferH264 = ReadInt(L"PreferH264", 1) != 0;
+  c.strictTracking = ReadInt(L"StrictTracking", 0) != 0;
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
 
@@ -118,6 +119,8 @@ void ConfigInit() {
     WriteInt(L"MemorySaver", c.memorySaver);
   if (GetPrivateProfileIntW(kSec, L"PreferH264", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"PreferH264", c.preferH264);
+  if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"StrictTracking", c.strictTracking);
 }
 
 void ConfigSave() {

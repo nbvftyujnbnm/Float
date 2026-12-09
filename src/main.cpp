@@ -32,6 +32,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testMemLow = true;
     } else if (a == L"--h264") {
       g.testH264 = true;
+    } else if (a == L"--strict") {
+      g.testStrict = true;
 #endif
     } else if (!a.empty()) {
       if (!g.startUrl.empty()) g.startUrl += L' ';

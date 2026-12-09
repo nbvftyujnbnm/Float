@@ -34,15 +34,20 @@ $all = @(
   @{ name = 'saver+low-end+mem-low'; saver = $true; memlow = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'saver+h264';       saver = $true; h264 = $true },
   @{ name = 'saver+storage+h264'; saver = $true; h264 = $true; args = '--disable-features=StorageServiceOutOfProcess' },
+  @{ name = 'saver+strict';     saver = $true; strict = $true },
+  @{ name = 'saver+low-end+strict+h264'; saver = $true; strict = $true; h264 = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'ref:no-gpu';       args = '--disable-gpu' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$youtubeConfigs = @('base', 'saver', 'saver+h264', 'saver+storage+h264', 'saver+low-end', 'saver+low-end+mem-low')
+$siteConfigs = @('base', 'saver', 'saver+h264', 'saver+storage+h264', 'saver+low-end', 'saver+strict',
+                 'saver+low-end+strict+h264', 'saver+low-end+mem-low')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $all.name })
+$localConfigs = $all.name | Where-Object { $_ -notmatch 'strict|h264' }
+$scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $youtubeConfigs }
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $siteConfigs }
+  $scenarios += @{ name = 'vimeo'; url = 'https://vimeo.com/76979871'; configs = $siteConfigs }
 }
 
 $rows = @()
@@ -55,6 +60,7 @@ foreach ($s in $scenarios) {
     if ($c.saver) { $line += ' --saver' }
     if ($c.memlow) { $line += ' --mem-low' }
     if ($c.h264) { $line += ' --h264' }
+    if ($c.strict) { $line += ' --strict' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -76,6 +82,7 @@ foreach ($s in $scenarios) {
     Write-Host ("   playing={0} ws={1} MB private_ws={2} MB commit={3} MB procs={4} cpu={5}%" -f `
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
+    if (-not $j.playing) { Write-Host "   page: $($j.playback.title) | $($j.playback.text)" }
   }
 }
 

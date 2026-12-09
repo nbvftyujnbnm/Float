@@ -26,6 +26,7 @@ struct Config {
   std::wstring homeUrl;             // empty: built-in start page
   std::wstring lastUrl;
   std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
+  bool strictTracking = false;      // tracking prevention: strict instead of balanced
   bool preferH264 = true;           // hide VP9/AV1 from sites -> hardware-decoded H.264
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   std::wstring browserArgs;         // appended to the WebView2 command line
@@ -67,6 +68,7 @@ struct App {
   bool testSaver = false;    // --saver: keep MemorySaver on in --memtest runs
   bool testMemLow = false;   // --mem-low: memory usage target LOW while playing
   bool testH264 = false;     // --h264: keep PreferH264 on in --memtest runs
+  bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif
 };
