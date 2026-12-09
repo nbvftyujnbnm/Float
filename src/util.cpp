@@ -183,10 +183,10 @@ std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts) {
 
 // ---- YouTube URLs ------------------------------------------------------------
 
-// The player page lives on YouTube's own origin, at a path YouTube does not
-// use: the embedded player is then same-site (one renderer process instead
-// of two, and the signed-in cookies are first-party).
-const wchar_t kPlayerPrefix[] = L"https://www.youtube.com/float/";
+// The player page has an origin of its own. On YouTube's origin (tried:
+// https://www.youtube.com/float/watch) the embedded player refuses to play
+// with error 152.
+const wchar_t kPlayerPrefix[] = L"https://float.example/";
 
 static std::wstring Lower(std::wstring s) {
   for (auto& c : s) c = (wchar_t)std::towlower(c);
@@ -271,8 +271,8 @@ bool ParseYouTube(const std::wstring& url, YouTubeRef* ref) {
                  host == L"youtube-nocookie.com" || host == L"www.youtube-nocookie.com";
   if (host == L"youtu.be") {
     r.id = segment(L"/");
-  } else if (youtube) {
-    if (path == L"/watch" || path == L"/float/watch") r.id = QueryValue(query, L"v");
+  } else if (youtube || StartsWithI(u, kPlayerPrefix)) {
+    if (path == L"/watch") r.id = QueryValue(query, L"v");
     else if (!(r.id = segment(L"/shorts/")).empty() || !(r.id = segment(L"/live/")).empty() ||
              !(r.id = segment(L"/embed/")).empty() || !(r.id = segment(L"/v/")).empty()) {
     } else if (path != L"/playlist") return false;

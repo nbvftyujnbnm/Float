@@ -146,12 +146,12 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI`（Edge 独自 UI を停止し、SmartScreen は WebView2 の既定を使用） |
 | プロセス統合（`MemorySaver`） | ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 6 個。GPU プロセスは分けたまま：`--in-process-gpu` では D3D11 の動画デコーダーがブラウザプロセスに入り、フィット中の解放（TrimInFit）と組み合わさると実機で再生が止まった（ニコニコ動画、DECODER_UNDERFLOW）。分けておく費用は実機で約 10 MB。戻る／進むキャッシュと予備レンダラーも止め、JavaScript エンジンを省メモリ設定（`--js-flags=--optimize-for-size`、ニコニコ動画で確保量 −40 MB）にする。ページを描くレンダラーのサンドボックスはそのまま |
 | フィット中の解放（`TrimInFit`） | 動画だけを表示して 5 秒たったら WebView2 のメモリ目標を LOW にし、隠れているページ部分のメモリを手放させる。フィット解除・ページ移動・最小化からの復帰で NORMAL に戻す |
-| 読み込み後の解放（`TrimAfterLoad`） | 読み込み中に触ったメモリを、ブラウザプロセス・GPU プロセス・ユーティリティは使い終わっても抱えている（閲覧中で合計 200 MB 前後）。読み込み（YouTube 内の画面遷移を含む）から 10 秒後にこれらのワーキングセットを解放する。ページのレンダラーには触らないので、スクロールや再生は重くならない |
+| 読み込み後の解放（`TrimAfterLoad`） | 読み込み中に触ったメモリを、各プロセスは使い終わっても抱えている（YouTube の検索結果で合計 650 MB 前後）。読み込み（YouTube 内の画面遷移を含む）から 10 秒後に、Float と WebView2 のプロセスのワーキングセットを解放する。使い続けている部分はすぐに戻る（スタンバイリストからのソフトフォールト） |
 | 背面での解放（`TrimInBackground`） | PiP では、ほとんどの時間ユーザーは別の窓で作業し、Float はアクティブでない。別の窓が 15 秒以上アクティブなら、フィットしていない閲覧ページでもメモリ目標を LOW にして補助プロセスを解放する。Float をクリックすれば NORMAL に戻る |
 | フィット中の描画（`ThrottleInFit`） | 動画以外は隠れているのに、サイトの `requestAnimationFrame` ループ（コメント層、プレイヤー UI、広告）は毎フレーム描き続ける。フィットした文書ではそのコールバックを 1 秒に 1 回まとめて実行する。動画の再生はこれを使わず、プレイヤーはフレームが来ないバックグラウンドタブでも動くよう作られているので、再生は止まらない |
 | 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |
 | 先読み上限（`BufferAhead`、既定 30 秒） | 同じ文書で動画への対応を確認できた MSE バッファに限り、設定秒数より先までバッファ済みの追加時に `QuotaExceededError` を返す。再試行時の挙動はプレイヤーに依存する |
-| YouTube のプレイヤーページ（`YouTubePlayer`） | YouTube の動画 URL は、視聴ページ（DOM 約 4,700 要素・JS ヒープ約 95 MB）ではなく、exe 内の `player.html` を `https://www.youtube.com/float/watch`（YouTube にないパス）として返し、その中の埋め込みプレイヤーで再生する（`WebResourceRequested` で応答し、外部には通信しない）。YouTube と同じオリジンなので、埋め込みは同一サイトになり、ページと同じレンダラーで動き、ログインの Cookie もファーストパーティとして届く。CI のページだけの計測で合計 WS 211 → 80 MB、専有 138 → 32 MB。遷移は読み込み前に差し替え（`NavigationStarting`）、YouTube 内の画面遷移（`SourceChanged` で新しい文書でないもの）は `location.replace` で履歴ごと置き換える。埋め込み禁止（IFrame API の `onError` 101/150/152/153）は視聴ページへ切り替える |
+| YouTube のプレイヤーページ（`YouTubePlayer`） | YouTube の動画 URL は、視聴ページ（DOM 約 4,700 要素・JS ヒープ約 95 MB）ではなく、exe 内の `player.html` を `https://float.example/watch` として返し、その中の埋め込みプレイヤーで再生する（`WebResourceRequested` で応答し、外部には通信しない。https のページなので埋め込みに必要な参照元が付く。YouTube 自身のオリジン上に置くと、埋め込みはエラー 152 で再生を拒んだ）。CI のページだけの計測で合計 WS 211 → 80 MB、専有 138 → 32 MB。遷移は読み込み前に差し替え（`NavigationStarting`）、YouTube 内の画面遷移（`SourceChanged` で新しい文書でないもの）は `location.replace` で履歴ごと置き換える。埋め込み禁止（IFrame API の `onError` 101/150/152/153）は視聴ページへ切り替える |
 | 起動時 | 既定背景を黒にして白いフラッシュを防ぐ |
 | 描画 | 不透明度 100% では Layered ウィンドウにしない。最小化中は WebView を非表示にしてメモリ目標 LOW |
 | 機能 | ダウンロード、通知、パスワード管理、ステータスバーなど再生に不要なものを無効化 |

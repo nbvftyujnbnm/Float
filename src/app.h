@@ -157,7 +157,7 @@ struct YouTubeRef {
   std::wstring list;  // playlist id (PL..., UU..., OLAK..., FL...), may be empty
   int start = 0;      // seconds
 };
-extern const wchar_t kPlayerPrefix[];  // https://www.youtube.com/float/
+extern const wchar_t kPlayerPrefix[];  // https://float.example/
 bool ParseYouTube(const std::wstring& url, YouTubeRef* ref);  // watch, youtu.be, shorts, live, embed, playlist, player page
 bool IsPlayerUrl(const std::wstring& url);
 std::wstring PlayerUrl(const YouTubeRef& r);

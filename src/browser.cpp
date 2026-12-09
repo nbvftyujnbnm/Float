@@ -158,7 +158,7 @@ unsigned ReadDimension(const wchar_t*& p) {
 }
 
 // ---- YouTube: videos play in Float's player page (player.html) ----------------
-// A YouTube video URL is sent to https://www.youtube.com/float/watch?v=ID instead of
+// A YouTube video URL is sent to https://float.example/watch?v=ID instead of
 // the watch page, unless the user asked for the watch page of that video (menu,
 // or the player refused the embed). Back / forward keep whatever is in history.
 std::wstring pendingNavigation;  // queued from an event handler
@@ -231,10 +231,10 @@ ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri)
   return r;
 }
 
-// TrimAfterLoad: once a page has loaded, the browser process, GPU process and
-// utilities keep tens of MB of working set they touched while loading. 10 s
-// later (restarted by every navigation) they are trimmed; the page's own
-// renderer is left alone so scrolling and the player stay responsive.
+// TrimAfterLoad: once a page has loaded, its processes keep hundreds of MB of
+// working set they touched while loading (YouTube search: ~650 MB). 10 s
+// later (restarted by every navigation) the process tree is trimmed. Pages
+// still in use are soft-faulted back from the standby list as they are touched.
 void ScheduleSettledTrim() {
   if (g.hwnd && g.cfg.trimAfterLoad) SetTimer(g.hwnd, kSettleTimer, 10000, nullptr);
 }
@@ -706,8 +706,8 @@ void OnFitShown(bool shown) {
 }
 
 // LOW makes WebView2 trim the page's renderer. The other processes are
-// trimmed here: Float itself, and the WebView2 browser process, crash
-// handler and utilities it started (renderers are sandboxed and refuse).
+// trimmed here: Float itself, and the WebView2 processes it started (browser,
+// GPU, utilities, crash handler; renderers too where Windows lets Float open them).
 // Their pages go to the standby list; what playback keeps using is faulted
 // straight back, the rest stays out until it is needed.
 void TrimProcessTree() {

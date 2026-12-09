@@ -36,14 +36,13 @@ $all = @(
   @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },
   @{ name = 'default+browse0'; defaults = $true; browse = 0 },  # no YouTubeClean / BlockAds
   @{ name = 'default+background'; defaults = $true; background = $true },  # page left alone in the background  # YouTube watch page instead of the player page  # where the page's main thread spends time
-  @{ name = 'default+nocrash'; defaults = $true; args = '--disable-breakpad --disable-crash-reporter' },  # experiment: no crashpad process
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
 if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' }  # on request: the profiler costs CPU
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = @('base', 'default', 'default+nocrash')
+$localConfigs = @('base', 'default')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
