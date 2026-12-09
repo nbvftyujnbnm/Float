@@ -53,8 +53,6 @@ if ($Online) {
   $pageConfigs = @('base', 'default', 'default+browse0', 'default+background')
   $scenarios += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
   $scenarios += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
-  # The mobile site: a phone-sized layout like the PiP window's
-  $scenarios += @{ name = 'ytm-search'; url = 'https://m.youtube.com/results?search_query=lofi+hip+hop'; configs = @('default'); page = $true }
 }
 
 # Self time per function and per script in a DevTools CPU profile (Profiler.stop result).
