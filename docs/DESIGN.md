@@ -141,7 +141,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | ランタイム | OS 同梱の WebView2 を共有するので追加ダウンロードなし |
 | 待機中 | タイマーもポーリングもない（フィット中の 1 秒ごとの確認のみ）。ページへの注入スクリプトもイベントを待つだけ |
 | ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`（Edge 独自 UI と SmartScreen 照会を停止） |
-| プロセス統合（`MemorySaver`） | GPU・ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`--in-process-gpu`、`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 5 個。戻る／進むキャッシュと予備レンダラーも止める。ページを描くレンダラーのサンドボックスはそのまま |
+| プロセス統合（`MemorySaver`） | GPU・ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`--in-process-gpu`、`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 5 個。戻る／進むキャッシュと予備レンダラーも止め、JavaScript エンジンを省メモリ設定（`--js-flags=--optimize-for-size`、ニコニコ動画で確保量 −40 MB）にする。ページを描くレンダラーのサンドボックスはそのまま |
 | フィット中の解放（`TrimInFit`） | 動画だけを表示して 5 秒たったら WebView2 のメモリ目標を LOW にし、隠れているページ部分のメモリを手放させる。フィット解除・ページ移動・最小化からの復帰で NORMAL に戻す |
 | 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |
 | 起動時 | 既定背景を黒にして白いフラッシュを防ぐ |

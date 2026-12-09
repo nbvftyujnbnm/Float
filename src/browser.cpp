@@ -18,9 +18,12 @@ const wchar_t kBaseArgs[] =
 // MemorySaver=1 (default): fewer WebView2 helper processes. Each process
 // costs its own copy of the runtime's code pages and heaps, so running the
 // GPU, network and audio work inside the browser process saves more memory
-// than any cache setting. Values chosen by measurement (tests/memory).
+// than any cache setting. V8 optimize-for-size: smaller JS heaps (Niconico:
+// -40 MB committed, no CPU cost measured). Values chosen by measurement
+// (tests/memory).
 const wchar_t kSaverArgs[] =
     L"--in-process-gpu "
+    L"--js-flags=--optimize-for-size "
     L"--enable-features=NetworkServiceInProcess2 "
     L"--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess";
 
