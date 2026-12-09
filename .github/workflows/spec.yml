@@ -1,0 +1,19 @@
+name: spec
+
+# Runs on every change, documentation included: docs/SPEC.md must match the
+# code (Float.ini defaults, browser arguments, budgets).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    name: Spec consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 tests/spec/check.py

@@ -12,7 +12,9 @@ param(
   [string]$Out = 'memtest-out',
   [string]$Media = (Join-Path $PSScriptRoot 'media.html'),
   [switch]$Online,
-  [string[]]$Configs
+  [string[]]$Configs,
+  # Spec budgets (docs/SPEC.md, chapter 3): required ones fail the run.
+  [string]$Budget = (Join-Path $PSScriptRoot '..\budget.json')
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -24,18 +26,19 @@ $all = @(
   @{ name = 'base' },
   @{ name = 'saver' },
   @{ name = 'default' },  # Float's defaults (below)
-  @{ name = 'default+ahead30'; ahead = 30 },
-  @{ name = 'default+ahead15'; ahead = 15 },
+  @{ name = 'default+ahead0' },  # no forward buffer limit
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 # Parts of a name turn on: saver = MemorySaver flags, trim = TrimInFit,
-# hw = HardwareDecodeOnly, strict = StrictTracking; default = all four.
+# hw = HardwareDecodeOnly, strict = StrictTracking; default = all four and
+# BufferAhead 30 (aheadN sets N seconds, ahead0 no limit).
 foreach ($c in $all) {
+  if ($c.name -match 'ahead(\d+)') { $c.ahead = [int]$Matches[1] } elseif ($c.name -match 'default') { $c.ahead = 30 }
   $d = $c.name -match 'default'
   $c.saver = $d -or $c.name -match 'saver'; $c.trim = $d -or $c.name -match 'trim'
   $c.hw = $d -or $c.name -match '\bhw\b'; $c.strict = $d -or $c.name -match 'strict'
 }
-$siteConfigs = @('base', 'default', 'default+ahead30', 'default+ahead15')
+$siteConfigs = @('base', 'default', 'default+ahead0')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = @('base', 'default')
@@ -73,6 +76,7 @@ foreach ($s in $scenarios) {
     $row = [pscustomobject]@{
       scenario = $s.name; config = $c.name; playing = $j.playing
       ws = $j.ws_mb.median; private_ws = $j.private_ws_mb.median; commit = $j.commit_mb.median
+      dropped_pct = if ($j.playback.frames -gt 0) { [math]::Round(100.0 * $j.playback.dropped / $j.playback.frames, 2) } else { $null }
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
       video = '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src
       types = $types; args = $j.args
@@ -104,6 +108,37 @@ $md += '<details><summary>per-process working set (last sample) and command line
 $md += ''
 foreach ($r in $rows) { $md += "- **$($r.scenario) / $($r.config)**: $($r.types)  ``$($r.args)``" }
 $md += '</details>'
+
+# ---- spec budgets ----------------------------------------------------------
+$failed = 0
+if ($Budget -and (Test-Path $Budget)) {
+  $md += ''
+  $md += '### Spec budgets (docs/SPEC.md, chapter 3)'
+  $md += ''
+  $md += '| ID | scenario / config | metric | value | budget | result |'
+  $md += '|---|---|---|---|---|---|'
+  foreach ($b in (Get-Content $Budget -Raw | ConvertFrom-Json).memory) {
+    if (-not ($scenarios | Where-Object { $_.name -eq $b.scenario })) { continue }  # e.g. offline run
+    $r = $rows | Where-Object { $_.scenario -eq $b.scenario -and $_.config -eq $b.config } | Select-Object -First 1
+    $kind = if ($b.required) { 'required' } else { 'warning' }
+    $v = if ($r) { $r.($b.metric) } else { $null }
+    if ($null -eq $v) {
+      $res = 'no result'; $ok = $false
+    } else {
+      $ok = [double]$v -le [double]$b.max; $res = if ($ok) { 'pass' } else { 'over' }
+    }
+    if ($b.metric -eq 'dropped_pct' -and $r -and -not $r.playing) { $ok = $false; $res = 'not playing' }
+    $mark = if ($ok) { '✅' } elseif ($b.required) { '❌' } else { '⚠️' }
+    $md += "| $($b.id) | $($b.scenario) / $($b.config) | $($b.metric) | $v | ≤ $($b.max) ($kind) | $mark $res |"
+    if (-not $ok) {
+      $msg = "$($b.id) $($b.scenario)/$($b.config) $($b.metric) = $v (budget $($b.max)): $res"
+      if ($b.required) { Write-Host "::error title=Spec budget $($b.id)::$msg"; $failed++ }
+      else { Write-Host "::warning title=Spec budget $($b.id)::$msg" }
+    }
+  }
+}
+
 $md -join "`n" | Set-Content (Join-Path $Out 'results.md') -Encoding utf8
 if ($env:GITHUB_STEP_SUMMARY) { $md -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8 }
 $md -join "`n"
+if ($failed) { Write-Host "$failed required budget(s) exceeded"; exit 1 }

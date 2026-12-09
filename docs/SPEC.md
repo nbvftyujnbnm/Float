@@ -1,0 +1,166 @@
+# Float 仕様書
+
+Float が**満たすべきこと**をまとめた文書。プルリクエストはこの仕様に照らしてレビューし、
+CI が各項目を自動で検証する（7 章）。
+
+- 仕様を変える変更は、**同じプルリクエストでこの文書も更新する**。
+  3〜5 章の表は CI（`tests/spec/check.py`）がコードと突き合わせるので、更新漏れは CI が失敗する。
+- 設計の理由は [DESIGN.md](DESIGN.md)、今後の計画は [ROADMAP.md](ROADMAP.md)。
+
+## 1. 目的と前提
+
+| 項目 | 内容 |
+|---|---|
+| 目的 | 動画サイトを画面の隅の小窓（PiP）で見るための、**最も軽い**再生専用ブラウザ |
+| 対応 OS | Windows 10 / 11（x64・ARM64） |
+| エンジン | OS 同梱の Microsoft Edge WebView2 Runtime（Evergreen）。Chromium は同梱しない |
+| 想定機 | 一般的なノート PC（4〜8 コア、8〜16 GB、内蔵 GPU、バッテリー駆動あり） |
+| 配布物 | `Float.exe` 1 本（MSVC 版）。MinGW 版は `WebView2Loader.dll` が付く |
+| 優先順位 | 軽さ ＞ どのサイトでも動くこと ＞ 機能の多さ |
+
+## 2. 機能要件
+
+検証欄：**fit** = `tests/fit/run.js`（Chromium）、**self** = `Float.exe --selftest`（Windows 実機の WebView2）、
+**mem** = `tests/memory/run.ps1`、**spec** = `tests/spec/check.py`、**手動** = 自動テストなし。
+
+### 2.1 窓
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| F-W1 | 枠なしの窓。周囲の細い枠（`FrameWidth` DIP）でサイズ変更できる | 手動 |
+| F-W2 | Alt + ドラッグで移動、Alt + ホイールで ±10% 拡大縮小（画面の隅に近い角を固定） | fit（gestures） |
+| F-W3 | 既定で常に最前面。Ctrl+T で切り替え | self（shortcut_map） |
+| F-W4 | 縦横比を固定。フィット中は動画の解像度に合わせる | self（aspect_message, window_follows_video_aspect） |
+| F-W5 | 不透明度 20〜100%（Ctrl+↑↓）。100% のときは Layered ウィンドウにしない | self（opacity_blends_webview） |
+| F-W6 | クリックスルー（Ctrl+Alt+F）。有効中だけグローバルホットキーで解除できる | self（clickthrough_on / off） |
+| F-W7 | Ctrl+1〜4 で作業領域の四隅へ。メニューからサイズ 320 / 480 / 640 / 960 | 手動 |
+| F-W8 | Alt+Enter でモニター全画面。サイトの全画面は既定で窓の中に収める（`FullscreenToMonitor`） | 手動 |
+| F-W9 | 最小化中は描画を止め、音声は続ける | mem（間接） |
+| F-W10 | 位置・サイズ・最後の URL を保存し、次回それで起動する | 手動 |
+
+### 2.2 動画フィット
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| F-F1 | F11 / Ctrl+F で、ページ内の最も大きい動画を窓いっぱいに表示する。Esc で元に戻す | fit（basic, unfit）, self（fit_layout, unfit_restores_page） |
+| F-F2 | サイトごとの個別処理に頼らない。クロスオリジン iframe・開いた Shadow DOM・CSP 制限のあるページでも動く | fit（iframe, shadow, csp） |
+| F-F3 | ページの DOM を移動・削除しない。解除すると完全に元に戻る | fit（unfit: restored） |
+| F-F4 | 動画が後から現れるページでは最大 10 秒待つ。動画が無ければそう伝える | fit（late, none） |
+| F-F5 | フィット中のキー：Space/K、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M、< > 速度、0〜9 位置。画面に表示する | fit（keys） |
+| F-F6 | フィットしていないときは、ページ自身のキー操作を奪わない | fit（unfit: page keeps its keys） |
+
+### 2.3 ナビゲーション
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| F-N1 | Ctrl+L / Alt+D / F6 で URL バー。URL でない入力は `SearchUrl` で検索する | self（normalize_input） |
+| F-N2 | Ctrl+Shift+V でクリップボードの URL を開く | 手動 |
+| F-N3 | スタートページに `[Sites]` のサイトを並べる | self（home_page） |
+| F-N4 | 右クリックで Float のメニュー（テキスト入力中と選択中は標準メニュー） | 手動 |
+
+### 2.4 再生専用の制限とセキュリティ
+
+| ID | 要件 | 検証 |
+|---|---|---|
+| S-1 | 新しいウィンドウ要求は http / https のときだけ同じ窓で開く | 手動 |
+| S-2 | ダウンロードはすべてキャンセルする | 手動 |
+| S-3 | 許可する権限は自動再生だけ（カメラ・マイク・位置情報・通知・クリップボード読み取りは拒否） | 手動 |
+| S-4 | パスワード保存・自動入力・スワイプによる戻る／進むは無効 | 手動 |
+| S-5 | ページからのメッセージは決まった文字列だけ受け付け、ホスト側で物理的なキー・マウスの状態を確かめる（ページのスクリプトだけでは窓を動かせない） | fit（gestures: page not notified） |
+| S-6 | レンダラーのサンドボックスとサイト分離を無効にしない（`--single-process`・`--no-sandbox` などを既定で使わない） | spec（5 章の引数） |
+| S-7 | MinGW 版の `WebView2Loader.dll` は exe と同じフォルダーからだけ読み込む | 手動 |
+
+## 3. 性能要件
+
+想定機はノート PC だが、CI の Windows（4 CPU / 16 GB、**GPU なし**）で測った値を予算とする。
+値は [`tests/budget.json`](../tests/budget.json) と一致していなければならない（spec が検証）。
+
+- **必須**：超えたらプルリクエストの CI が失敗する。
+- **警告**：外部サイトは内容が日々変わるので、超えても警告にとどめる。
+
+| ID | 計測 | 予算 | 種別 |
+|---|---|---|---|
+| P-1 | ローカル 720p 動画・既定設定：合計 WS の中央値 | 120 MB 以下 | 必須 |
+| P-2 | ローカル 720p 動画・既定設定：専有 WS の中央値 | 60 MB 以下 | 必須 |
+| P-3 | ローカル 720p 動画・既定設定：プロセス数 | 5 個以下 | 必須 |
+| P-4 | ローカル 720p 動画・既定設定：コマ落ち | 1% 以下 | 必須 |
+| P-5 | ニコニコ動画 sm9・既定設定：合計 WS の中央値 | 300 MB 以下 | 警告 |
+| P-6 | ニコニコ動画 sm9・既定設定：専有 WS の中央値 | 200 MB 以下 | 警告 |
+| P-7 | YouTube 視聴ページ・既定設定：合計 WS の中央値 | 250 MB 以下 | 警告 |
+| P-8 | `Float.exe`（MSVC、MinSizeRel）のサイズ | 400 KB 以下 | 必須 |
+
+計測方法：設定ごとに空のプロファイルで起動し、動画ページを開いてフィットし、
+10 秒後から 1 秒おきに 30 回、Float が起動した全プロセス（ホスト、WebView2 のブラウザ・
+レンダラー・GPU・ユーティリティ・クラッシュ報告）を測る。
+合計 WS は各プロセスのワーキングセットの合計、専有 WS はタスクマネージャーの「メモリ」列と同じ数え方。
+
+## 4. 設定（Float.ini）
+
+`%LOCALAPPDATA%\Float\Float.ini`（UTF-16）。exe と同じフォルダーに置くとポータブルモード。
+既定値は `src/config.cpp` と一致していなければならない（spec が検証）。
+
+| キー | 既定値 | 範囲・内容 |
+|---|---|---|
+| `Topmost` | 1 | 最前面に固定 |
+| `Opacity` | 100 | 20〜100（%） |
+| `AspectLock` | 1 | 縦横比を固定 |
+| `FrameWidth` | 4 | 0〜16（DIP） |
+| `RestoreLastUrl` | 1 | 前回のページを開いて起動 |
+| `FullscreenToMonitor` | 0 | サイトの全画面をモニター全体にする |
+| `DevTools` | 0 | F12 で DevTools |
+| `MemorySaver` | 1 | 補助プロセスをまとめる起動引数（5 章）を使う |
+| `TrimInFit` | 1 | フィットして 5 秒後に WebView2 のメモリ目標を LOW にし、使われないページを手放す |
+| `HardwareDecodeOnly` | 1 | GPU でデコードできない VP9 / AV1 をページに「非対応」と答える |
+| `StrictTracking` | 1 | トラッキング防止を「厳格」にする |
+| `BufferAhead` | 30 | 再生位置より先に溜める動画の上限（秒）。0 で無制限、最大 3600 |
+| `HomeUrl` | （空） | 空ならスタートページ |
+| `SearchUrl` | YouTube 検索 | `%s` が検索語 |
+| `BrowserArguments` | （空） | 追加の Chromium 引数。`--enable-features` / `--disable-features` は既定と合成し、同じ機能は後の指定が優先 |
+| `[Sites]` | YouTube ほか 6 件 | `名前=URL` |
+
+## 5. WebView2 の起動引数
+
+`src/browser.cpp` と一致していなければならない（spec が検証）。
+
+常に：
+
+```
+--autoplay-policy=no-user-gesture-required
+--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection
+```
+
+`MemorySaver=1`（既定）のとき追加：
+
+```
+--in-process-gpu
+--js-flags=--optimize-for-size
+--enable-features=NetworkServiceInProcess2
+--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess
+```
+
+## 6. 既知の制約
+
+- DRM 保護されたサイトが再生できるかは WebView2 ランタイム次第（未検証）。
+- 閉じた Shadow DOM の中の動画は検出できない。
+- 広告ブロックは持たない（厳格なトラッキング防止で広告・計測用フレームの多くは読み込まれない）。
+- CI には GPU がない。YouTube は CI に動画を配信せず、Vimeo は CI を遮断するので、
+  これらの再生時の値は実機で測る必要がある。
+
+## 7. プルリクエストの検証
+
+プルリクエストごとに GitHub Actions が次を実行する。
+
+| ジョブ | 内容 | 失敗の条件 |
+|---|---|---|
+| Spec consistency | 3〜5 章の表とコード・予算ファイルの突き合わせ。**文書だけの変更でも実行する** | 不一致 |
+| MSVC x64 / ARM64 | ビルドと exe サイズ（P-8） | ビルド失敗・予算超過 |
+| MinGW-w64 cross build | Linux からのクロスビルド | ビルド失敗 |
+| Video-fit script | 2 章の fit 検証 | テスト失敗 |
+| Self-test | Windows 実機の WebView2 で 2 章の self 検証 | テスト失敗 |
+| Playback memory benchmark | 3 章の計測。結果表と予算の判定をジョブのサマリーに出す | 必須予算の超過 |
+
+レビューでは加えて次を確認する（プルリクエストのテンプレートにチェック欄がある）。
+
+- 変更が 1 章の優先順位（軽さが最優先）に沿っているか。メモリ・CPU が増える変更は理由と計測値があるか。
+- 手動検証の項目に触れる変更なら、Windows で動作を確かめたか。
+- 仕様が変わるなら、この文書を同じプルリクエストで更新したか。

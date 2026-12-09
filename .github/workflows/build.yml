@@ -31,6 +31,14 @@ jobs:
           New-Item -ItemType Directory $out | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/WebView2-LICENSE.txt, README.md $out
           Get-ChildItem $out | Format-Table Name, Length
+      - name: Exe size budget (docs/SPEC.md P-8)
+        shell: pwsh
+        run: |
+          $b = (Get-Content tests/budget.json -Raw | ConvertFrom-Json).exe_kb
+          $kb = [math]::Round((Get-Item build/MinSizeRel/Float.exe).Length / 1KB, 1)
+          "| exe | ${{ matrix.arch }} | $kb KB | budget $($b.max) KB |" | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($kb -gt $b.max) { "::error title=Spec budget $($b.id)::Float.exe (${{ matrix.arch }}) is $kb KB, budget $($b.max) KB"; exit 1 }
+          "Float.exe (${{ matrix.arch }}): $kb KB (budget $($b.max) KB)"
       - uses: actions/upload-artifact@v6
         with:
           name: float-win-${{ matrix.arch }}

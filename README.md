@@ -12,7 +12,8 @@ YouTube・Twitch・ニコニコ動画などを、画面の隅に浮かぶ小さ�
 - **動画フィット**：F11 で、どのサイトでも**動画だけを窓いっぱい**に表示。窓の形も動画の縦横比に合わせます。
 - **再生専用**：ポップアップ・ダウンロード・通知などのブラウザ機能は持ちません。
 
-設計の詳細は [docs/DESIGN.md](docs/DESIGN.md) を参照してください。
+仕様（満たすべき要件・性能予算・プルリクエストの検証）は [docs/SPEC.md](docs/SPEC.md)、
+設計の詳細は [docs/DESIGN.md](docs/DESIGN.md)、今後の計画は [docs/ROADMAP.md](docs/ROADMAP.md) を参照してください。
 
 ## 使い方
 
@@ -54,7 +55,7 @@ Float.exe lofi hip hop                     YouTube で検索
 
 メニュー →「設定ファイルを開く」で `Float.ini` を編集できます（再起動後に反映）。
 メニューの「サイト」に出す一覧や、検索先、枠の太さなどを変えられます。キーの一覧は
-[docs/DESIGN.md](docs/DESIGN.md#46-設定ファイルfloatini) にあります。
+[docs/DESIGN.md](docs/DESIGN.md#47-設定ファイルfloatini) にあります。
 
 exe と同じフォルダーに空の `Float.ini` を置くと**ポータブルモード**になり、設定とログイン情報を
 そのフォルダーに保存します。
