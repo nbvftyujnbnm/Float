@@ -28,6 +28,7 @@ struct Config {
   std::wstring searchUrl = L"https://www.youtube.com/results?search_query=%s";
   bool strictTracking = false;      // tracking prevention: strict instead of balanced
   bool preferH264 = true;           // hide VP9/AV1 from sites -> hardware-decoded H.264
+  bool trimInFit = true;            // memory target LOW while only the video is shown
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
@@ -52,6 +53,8 @@ struct App {
   std::wstring url;          // current document URL
 
   bool fit = false;          // video-fit mode (sticky across navigations)
+  bool fitShown = false;     // the page reported a fitted video (fit:1)
+  bool trimNow = false;      // ... and it has been shown long enough to trim the rest
   bool clickThrough = false;
   bool muted = false;
   bool fullscreen = false;   // window covers the monitor
@@ -85,6 +88,7 @@ enum : UINT {
   WM_APP_REINIT,            // recreate WebView2 after the browser process died
   WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
 };
+const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 
 // ---- config.cpp ----
 void ConfigInit();            // resolves paths and loads Float.ini
@@ -119,6 +123,8 @@ void Reload();
 void SetFit(bool on);
 void SetMuted(bool on);
 void RunScript(const wchar_t* js);
+void OnFitShown(bool shown);   // the page fitted (or released) a video
+void UpdateMemoryTarget();     // LOW while minimized or fitted, else NORMAL
 std::wstring HomeHtml();
 std::wstring BrowserArguments();  // the WebView2 command line Float uses
 

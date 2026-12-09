@@ -148,8 +148,10 @@ void OnWebMessage(const std::wstring& m) {
     PostMessageW(g.hwnd, WM_APP_MENU, 0, 0);
   } else if (m == L"fit:1") {
     g.fit = true;
+    OnFitShown(true);
   } else if (m == L"fit:0") {
     g.fit = false;
+    OnFitShown(false);
   } else if (m.compare(0, 7, L"aspect:") == 0) {
     wchar_t* end = nullptr;
     unsigned long w = wcstoul(m.c_str() + 7, &end, 10), h = 0;
@@ -266,6 +268,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             w->get_Source(src.Put());
             g.url = src.Get();
             if (IsWebUrl(g.url)) g.cfg.lastUrl = g.url;
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_NavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) -> HRESULT {
+            if (g.fitShown) OnFitShown(false);  // a new page loads at full speed
             return S_OK;
           }).Get(), &t);
 
@@ -411,6 +420,7 @@ std::wstring BrowserArguments() {
 }
 
 void BrowserShutdown() {
+  g.fitShown = g.trimNow = false;
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
   g.ctrl.Reset();
@@ -440,7 +450,31 @@ void Reload() { if (g.wv) g.wv->Reload(); }
 
 void SetFit(bool on) {
   g.fit = on;
+  if (!on) OnFitShown(false);
   RunScript(on ? L"window.__float&&__float.fit(true,false)" : L"window.__float&&__float.fit(false)");
+}
+
+// While a video is fitted, everything else on the page is hidden and idle.
+// After a few seconds Float asks WebView2 for its LOW memory target, which
+// releases what the page is not using (its scripts, images and caches for
+// the hidden parts); the video pipeline keeps running. Back to NORMAL as soon
+// as the page is shown again or another page loads.
+void OnFitShown(bool shown) {
+  g.fitShown = shown;
+  g.trimNow = false;
+  if (g.hwnd) {
+    KillTimer(g.hwnd, kTrimTimer);
+    if (shown && g.cfg.trimInFit) SetTimer(g.hwnd, kTrimTimer, 5000, nullptr);
+  }
+  UpdateMemoryTarget();
+}
+
+void UpdateMemoryTarget() {
+  auto w19 = g.wv.As<ICoreWebView2_19>();
+  if (!w19 || !g.hwnd) return;
+  bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow);
+  w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                      : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 }
 
 void SetMuted(bool on) {

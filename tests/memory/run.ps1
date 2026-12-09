@@ -25,25 +25,21 @@ $all = @(
   @{ name = 'gpu-in-process';   args = '--in-process-gpu' },
   @{ name = 'net-in-process';   args = '--enable-features=NetworkServiceInProcess2' },
   @{ name = 'audio-in-process'; args = '--disable-features=AudioServiceOutOfProcess' },
-  @{ name = 'storage-in-process'; args = '--disable-features=StorageServiceOutOfProcess' },
   @{ name = 'low-end-mode';     args = '--enable-low-end-device-mode' },
   @{ name = 'saver';            saver = $true },
-  @{ name = 'saver+storage';    saver = $true; args = '--disable-features=StorageServiceOutOfProcess' },
-  @{ name = 'saver+low-end';    saver = $true; args = '--enable-low-end-device-mode' },
-  @{ name = 'saver+mem-low';    saver = $true; memlow = $true },
-  @{ name = 'saver+low-end+mem-low'; saver = $true; memlow = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'saver+h264';       saver = $true; h264 = $true },
-  @{ name = 'saver+storage+h264'; saver = $true; h264 = $true; args = '--disable-features=StorageServiceOutOfProcess' },
   @{ name = 'saver+strict';     saver = $true; strict = $true },
-  @{ name = 'saver+low-end+strict+h264'; saver = $true; strict = $true; h264 = $true; args = '--enable-low-end-device-mode' },
-  @{ name = 'ref:no-gpu';       args = '--disable-gpu' },
+  @{ name = 'saver+low-end';    saver = $true; args = '--enable-low-end-device-mode' },
+  @{ name = 'saver+trim';       saver = $true; trim = $true },
+  @{ name = 'saver+low-end+trim'; saver = $true; trim = $true; args = '--enable-low-end-device-mode' },
+  @{ name = 'all';              saver = $true; trim = $true; strict = $true; h264 = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$siteConfigs = @('base', 'saver', 'saver+h264', 'saver+storage+h264', 'saver+low-end', 'saver+strict',
-                 'saver+low-end+strict+h264', 'saver+low-end+mem-low')
+# trim = TrimInFit (memory target LOW 5 s after the video is fitted)
+$siteConfigs = @('base', 'saver', 'saver+h264', 'saver+strict', 'saver+low-end', 'saver+trim', 'all')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = $all.name | Where-Object { $_ -notmatch 'strict|h264' }
+$localConfigs = $all.name | Where-Object { $_ -notmatch 'strict|h264' }  # no effect on a local file
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $siteConfigs }
@@ -58,7 +54,7 @@ foreach ($s in $scenarios) {
     $line = "--memtest `"$dir`""
     if ($c.args) { $line += " --browser-args `"$($c.args)`"" }
     if ($c.saver) { $line += ' --saver' }
-    if ($c.memlow) { $line += ' --mem-low' }
+    if ($c.trim) { $line += ' --mem-low' }
     if ($c.h264) { $line += ' --h264' }
     if ($c.strict) { $line += ' --strict' }
     $line += " `"$($s.url)`""

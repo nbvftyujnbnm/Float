@@ -465,7 +465,7 @@ namespace mt {
 
 int phase = 0;  // 1 start page loading, 2 shown, 3 URL loading, 4 waiting for playback, 5 sampling
 int polls = 0;
-bool lowSet = false, playing = false;
+bool playing = false;
 std::vector<Snapshot> samples;
 std::vector<ULONGLONG> times;
 
@@ -545,7 +545,8 @@ void Finish(const std::wstring& play) {
       L"{\n  \"runtime\": " + JsonStr(ver.Get()) + L",\n  \"machine\": " + MachineJson() +
       L",\n  \"url\": " + JsonStr(g.startUrl) +
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
-      L",\n  \"mem_low\": " + (g.testMemLow ? L"true" : L"false") +
+      L",\n  \"trim_in_fit\": " + (g.cfg.trimInFit ? L"true" : L"false") +
+      L",\n  \"trimmed\": " + (g.trimNow ? L"true" : L"false") +
       L",\n  \"prefer_h264\": " + (g.cfg.preferH264 ? L"true" : L"false") +
       L",\n  \"strict_tracking\": " + (g.cfg.strictTracking ? L"true" : L"false") +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
@@ -583,12 +584,6 @@ void Step() {
       });
       return;
     case 5:
-      if (g.testMemLow && !lowSet) {  // after fit has resized the window (WM_SIZE resets it)
-        lowSet = true;
-        if (auto w19 = g.wv.As<ICoreWebView2_19>())
-          w19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
-        return Tick(5000);
-      }
       samples.push_back(TakeSnapshot());
       times.push_back(GetTickCount64());
       if (samples.size() < 20) return Tick(1000);
@@ -637,6 +632,7 @@ void SelfTestConfig() {
     g.cfg.memorySaver = g.testSaver;
     g.cfg.preferH264 = g.testH264;
     g.cfg.strictTracking = g.testStrict;
+    g.cfg.trimInFit = g.testMemLow;  // the product's own LOW-after-fit path
     g.cfg.browserArgs = g.testArgs;
   }
 }

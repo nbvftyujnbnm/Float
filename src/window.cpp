@@ -278,12 +278,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return TRUE;
     case WM_SIZE:
       if (g.ctrl) {
-        bool minimized = wp == SIZE_MINIMIZED;
-        g.ctrl->put_IsVisible(!minimized);
-        if (auto w19 = g.wv.As<ICoreWebView2_19>()) {
-          w19->put_MemoryUsageTargetLevel(minimized ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-                                                    : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-        }
+        g.ctrl->put_IsVisible(wp != SIZE_MINIMIZED);
+        UpdateMemoryTarget();
       }
       Layout();
       return 0;
@@ -397,10 +393,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       BrowserShutdown();
       BrowserInit();
       return 0;
-#ifdef FLOAT_SELFTEST
     case WM_TIMER:
+      if (wp == kTrimTimer) {
+        KillTimer(hwnd, kTrimTimer);
+        g.trimNow = g.fitShown;
+        UpdateMemoryTarget();
+        return 0;
+      }
+#ifdef FLOAT_SELFTEST
       SelfTestTimer((UINT)wp);
       return 0;
+#else
+      break;
 #endif
     case WM_CLOSE:
       ConfigSave();
