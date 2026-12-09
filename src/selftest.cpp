@@ -513,8 +513,20 @@ const wchar_t kPlayJs[] =
     L"nodes:document.getElementsByTagName('*').length,canvases:document.getElementsByTagName('canvas').length,"
     L"bufferedS:v.buffered.length?Math.round(v.buffered.end(v.buffered.length-1)-v.currentTime):0,"
     L"src:v.srcObject?'object':(v.src||'').split(':')[0],"
+    L"progress:(()=>{const s=window.__mtStart,f=q.totalVideoFrames||0;return s?(s.v===v?f-s.f:f):null})(),"
+    L"switched:!!(window.__mtStart&&window.__mtStart.v!==v),"
     L"mime:((performance.getEntriesByType('resource').map(e=>e.name)"
     L".filter(n=>/[?&]mime=video/.test(n)).pop()||'').match(/[?&]mime=([^&]*)/)||[])[1]}})()";
+
+// Start of sampling: which video plays and how many frames it has shown, so
+// that Finish can tell playback that kept going from playback that stalled
+// with the element still "playing" (paused=false, readyState=2).
+const wchar_t kMarkJs[] =
+    L"(()=>{const vs=[...document.querySelectorAll('video')];"
+    L"const v=vs.find(v=>!v.paused&&v.readyState>=2)||vs[0];if(!v)return;"
+    L"const q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
+    L"window.__mtStart={v,f:q.totalVideoFrames||0};})()";
+const int kMinProgressFrames = 150;  // ~5 s of video over the 30 s of samples
 
 // Like a user pressing play: the largest video on the page, if paused.
 const wchar_t kKickJs[] =
@@ -632,6 +644,7 @@ void Step() {
       });
       return;
     case 5:
+      if (samples.empty()) RunScript(kMarkJs);
       fittedSamples += g.fitShown;
       lowMemorySamples += g.memLow;
       samples.push_back(TakeSnapshot());
@@ -640,6 +653,9 @@ void Step() {
       Preview(L"memtest", [] {  // what the page showed, then the final playback state
         Eval(kPlayJs, [](const std::wstring& r) {
           playing = r.find(L"\"playing\":true") != std::wstring::npos;
+          size_t p = r.find(L"\"progress\":");
+          long frames = p == std::wstring::npos ? 0 : wcstol(r.c_str() + p + 11, nullptr, 10);
+          if (frames < kMinProgressFrames) playing = false;  // stalled while "playing"
           Finish(r);
         });
       });

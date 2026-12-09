@@ -3,7 +3,7 @@
   "memory": [
     { "id": "P-1", "scenario": "local", "config": "default", "metric": "ws", "max": 120, "required": true },
     { "id": "P-2", "scenario": "local", "config": "default", "metric": "private_ws", "max": 60, "required": true },
-    { "id": "P-3", "scenario": "local", "config": "default", "metric": "procs", "max": 5, "required": true },
+    { "id": "P-3", "scenario": "local", "config": "default", "metric": "procs", "max": 6, "required": true },
     { "id": "P-4", "scenario": "local", "config": "default", "metric": "dropped_pct", "max": 1, "required": true },
     { "id": "P-5", "scenario": "niconico", "config": "default", "metric": "ws", "max": 300, "required": false },
     { "id": "P-6", "scenario": "niconico", "config": "default", "metric": "private_ws", "max": 200, "required": false },

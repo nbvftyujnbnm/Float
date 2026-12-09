@@ -16,12 +16,16 @@ const wchar_t kBaseArgs[] =
 
 // MemorySaver=1 (default): fewer WebView2 helper processes. Each process
 // costs its own copy of the runtime's code pages and heaps, so running the
-// GPU, network and audio work inside the browser process saves more memory
-// than any cache setting. V8 optimize-for-size: smaller JS heaps (Niconico:
+// network and audio work inside the browser process saves more memory than
+// any cache setting. V8 optimize-for-size: smaller JS heaps (Niconico:
 // -40 MB committed, no CPU cost measured). Values chosen by measurement
 // (tests/memory).
+// The GPU process stays separate: with --in-process-gpu the D3D11 video
+// decoder runs in the browser process, and trimming that process's working
+// set (TrimInFit) stalled hardware-decoded playback on real machines
+// (Niconico: DECODER_UNDERFLOW a few seconds after fit). Keeping it out of
+// process costs only ~10 MB there.
 const wchar_t kSaverArgs[] =
-    L"--in-process-gpu "
     L"--js-flags=--optimize-for-size "
     L"--enable-features=NetworkServiceInProcess2 "
     L"--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess";

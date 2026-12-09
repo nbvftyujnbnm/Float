@@ -144,7 +144,7 @@ WebView2 のイベントハンドラー内では入れ子のメッセージル�
 | ランタイム | OS 同梱の WebView2 を共有するので追加ダウンロードなし |
 | 待機中 | タイマーもポーリングもない（フィット中の 1 秒ごとの確認のみ）。ページへの注入スクリプトもイベントを待つだけ |
 | ブラウザ引数 | `--disable-features=msWebOOUI,msPdfOOUI`（Edge 独自 UI を停止し、SmartScreen は WebView2 の既定を使用） |
-| プロセス統合（`MemorySaver`） | GPU・ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`--in-process-gpu`、`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 5 個。戻る／進むキャッシュと予備レンダラーも止め、JavaScript エンジンを省メモリ設定（`--js-flags=--optimize-for-size`、ニコニコ動画で確保量 −40 MB）にする。ページを描くレンダラーのサンドボックスはそのまま |
+| プロセス統合（`MemorySaver`） | ネットワーク・音声の処理を WebView2 のブラウザプロセス内で動かす（`NetworkServiceInProcess2`、`AudioServiceOutOfProcess` 無効）。プロセスは 8 → 6 個。GPU プロセスは分けたまま：`--in-process-gpu` では D3D11 の動画デコーダーがブラウザプロセスに入り、フィット中の解放（TrimInFit）と組み合わさると実機で再生が止まった（ニコニコ動画、DECODER_UNDERFLOW）。分けておく費用は実機で約 10 MB。戻る／進むキャッシュと予備レンダラーも止め、JavaScript エンジンを省メモリ設定（`--js-flags=--optimize-for-size`、ニコニコ動画で確保量 −40 MB）にする。ページを描くレンダラーのサンドボックスはそのまま |
 | フィット中の解放（`TrimInFit`） | 動画だけを表示して 5 秒たったら WebView2 のメモリ目標を LOW にし、隠れているページ部分のメモリを手放させる。フィット解除・ページ移動・最小化からの復帰で NORMAL に戻す |
 | フィット中の描画（`ThrottleInFit`） | 動画以外は隠れているのに、サイトの `requestAnimationFrame` ループ（コメント層、プレイヤー UI、広告）は毎フレーム描き続ける。フィットした文書ではそのコールバックを 1 秒に 1 回まとめて実行する。動画の再生はこれを使わず、プレイヤーはフレームが来ないバックグラウンドタブでも動くよう作られているので、再生は止まらない |
 | 動画形式（`HardwareDecodeOnly`） | GPU がデコードできない VP9 / AV1 はページに「非対応」と答え、サイトに H.264 を選ばせる（CPU デコードを避ける）。GPU が対応していればそのまま使う |

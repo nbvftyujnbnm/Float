@@ -84,7 +84,7 @@ CI が各項目を自動で検証する（7 章）。
 |---|---|---|---|
 | P-1 | ローカル 720p 動画・既定設定：合計 WS の中央値 | 120 MB 以下 | 必須 |
 | P-2 | ローカル 720p 動画・既定設定：専有 WS の中央値 | 60 MB 以下 | 必須 |
-| P-3 | ローカル 720p 動画・既定設定：プロセス数 | 5 個以下 | 必須 |
+| P-3 | ローカル 720p 動画・既定設定：プロセス数 | 6 個以下 | 必須 |
 | P-4 | ローカル 720p 動画・既定設定：コマ落ち | 1% 以下 | 必須 |
 | P-5 | ニコニコ動画 sm9・既定設定：合計 WS の中央値 | 300 MB 以下 | 警告 |
 | P-6 | ニコニコ動画 sm9・既定設定：専有 WS の中央値 | 200 MB 以下 | 警告 |
@@ -136,7 +136,6 @@ CI が各項目を自動で検証する（7 章）。
 `MemorySaver=1`（既定）のとき追加：
 
 ```
---in-process-gpu
 --js-flags=--optimize-for-size
 --enable-features=NetworkServiceInProcess2
 --disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess
