@@ -25,15 +25,17 @@ $all = @(
   @{ name = 'gpu-in-process';   args = '--in-process-gpu' },
   @{ name = 'net-in-process';   args = '--enable-features=NetworkServiceInProcess2' },
   @{ name = 'audio-in-process'; args = '--disable-features=AudioServiceOutOfProcess' },
+  @{ name = 'storage-in-process'; args = '--disable-features=StorageServiceOutOfProcess' },
   @{ name = 'low-end-mode';     args = '--enable-low-end-device-mode' },
   @{ name = 'saver';            saver = $true },
+  @{ name = 'saver+storage';    saver = $true; args = '--disable-features=StorageServiceOutOfProcess' },
   @{ name = 'saver+low-end';    saver = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'saver+mem-low';    saver = $true; memlow = $true },
   @{ name = 'saver+low-end+mem-low'; saver = $true; memlow = $true; args = '--enable-low-end-device-mode' },
   @{ name = 'ref:no-gpu';       args = '--disable-gpu' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
-$youtubeConfigs = @('base', 'saver', 'saver+low-end', 'saver+low-end+mem-low')
+$youtubeConfigs = @('base', 'saver', 'saver+storage', 'saver+low-end', 'saver+low-end+mem-low')
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $all.name })
@@ -74,8 +76,16 @@ foreach ($s in $scenarios) {
   }
 }
 
+$machine = Get-ChildItem $Out -Recurse -Filter memtest.json | Select-Object -First 1 |
+           ForEach-Object { (Get-Content $_.FullName -Raw | ConvertFrom-Json).machine }
 $rows | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'results.json') -Encoding utf8
-$md = @('| scenario | config | playing | working set MB (median / min) | private WS MB | commit MB | processes | CPU % (1 core) | video |',
+$md = @()
+if ($machine) {
+  $md += "Machine: Windows $($machine.os), $($machine.cpus) CPUs, $($machine.ram_gb) GB RAM, " +
+         "GPU: $($machine.gpus -join ' / '), $($machine.dpi) DPI"
+  $md += ''
+}
+$md += @('| scenario | config | playing | working set MB (median / min) | private WS MB | commit MB | processes | CPU % (1 core) | video |',
         '|---|---|---|---|---|---|---|---|---|')
 foreach ($r in $rows) {
   $md += "| $($r.scenario) | $($r.config) | $($r.playing) | $($r.ws) / $($r.ws_min) | $($r.private_ws) | $($r.commit) | $($r.procs) | $($r.cpu) | $($r.video) |"

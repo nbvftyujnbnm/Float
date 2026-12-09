@@ -501,6 +501,36 @@ double CpuPercent() {
   return wallMs > 0 ? used / 10000.0 / wallMs * 100.0 : -1;
 }
 
+// The machine the numbers come from: OS build, CPUs, RAM, GPU adapters.
+std::wstring MachineJson() {
+  OSVERSIONINFOW os{};
+  os.dwOSVersionInfoSize = sizeof(os);
+  using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+  if (auto f = reinterpret_cast<RtlGetVersionFn>(
+          reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"))))
+    f(&os);
+  SYSTEM_INFO si{};
+  GetNativeSystemInfo(&si);
+  MEMORYSTATUSEX ms{};
+  ms.dwLength = sizeof(ms);
+  GlobalMemoryStatusEx(&ms);
+  std::wstring gpus;
+  DISPLAY_DEVICEW dd{};
+  dd.cb = sizeof(dd);
+  for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &dd, 0); ++i) {
+    std::wstring name = dd.DeviceString;
+    if (!name.empty() && gpus.find(JsonStr(name)) == std::wstring::npos)
+      gpus += (gpus.empty() ? L"" : L", ") + JsonStr(name);
+    dd.cb = sizeof(dd);
+  }
+  wchar_t ram[32];
+  swprintf(ram, 32, L"%.1f", ms.ullTotalPhys / 1073741824.0);
+  return L"{\"os\": \"" + std::to_wstring(os.dwMajorVersion) + L"." + std::to_wstring(os.dwMinorVersion) +
+         L"." + std::to_wstring(os.dwBuildNumber) + L"\", \"cpus\": " +
+         std::to_wstring(si.dwNumberOfProcessors) + L", \"ram_gb\": " + ram + L", \"gpus\": [" + gpus +
+         L"], \"dpi\": " + std::to_wstring(g.dpi) + L"}";
+}
+
 void Finish(const std::wstring& play) {
   KillTimer(g.hwnd, kStepTimer);
   KillTimer(g.hwnd, kWatchdogTimer);
@@ -509,7 +539,8 @@ void Finish(const std::wstring& play) {
   wchar_t cpu[32];
   swprintf(cpu, 32, L"%.1f", CpuPercent());
   std::wstring json =
-      L"{\n  \"runtime\": " + JsonStr(ver.Get()) + L",\n  \"url\": " + JsonStr(g.startUrl) +
+      L"{\n  \"runtime\": " + JsonStr(ver.Get()) + L",\n  \"machine\": " + MachineJson() +
+      L",\n  \"url\": " + JsonStr(g.startUrl) +
       L",\n  \"args\": " + JsonStr(BrowserArguments()) +
       L",\n  \"mem_low\": " + (g.testMemLow ? L"true" : L"false") +
       L",\n  \"playing\": " + (playing ? L"true" : L"false") + L",\n  \"playback\": " + play +
