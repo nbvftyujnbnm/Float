@@ -3,6 +3,7 @@
 #define IDI_APP        1
 #define IDR_FLOAT_JS   101
 #define IDR_HOME_HTML  102
+#define IDR_PLAYER_HTML 104
 #ifdef FLOAT_SELFTEST
 #define IDR_TEST_HTML  103
 #endif
@@ -21,6 +22,7 @@
 #define IDM_CLICKTHROUGH 1014
 #define IDM_FULLSCREEN   1015
 #define IDM_FS_MONITOR   1016
+#define IDM_YT_SWITCH    1017  /* player page <-> watch page */
 #define IDM_SETTINGS     1020
 #define IDM_EXIT         1021
 #define IDM_NONE         1030  /* consumed key, nothing to do */
@@ -30,6 +32,7 @@
 #define IDM_GROW         1034
 #define IDM_SHRINK       1035
 #define IDM_APPLY_ASPECT 1036
+#define IDM_NAV_PENDING  1037
 #define IDM_OPACITY_0    1100  /* +0..7  -> 100%,90%..30% */
 #define IDM_CORNER_0     1120  /* +0..3  -> TL,TR,BL,BR */
 #define IDM_SIZE_0       1130  /* +0..3  -> S,M,L,XL */

@@ -38,6 +38,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testAhead = _wtoi(argv[++i]);
     } else if (a == L"--throttle" && i + 1 < argc) {
       g.testThrottle = _wtoi(argv[++i]);
+    } else if (a == L"--yt-player" && i + 1 < argc) {
+      g.testYouTubePlayer = _wtoi(argv[++i]);
     } else if (a == L"--profile") {
       g.testProfile = true;
     } else if (a == L"--strict") {

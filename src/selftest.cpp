@@ -480,6 +480,39 @@ void Step() {
         const wchar_t* want = L"--b --a --enable-features=Z,Y --disable-features=X,W";
         Record(L"merge_browser_args", m == want, m);
       }
+      {
+        struct { const wchar_t* in; const wchar_t* out; } yt[] = {
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+            {L"https://youtu.be/aqz-KE-bpKQ?t=1m30s", L"https://float.example/watch?v=aqz-KE-bpKQ&t=90"},
+            {L"https://m.youtube.com/shorts/aqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+            {L"https://www.youtube.com/live/aqz-KE-bpKQ?si=x", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&index=2&t=15s",
+             L"https://float.example/watch?v=aqz-KE-bpKQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&t=15"},
+            {L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=RDaqz-KE-bpKQ", L"https://float.example/watch?v=aqz-KE-bpKQ"},
+            {L"https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+             L"https://float.example/watch?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"},
+            {L"https://www.youtube.com/results?search_query=a", L""},
+            {L"https://www.youtube.com/watch?v=short", L""},
+            {L"https://example.com/watch?v=aqz-KE-bpKQ", L""},
+        };
+        bool ok = true;
+        std::wstring d;
+        for (auto& c : yt) {
+          YouTubeRef r;
+          std::wstring got = ParseYouTube(c.in, &r) ? PlayerUrl(r) : L"";
+          if (got != c.out) {
+            ok = false;
+            d += std::wstring(c.in) + L" -> " + got + L"; ";
+          }
+        }
+        YouTubeRef back;
+        if (!ParseYouTube(L"https://float.example/watch?v=aqz-KE-bpKQ&t=90", &back) ||
+            WatchUrl(back) != L"https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=90") {
+          ok = false;
+          d += L"player page -> " + WatchUrl(back);
+        }
+        Record(L"youtube_urls", ok, d);
+      }
       Record(L"shortcut_map", KeyToCommand(VK_F11, false) == IDM_FIT &&
                                   KeyToCommand(VK_F5, false) == IDM_RELOAD &&
                                   KeyToCommand(VK_F11, true) == IDM_NONE,
@@ -498,7 +531,23 @@ void Step() {
              Next(500);
            });
       return;
-    case 15:
+    case 15:  // a YouTube video URL opens Float's player page
+      Navigate(L"https://youtu.be/aqz-KE-bpKQ?t=90");
+      Next(4000);
+      return;
+    case 16:
+      Eval(L"(()=>{const f=document.querySelector('iframe');"
+           L"return {pass:location.href==='https://float.example/watch?v=aqz-KE-bpKQ&t=90'&&!!f&&"
+           L"f.src.startsWith('https://www.youtube.com/embed/aqz-KE-bpKQ?')&&f.src.includes('start=90'),"
+           L"href:location.href,src:f&&f.src,title:document.title}})()",
+           [](const std::wstring& r) {
+             Record(L"youtube_player_page", Passed(r), r);
+             ScreenShot(L"06-youtube-player", nullptr);
+             Preview(L"06-youtube-player");
+             Next(500);
+           });
+      return;
+    case 17:
       Finish();
       return;
   }
@@ -807,9 +856,11 @@ void SelfTestConfig() {
       g.cfg.bufferAhead = 0;
       g.cfg.trimInFit = g.testMemLow;
       g.cfg.throttleInFit = false;
+      g.cfg.youtubePlayer = false;
     }
     if (g.testAhead >= 0) g.cfg.bufferAhead = std::min(g.testAhead, 3600);
     if (g.testThrottle >= 0) g.cfg.throttleInFit = g.testThrottle != 0;
+    if (g.testYouTubePlayer >= 0) g.cfg.youtubePlayer = g.testYouTubePlayer != 0;
     g.cfg.browserArgs = g.testArgs;
   }
 }

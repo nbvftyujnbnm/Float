@@ -180,3 +180,136 @@ std::wstring MergeBrowserArgs(const std::vector<std::wstring>& parts) {
   if (!disabled.empty()) other.push_back(kDisable + Join(disabled, L','));
   return Join(other, L' ');
 }
+
+// ---- YouTube URLs ------------------------------------------------------------
+
+const wchar_t kPlayerOrigin[] = L"https://float.example";
+
+static std::wstring Lower(std::wstring s) {
+  for (auto& c : s) c = (wchar_t)std::towlower(c);
+  return s;
+}
+
+static bool IsVideoId(const std::wstring& s) {
+  if (s.size() != 11) return false;
+  for (wchar_t c : s)
+    if (!(std::iswalnum(c) && c < 128) && c != L'-' && c != L'_') return false;
+  return true;
+}
+
+// Playlists the embedded player can play (not mixes such as RD...).
+static bool IsPlaylistId(const std::wstring& s) {
+  if (s.size() < 4 || s.size() > 64) return false;
+  for (wchar_t c : s)
+    if (!(std::iswalnum(c) && c < 128) && c != L'-' && c != L'_') return false;
+  return StartsWithI(s, L"PL") || StartsWithI(s, L"UU") || StartsWithI(s, L"OLAK") ||
+         StartsWithI(s, L"FL");
+}
+
+// "90", "90s", "1m30s", "1h2m3s" -> seconds.
+static int ParseSeconds(const std::wstring& t) {
+  int total = 0, n = 0;
+  bool digits = false;
+  for (wchar_t c : t) {
+    if (c >= L'0' && c <= L'9') {
+      n = n * 10 + (c - L'0');
+      digits = true;
+      if (n > 1000000) return 0;
+    } else if (c == L'h' || c == L'm' || c == L's') {
+      total += n * (c == L'h' ? 3600 : c == L'm' ? 60 : 1);
+      n = 0;
+      digits = false;
+    } else {
+      return 0;
+    }
+  }
+  return digits ? total + n : total;
+}
+
+static std::wstring QueryValue(const std::wstring& query, const wchar_t* name) {
+  size_t n = wcslen(name);
+  size_t p = 0;
+  while (p < query.size()) {
+    size_t e = query.find(L'&', p);
+    if (e == std::wstring::npos) e = query.size();
+    if (e - p > n && query.compare(p, n, name) == 0 && query[p + n] == L'=')
+      return query.substr(p + n + 1, e - p - n - 1);
+    p = e + 1;
+  }
+  return L"";
+}
+
+bool ParseYouTube(const std::wstring& url, YouTubeRef* ref) {
+  YouTubeRef r;
+  std::wstring u = Trim(url);
+  size_t scheme = u.find(L"://");
+  if (scheme == std::wstring::npos) return false;
+  std::wstring proto = Lower(u.substr(0, scheme));
+  if (proto != L"https" && proto != L"http") return false;
+  size_t hostEnd = u.find_first_of(L"/?#", scheme + 3);
+  std::wstring host = Lower(u.substr(scheme + 3, hostEnd == std::wstring::npos ? std::wstring::npos
+                                                                              : hostEnd - scheme - 3));
+  std::wstring rest = hostEnd == std::wstring::npos ? L"/" : u.substr(hostEnd);
+  size_t hash = rest.find(L'#');
+  if (hash != std::wstring::npos) rest.resize(hash);
+  size_t qm = rest.find(L'?');
+  std::wstring path = qm == std::wstring::npos ? rest : rest.substr(0, qm);
+  std::wstring query = qm == std::wstring::npos ? L"" : rest.substr(qm + 1);
+  if (path.empty()) path = L"/";
+
+  auto segment = [&](const wchar_t* prefix) -> std::wstring {
+    size_t n = wcslen(prefix);
+    if (path.size() <= n || path.compare(0, n, prefix) != 0) return L"";
+    std::wstring s = path.substr(n);
+    size_t slash = s.find(L'/');
+    return slash == std::wstring::npos ? s : s.substr(0, slash);
+  };
+  bool youtube = host == L"youtube.com" || host == L"www.youtube.com" || host == L"m.youtube.com" ||
+                 host == L"youtube-nocookie.com" || host == L"www.youtube-nocookie.com";
+  bool player = (proto + L"://" + host) == kPlayerOrigin;
+  if (host == L"youtu.be") {
+    r.id = segment(L"/");
+  } else if (youtube || player) {
+    if (path == L"/watch") r.id = QueryValue(query, L"v");
+    else if (!(r.id = segment(L"/shorts/")).empty() || !(r.id = segment(L"/live/")).empty() ||
+             !(r.id = segment(L"/embed/")).empty() || !(r.id = segment(L"/v/")).empty()) {
+    } else if (path != L"/playlist") return false;
+  } else {
+    return false;
+  }
+  if (!IsVideoId(r.id)) r.id.clear();
+  std::wstring list = QueryValue(query, L"list");
+  if (IsPlaylistId(list)) r.list = list;
+  std::wstring t = QueryValue(query, L"t");
+  if (t.empty()) t = QueryValue(query, L"start");
+  r.start = ParseSeconds(t);
+  if (r.id.empty() && r.list.empty()) return false;
+  if (ref) *ref = r;
+  return true;
+}
+
+bool IsPlayerUrl(const std::wstring& url) {
+  std::wstring o = kPlayerOrigin;
+  return url.size() > o.size() && _wcsnicmp(url.c_str(), o.c_str(), o.size()) == 0 &&
+         url[o.size()] == L'/';
+}
+
+static std::wstring RefQuery(const YouTubeRef& r, bool first) {
+  std::wstring q;
+  auto add = [&](const wchar_t* k, const std::wstring& v) {
+    q += (q.empty() && first ? L"?" : L"&") + std::wstring(k) + L"=" + v;
+  };
+  if (!r.id.empty()) add(L"v", r.id);
+  if (!r.list.empty()) add(L"list", r.list);
+  if (r.start > 0) add(L"t", std::to_wstring(r.start));
+  return q;
+}
+
+std::wstring PlayerUrl(const YouTubeRef& r) {
+  return std::wstring(kPlayerOrigin) + L"/watch" + RefQuery(r, true);
+}
+
+std::wstring WatchUrl(const YouTubeRef& r) {
+  if (r.id.empty()) return L"https://www.youtube.com/playlist?list=" + r.list;
+  return L"https://www.youtube.com/watch" + RefQuery(r, true);
+}

@@ -32,6 +32,7 @@ struct Config {
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
+  bool youtubePlayer = true;        // YouTube videos in Float's player-only page (player.html)
   std::wstring browserArgs;         // appended to the WebView2 command line
   std::vector<std::pair<std::wstring, std::wstring>> sites;  // name, url
 };
@@ -78,6 +79,7 @@ struct App {
   int testAhead = -1;        // --ahead N: optional BufferAhead override
   bool testProfile = false;  // --profile: CPU profile of the page while sampling
   int testThrottle = -1;     // --throttle 0|1: optional ThrottleInFit override
+  int testYouTubePlayer = -1;  // --yt-player 0|1: optional YouTubePlayer override
   bool testStrict = false;   // --strict: strict tracking prevention in --memtest runs
   std::wstring testArgs;     // --browser-args
 #endif
@@ -130,12 +132,25 @@ void Reload();
 void SetFit(bool on);
 void SetMuted(bool on);
 void RunScript(const wchar_t* js);
+void SwitchYouTubePage();      // player page <-> YouTube watch page for the same video
+void NavigatePending();        // a navigation queued from inside an event handler
 void OnFitShown(bool shown);   // the page fitted (or released) a video
 void UpdateMemoryTarget();     // LOW while minimized or fitted, else NORMAL
 std::wstring HomeHtml();
 std::wstring BrowserArguments();  // the WebView2 command line Float uses
 
 // ---- util.cpp ----
+// A YouTube video or playlist named by a URL.
+struct YouTubeRef {
+  std::wstring id;    // 11 characters, empty for a playlist alone
+  std::wstring list;  // playlist id (PL..., UU..., OLAK..., FL...), may be empty
+  int start = 0;      // seconds
+};
+extern const wchar_t kPlayerOrigin[];  // https://float.example
+bool ParseYouTube(const std::wstring& url, YouTubeRef* ref);  // watch, youtu.be, shorts, live, embed, playlist, player page
+bool IsPlayerUrl(const std::wstring& url);
+std::wstring PlayerUrl(const YouTubeRef& r);
+std::wstring WatchUrl(const YouTubeRef& r);
 std::wstring Trim(const std::wstring& s);
 std::wstring NormalizeInput(const std::wstring& input, const std::wstring& searchUrl);
 std::wstring MakeSearchUrl(const std::wstring& words, const std::wstring& searchUrl);

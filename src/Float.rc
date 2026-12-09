@@ -5,6 +5,7 @@
 IDI_APP       ICON   "Float.ico"
 IDR_FLOAT_JS  RCDATA "float.js"
 IDR_HOME_HTML RCDATA "home.html"
+IDR_PLAYER_HTML RCDATA "player.html"
 #ifdef FLOAT_SELFTEST
 IDR_TEST_HTML RCDATA "selftest.html"
 #endif

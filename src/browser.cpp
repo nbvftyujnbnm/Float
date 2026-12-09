@@ -1,6 +1,7 @@
 // WebView2 setup and events.
 #include "app.h"
 
+#include <shlwapi.h>
 #include <tlhelp32.h>
 
 #include <cwchar>
@@ -156,9 +157,49 @@ unsigned ReadDimension(const wchar_t*& p) {
   return value;
 }
 
+// ---- YouTube: videos play in Float's player page (player.html) ----------------
+// A YouTube video URL is sent to https://float.example/watch?v=ID instead of
+// the watch page, unless the user asked for the watch page of that video (menu,
+// or the player refused the embed). Back / forward keep whatever is in history.
+std::wstring pendingNavigation;  // queued from an event handler
+std::wstring watchPageVideo;     // the video whose watch page the user asked for
+
+bool WantsPlayer(const std::wstring& url, YouTubeRef* ref) {
+  return g.cfg.youtubePlayer && !IsPlayerUrl(url) && ParseYouTube(url, ref) &&
+         (ref->id.empty() ? ref->list : ref->id) != watchPageVideo;
+}
+
+void QueueNavigation(const std::wstring& url) {
+  pendingNavigation = url;
+  PostMessageW(g.hwnd, WM_APP_CMD, IDM_NAV_PENDING, 0);
+}
+
+ComPtr<ICoreWebView2WebResourceResponse> PlayerResponse(const std::wstring& uri) {
+  ComPtr<ICoreWebView2WebResourceResponse> r;
+  if (!g.env) return r;
+  bool page = uri.compare(0, wcslen(kPlayerOrigin) + 7, std::wstring(kPlayerOrigin) + L"/watch?") == 0;
+  std::string body;
+  if (page) {
+    std::wstring html = LoadTextResource(IDR_PLAYER_HTML);
+    int n = WideCharToMultiByte(CP_UTF8, 0, html.c_str(), (int)html.size(), nullptr, 0, nullptr, nullptr);
+    body.resize(n);
+    WideCharToMultiByte(CP_UTF8, 0, html.c_str(), (int)html.size(), &body[0], n, nullptr, nullptr);
+  }
+  IStream* stream = SHCreateMemStream(reinterpret_cast<const BYTE*>(body.data()), (UINT)body.size());
+  g.env->CreateWebResourceResponse(
+      stream, page ? 200 : 404, page ? L"OK" : L"Not Found",
+      L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store", r.Put());
+  if (stream) stream->Release();
+  return r;
+}
+
 // Gesture messages need physical input. Fit messages belong to a request
 // started by Float for the current document.
 void OnWebMessage(const std::wstring& m) {
+  if (m == L"yt:watch") {  // the embedded player refused this video
+    if (IsPlayerUrl(g.url)) SwitchYouTubePage();
+    return;
+  }
   if (m == L"drag" || m == L"grow" || m == L"shrink" || m == L"menu") {
     POINT pt{};
     if (!GetCursorPos(&pt) || GetAncestor(WindowFromPoint(pt), GA_ROOT) != g.hwnd) return;
@@ -271,6 +312,40 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
 
   EventRegistrationToken t;
+  // The player page is served from the exe; nothing for float.example goes out.
+  g.wv->AddWebResourceRequestedFilter((std::wstring(kPlayerOrigin) + L"/*").c_str(),
+                                      COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  g.wv->add_WebResourceRequested(
+      Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+          [](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* a) -> HRESULT {
+            ComPtr<ICoreWebView2WebResourceRequest> req;
+            CoStr uri;
+            if (FAILED(a->get_Request(req.Put())) || !req || FAILED(req->get_Uri(uri.Put()))) return S_OK;
+            auto resp = PlayerResponse(uri.Get());
+            if (resp) a->put_Response(resp.Get());
+            return S_OK;
+          }).Get(), &t);
+
+  g.wv->add_NavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+          [](ICoreWebView2* w, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
+            if (w != g.wv.Get()) return S_OK;
+            CoStr uri;
+            if (FAILED(a->get_Uri(uri.Put()))) return S_OK;
+            std::wstring u = uri.Get();
+            if (IsPlayerUrl(u)) watchPageVideo.clear();
+            if (auto a3 = ComPtr<ICoreWebView2NavigationStartingEventArgs>::Ref(a)
+                              .As<ICoreWebView2NavigationStartingEventArgs3>()) {
+              COREWEBVIEW2_NAVIGATION_KIND kind;
+              if (SUCCEEDED(a3->get_NavigationKind(&kind)) &&
+                  kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD) return S_OK;
+            }
+            YouTubeRef ref;
+            if (!WantsPlayer(u, &ref)) return S_OK;
+            a->put_Cancel(TRUE);
+            QueueNavigation(PlayerUrl(ref));
+            return S_OK;
+          }).Get(), &t);
   g.wv->add_WebMessageReceived(
       Callback<ICoreWebView2WebMessageReceivedEventHandler>(
           [](ICoreWebView2* w, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
@@ -290,8 +365,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             a->get_IsUserInitiated(&user);
             a->put_Handled(TRUE);
             CoStr uri;
-            if (user && SUCCEEDED(a->get_Uri(uri.Put())) && IsWebUrl(uri.Get()))
+            if (user && SUCCEEDED(a->get_Uri(uri.Put())) && IsWebUrl(uri.Get())) {
+              // The player's title or logo: "watch on YouTube" for that video.
+              YouTubeRef ref;
+              if (IsPlayerUrl(g.url) && ParseYouTube(uri.Get(), &ref))
+                watchPageVideo = ref.id.empty() ? ref.list : ref.id;
               g.wv->Navigate(uri.Get());
+            }
             return S_OK;
           }).Get(), &t);
 
@@ -306,11 +386,20 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
 
   g.wv->add_SourceChanged(
       Callback<ICoreWebView2SourceChangedEventHandler>(
-          [](ICoreWebView2* w, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
+          [](ICoreWebView2* w, ICoreWebView2SourceChangedEventArgs* a) -> HRESULT {
             CoStr src;
             w->get_Source(src.Put());
             g.url = src.Get();
             if (IsWebUrl(g.url)) g.cfg.lastUrl = g.url;
+            // YouTube opens videos without loading a new document: replace
+            // that history entry with the player page.
+            BOOL newDocument = TRUE;
+            YouTubeRef ref;
+            if (w == g.wv.Get() && SUCCEEDED(a->get_IsNewDocument(&newDocument)) && !newDocument &&
+                WantsPlayer(g.url, &ref)) {
+              std::wstring js = L"location.replace('" + PlayerUrl(ref) + L"')";
+              RunScript(js.c_str());
+            }
             return S_OK;
           }).Get(), &t);
 
@@ -505,6 +594,24 @@ void Navigate(const std::wstring& input) {
   if (FAILED(g.wv->Navigate(u.c_str()))) {
     // Not a valid URL after all: search for it instead.
     g.wv->Navigate(MakeSearchUrl(Trim(input), g.cfg.searchUrl).c_str());
+  }
+}
+
+void NavigatePending() {
+  if (!g.wv || pendingNavigation.empty()) return;
+  g.wv->Navigate(pendingNavigation.c_str());
+  pendingNavigation.clear();
+}
+
+void SwitchYouTubePage() {
+  YouTubeRef ref;
+  if (!g.wv || !ParseYouTube(g.url, &ref)) return;
+  if (IsPlayerUrl(g.url)) {
+    watchPageVideo = ref.id.empty() ? ref.list : ref.id;
+    g.wv->Navigate(WatchUrl(ref).c_str());
+  } else {
+    watchPageVideo.clear();
+    g.wv->Navigate(PlayerUrl(ref).c_str());
   }
 }
 

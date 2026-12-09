@@ -633,6 +633,8 @@ void ShowMenuAt(POINT pt) {
   add(m, IDM_BACK, L"戻る\tAlt+←", false, canBack);
   add(m, IDM_FORWARD, L"進む\tAlt+→", false, canFwd);
   add(m, IDM_RELOAD, L"再読み込み\tF5");
+  if (ParseYouTube(g.url, nullptr))
+    add(m, IDM_YT_SWITCH, IsPlayerUrl(g.url) ? L"YouTube の視聴ページで開く" : L"プレイヤーだけで開く（軽量）");
   sep(m);
   add(m, IDM_FIT, L"動画フィット\tF11", g.fit);
   add(m, IDM_MUTE, L"ミュート\tCtrl+M", g.muted);
@@ -729,6 +731,8 @@ void OnCommand(UINT id) {
     case IDM_OPENURL: ShowUrlBar(true); return;
     case IDM_PASTEURL: OpenClipboardUrl(); return;
     case IDM_HOME: NavigateHome(); return;
+    case IDM_YT_SWITCH: SwitchYouTubePage(); return;
+    case IDM_NAV_PENDING: NavigatePending(); return;
     case IDM_BACK: GoBack(); return;
     case IDM_FORWARD: GoForward(); return;
     case IDM_RELOAD: Reload(); return;

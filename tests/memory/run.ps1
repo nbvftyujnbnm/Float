@@ -32,7 +32,8 @@ $all = @(
   @{ name = 'default'; defaults = $true },
   @{ name = 'default+ahead0'; defaults = $true; ahead = 0 },
   @{ name = 'default+throttle0'; defaults = $true; throttle = 0 },  # page animation frames not slowed
-  @{ name = 'default+profile'; defaults = $true; profile = $true },  # where the page's main thread spends time
+  @{ name = 'default+profile'; defaults = $true; profile = $true },
+  @{ name = 'default+watchpage'; defaults = $true; ytplayer = 0 },  # YouTube watch page instead of the player page  # where the page's main thread spends time
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -43,9 +44,8 @@ $localConfigs = @('base', 'default')
 $scenarios = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
-  # Player-only pages (embed) were measured once and do not autoplay here:
-  # YouTube embed 93 MB / Niconico embed 84 MB working set (watch pages 181 / 243).
-  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+throttle0') }
+  # default: Float's player page (YouTubePlayer=1); default+watchpage: the watch page.
+  $scenarios += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = @('base', 'default', 'default+watchpage') }
   $scenarios += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
 }
 
@@ -98,6 +98,7 @@ foreach ($s in $scenarios) {
     if ($c.ContainsKey('ahead')) { $line += " --ahead $($c.ahead)" }
     if ($c.ContainsKey('throttle')) { $line += " --throttle $($c.throttle)" }
     if ($c.profile) { $line += ' --profile' }
+    if ($c.ContainsKey('ytplayer')) { $line += " --yt-player $($c.ytplayer)" }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru

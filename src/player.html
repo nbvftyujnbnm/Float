@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<!-- Float's YouTube player page (https://float.example/watch?v=ID[&t=S][&list=L]).
+     Only the embedded player, without the watch page around it: a fraction of
+     the watch page's DOM and script. Served by browser.cpp from this resource;
+     the https origin gives the embed the referrer it requires. -->
+<html lang="ja"><head><meta charset="utf-8"><title>YouTube</title>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#aaa;font:14px system-ui,sans-serif}
+iframe{display:block;border:0;width:100%;height:100%}
+p{position:fixed;inset:auto 0 45% 0;text-align:center;margin:0}
+</style></head><body><script>
+'use strict';
+(() => {
+  const YT = 'https://www.youtube.com';
+  const q = new URLSearchParams(location.search);
+  const id = (q.get('v') || '').match(/^[\w-]{11}$/)?.[0];
+  const list = (q.get('list') || '').match(/^[\w-]{2,64}$/)?.[0];
+  const start = parseInt(q.get('t') || '0', 10) || 0;
+  const say = (text) => { const p = document.createElement('p'); p.textContent = text; document.body.append(p); };
+  // The host turns this into the YouTube watch page of the same video.
+  const watchPage = () => window.chrome?.webview?.postMessage('yt:watch');
+  if (!id && !list) { say('動画が指定されていません'); return; }
+
+  const p = new URLSearchParams({ autoplay: '1', playsinline: '1', enablejsapi: '1', origin: location.origin });
+  if (start > 0) p.set('start', String(start));
+  if (list) p.set('list', list);
+  const f = document.createElement('iframe');
+  f.src = `${YT}/embed/${id || 'videoseries'}?${p}`;
+  f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+  f.allowFullscreen = true;
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  document.body.append(f);
+
+  // IFrame API messages (the same protocol as youtube.com/iframe_api, without loading it).
+  const listen = () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT);
+  f.addEventListener('load', () => { listen(); setTimeout(listen, 1000); });
+  window.addEventListener('message', (e) => {
+    if (e.origin !== YT || e.source !== f.contentWindow) return;
+    let d;
+    try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    if (!d) return;
+    if (d.event === 'onError') {
+      // 101 / 150: embedding not allowed, 152/153: player refused the embed context.
+      if ([101, 150, 152, 153].includes(Number(d.info))) watchPage();
+      else say(`再生できません（エラー ${d.info}）`);
+    }
+    const title = d.info?.videoData?.title;
+    if (title && document.title !== title) document.title = title;
+  });
+})();
+</script></body></html>
