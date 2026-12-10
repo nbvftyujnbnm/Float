@@ -374,6 +374,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_UPDATE:
       UpdateOnResult(lp);
       return 0;
+    case WM_APP_VRFRAME:
+      VrFrame();
+      return 0;
     case WM_APP_HOTKEYFAIL:
       MessageBoxW(hwnd,
                   L"ショートカット Ctrl+Alt+F を登録できませんでした（他のアプリが使用中です）。\n"

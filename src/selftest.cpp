@@ -702,6 +702,8 @@ void Step() {
       Record(L"vr_capture", r.find(L"\"frames\":0,") == std::wstring::npos, r, false);
       // SteamVR blends the overlay by the texture's alpha: the page must come out opaque.
       Record(L"vr_capture_opaque", r.find(L"\"center\":\"ff") != std::wstring::npos, r, false);
+      // Frames by FrameArrived (the timer slow), not by polling.
+      Record(L"vr_capture_events", r.find(L"\"signals\":0,") == std::wstring::npos, r, false);
       // VrOverlay=1 at start: VR on without starting SteamVR (CI has none: it waits), then off.
       VrWait();
       bool wanted = VrWanted(), shown = VrActive();
@@ -941,7 +943,7 @@ void Step() {
            [](const std::wstring&) { Next(300); });
       return;
     }
-    case 53:  // V-3f: the system's Japanese IME (informational: CI has no Japanese IME installed)
+    case 53:  // V-3f: the system's Japanese IME (informational: a machine may not have Japanese)
       VrTestKanjiStart(L"ねこ");
       Next(3000);
       return;

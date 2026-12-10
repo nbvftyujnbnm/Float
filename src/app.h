@@ -129,6 +129,7 @@ enum : UINT {
   WM_APP_REINIT,            // recreate WebView2 after the browser process died
   WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
   WM_APP_UPDATE,            // lParam = the update check's result (update.cpp)
+  WM_APP_VRFRAME,           // a new frame of the window for SteamVR (vr.cpp, posted by FrameArrived)
 };
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
@@ -153,6 +154,7 @@ bool VrActive();
 bool VrWanted();  // active, or waiting for SteamVR to start
 void VrWait();    // VR on without starting SteamVR: shown once it runs
 bool VrTimer(UINT id);  // true if it was the VR timer
+void VrFrame();         // WM_APP_VRFRAME
 bool VrCaptureTestStart(std::wstring* error);
 
 // update.cpp: once per start, is there a newer release?

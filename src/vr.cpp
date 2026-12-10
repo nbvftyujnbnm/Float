@@ -100,6 +100,11 @@ struct IFramePool : IInspectable {
   virtual HRESULT STDMETHODCALLTYPE CreateCaptureSession(IInspectable* item, ICaptureSession** result) = 0;
   virtual HRESULT STDMETHODCALLTYPE get_DispatcherQueue(IInspectable** value) = 0;
 };
+// TypedEventHandler<Direct3D11CaptureFramePool, IInspectable>: the IID WinRT
+// derives for it (pinterface signature, UUID v5), and IAgileObject: callable
+// from any thread, as the free-threaded pool calls it.
+const IID kIID_FrameArrivedHandler = {0x51a947f7, 0x79cf, 0x5a3e, {0xa3, 0xa5, 0x12, 0x89, 0xcf, 0xa6, 0xdf, 0xe8}};
+const IID kIID_AgileObject = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 struct IFramePoolStatics2 : IInspectable {
   virtual HRESULT STDMETHODCALLTYPE CreateFreeThreaded(IInspectable* device, int32_t format, int32_t buffers,
                                                        SizeInt32 size, IFramePool** result) = 0;
@@ -149,6 +154,43 @@ std::wstring Hr(const wchar_t* what, HRESULT hr) {
 }
 
 // ---- V-1: the window as a texture -------------------------------------------
+
+// The pool's FrameArrived, on the pool's own thread: one message to the window
+// (WM_APP_VRFRAME), not one per frame. The window takes all there are, then
+// Taken() lets the next frame post again.
+class FrameSignal final : public IUnknown {
+ public:
+  FrameSignal(HWND hwnd, UINT msg) : hwnd_(hwnd), msg_(msg) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+    if (!out) return E_POINTER;
+    if (iid == __uuidof(IUnknown) || iid == kIID_FrameArrivedHandler || iid == kIID_AgileObject) {
+      *out = static_cast<IUnknown*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs_); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    LONG n = InterlockedDecrement(&refs_);
+    if (!n) delete this;
+    return (ULONG)n;
+  }
+  // The delegate's Invoke(sender, args): the slot after IUnknown's.
+  virtual HRESULT STDMETHODCALLTYPE Invoke(IFramePool*, IInspectable*) {
+    if (!InterlockedExchange(&posted_, 1) && !PostMessageW(hwnd_, msg_, 0, 0)) InterlockedExchange(&posted_, 0);
+    return S_OK;
+  }
+  void Taken() { InterlockedExchange(&posted_, 0); }
+
+ private:
+  HWND hwnd_;
+  UINT msg_;
+  LONG refs_ = 1;
+  LONG posted_ = 0;
+};
+
 class WindowCapture {
  public:
   ~WindowCapture() { Stop(); }
@@ -203,6 +245,9 @@ class WindowCapture {
     Release(statics);
     if (SUCCEEDED(hr)) hr = pool_->CreateCaptureSession(item_, &session_);
     if (FAILED(hr)) return Fail(error, Hr(L"取り込みを始められません", hr));
+    // Told of each frame (else polled: the timer stays fast).
+    signal_ = new FrameSignal(hwnd, WM_APP_VRFRAME);
+    signaled_ = SUCCEEDED(pool_->add_FrameArrived(signal_, &token_));
     ICaptureSession2* s2 = nullptr;  // Windows 10 2004+: no mouse cursor in the picture
     if (SUCCEEDED(session_->QueryInterface(kIID_CaptureSession2, reinterpret_cast<void**>(&s2)))) {
       s2->put_IsCursorCaptureEnabled(false);
@@ -220,6 +265,10 @@ class WindowCapture {
 
   void Stop() {
     Drop(kept_);
+    if (pool_ && signaled_) pool_->remove_FrameArrived(token_);
+    signaled_ = false;
+    Release(signal_);
+    signals_ = 0;
     Close(session_);
     Release(session_);
     Close(pool_);
@@ -238,14 +287,7 @@ class WindowCapture {
   // the next call that copies if none newer comes by then (one of the pool's
   // two buffers; the other takes the next frame). A new size is copied anyway.
   ID3D11Texture2D* Next(bool copy = true) {
-    if (!pool_) return nullptr;
-    ICaptureFrame* newer = nullptr;
-    while (SUCCEEDED(pool_->TryGetNextFrame(&newer)) && newer) {  // skip to the newest
-      Drop(kept_);
-      kept_ = newer;
-      newer = nullptr;
-    }
-    if (!kept_) return nullptr;
+    if (!Pending()) return nullptr;
     SizeInt32 content{};
     kept_->get_ContentSize(&content);
     bool resized = content.Width > 0 && content.Height > 0 &&
@@ -284,6 +326,27 @@ class WindowCapture {
     }
     return result;
   }
+
+  // A frame not copied yet: a new one (taken from the pool, the newest), or the kept one.
+  bool Pending() {
+    if (!pool_) return false;
+    ICaptureFrame* newer = nullptr;
+    while (SUCCEEDED(pool_->TryGetNextFrame(&newer)) && newer) {  // skip to the newest
+      Drop(kept_);
+      kept_ = newer;
+      newer = nullptr;
+    }
+    return kept_ != nullptr;
+  }
+
+  // FrameArrived's message came: the next frame may post again.
+  void Taken() {
+    if (!signal_) return;
+    signal_->Taken();
+    ++signals_;
+  }
+  bool Signaled() const { return signaled_; }  // frames come by FrameArrived (else: poll)
+  unsigned Signals() const { return signals_; }
 
   // One pixel of the last frame, read back to the CPU (self-test only): 0xAARRGGBB, or 0.
   DWORD Pixel(UINT x, UINT y) {
@@ -353,6 +416,10 @@ class WindowCapture {
   IFramePool* pool_ = nullptr;
   ICaptureSession* session_ = nullptr;
   ICaptureFrame* kept_ = nullptr;  // V-4: the newest frame, not copied yet
+  FrameSignal* signal_ = nullptr;
+  EventRegistrationToken token_{};
+  bool signaled_ = false;
+  unsigned signals_ = 0;           // FrameArrived's messages taken
   ID3D11Texture2D* texture_ = nullptr;
   UINT texW_ = 0, texH_ = 0;
   SizeInt32 size_{};
@@ -425,6 +492,8 @@ const wchar_t* const kHandNames[3] = {L"左手へ", L"右手へ", L"空間へ"};
 // What SteamVR's keyboard is open for (its user value).
 enum : uint64_t { kKeyNone, kKeyNavigate, kKeyEdit };
 
+using Poses = vr::TrackedDevicePose_t[vr::k_unMaxTrackedDeviceCount];
+
 struct Vr {
   HMODULE client = nullptr;
   IVRClientCore* core = nullptr;
@@ -493,11 +562,20 @@ struct Vr {
   std::vector<std::wstring> cands;  // on the bar until one is picked (the first is in the field)
   ULONGLONG candsUntil = 0;
   int candsLook = 0;           // changes with the candidates (the bar's look)
+  // Lightness: the timer's pace (fast while the laser or the dashboard is on
+  // Float), and the poses, asked once a tick.
+  UINT tickMs = 0;
+  unsigned tick = 0, posesAt = ~0u;
+  Poses poses{};
 } g_vr;
 
 const UINT kVrTimer = 10;
 const UINT kVrWatchTimer = 11;  // while VR is on: is SteamVR there, gone, restarted?
 const UINT kVrWatchMs = 3000;
+// kVrTimer: ~90 Hz while the laser or the dashboard is on Float (its pointer, its
+// events), ~20 Hz otherwise (pointing at it, the wrist turned up: noticed within
+// 50 ms). The window's frames come by FrameArrived, not by the timer.
+const UINT kFastMs = 11, kSlowMs = 50;
 
 // SteamVR's server process: false if the process list could not be read.
 bool FindSteamVr(DWORD* pid) {
@@ -1096,11 +1174,14 @@ bool TipOf(vr::TrackedDeviceIndex_t dev, vrpose::Pose* out) {
   return true;
 }
 
-using Poses = vr::TrackedDevicePose_t[vr::k_unMaxTrackedDeviceCount];
-
-// All tracked devices now, in standing space.
-void AllPoses(Poses& poses) {
-  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
+// All tracked devices now, in standing space: asked once a tick (or a frame).
+const Poses& AllPoses() {
+  if (g_vr.posesAt != g_vr.tick) {
+    g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, g_vr.poses,
+                                                 vr::k_unMaxTrackedDeviceCount);
+    g_vr.posesAt = g_vr.tick;
+  }
+  return g_vr.poses;
 }
 
 bool PoseOf(const Poses& poses, vr::TrackedDeviceIndex_t d, vrpose::Pose* p) {
@@ -1130,8 +1211,7 @@ bool WindowNow(const Poses& poses, vrpose::Pose* win, float* w, float* h) {
 // A controller points at the window (or at its handle, while that is out): the
 // ray from its tip meets it within margin metres. Not the hand the window is on.
 bool PointedAt(float margin) {
-  Poses poses;
-  AllPoses(poses);
+  const Poses& poses = AllPoses();
   auto at = [&](vr::TrackedDeviceIndex_t d, vrpose::Pose* p) { return PoseOf(poses, d, p); };
   vrpose::Pose win;
   float w, h;
@@ -1179,8 +1259,7 @@ bool InSight() {
     }
     g_vr.viewCone = cone;
   }
-  Poses poses;
-  AllPoses(poses);
+  const Poses& poses = AllPoses();
   vrpose::Pose head, win;
   float w, h;
   if (!PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) || !WindowNow(poses, &win, &w, &h)) return true;
@@ -1197,8 +1276,7 @@ void GlanceHand() {
   bool on = true;
   if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid && g.cfg.vrGlance && !g_vr.dashOpen) {
     ULONGLONG now = GetTickCount64();
-    Poses poses;
-    AllPoses(poses);
+    const Poses& poses = AllPoses();
     vrpose::Pose head, hand;
     if (!PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) || !PoseOf(poses, g_vr.onHand, &hand)) {
       on = !g_vr.hidden;  // not tracked for a moment: as it is
@@ -1607,9 +1685,17 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
   }
 }
 
+// The timer at this pace (kVrTimer: started, or its interval changed).
+void Pace(UINT ms) {
+  if (ms == g_vr.tickMs || !g.hwnd) return;
+  g_vr.tickMs = ms;
+  SetTimer(g.hwnd, kVrTimer, ms, nullptr);
+}
+
 // Off SteamVR: the overlays, the DLL and the capture go. Whether VR is wanted is left as it is.
 void Disconnect() {
   if (g.hwnd) KillTimer(g.hwnd, kVrTimer);
+  g_vr.tickMs = 0;
   UnloadRuntime();
   g_vr.capture.Stop();
   g_vr.captureOnly = false;
@@ -1660,7 +1746,7 @@ bool Connect(std::wstring* error) {
   } else {
     g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
   }
-  SetTimer(g.hwnd, kVrTimer, 11, nullptr);  // ~90 Hz poll; a texture only for new window frames
+  Pace(kFastMs);  // VrTimer slows it down when nothing is on Float
   FindSteamVr(&g_vr.serverPid);
   return true;
 }
@@ -1749,12 +1835,15 @@ static vr::VRTextureBounds_t ContentBounds(SIZE tex) {
   return b;
 }
 
+static void FrameStep();
+
 bool VrTimer(UINT id) {
   if (id == kVrWatchTimer) {
     Watch();
     return true;
   }
   if (id != kVrTimer) return false;
+  ++g_vr.tick;
   if (g_vr.system) {
     vr::VREvent_t e;
     while (g_vr.system && g_vr.system->PollNextEvent(&e, sizeof(e))) {
@@ -1795,7 +1884,26 @@ bool VrTimer(UINT id) {
   GlanceHand();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
-  // V-4: nobody sees it (out of the headset's sight, the tab closed): no copy, no texture to SteamVR.
+  FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
+  // The pace: fast while the laser, the dashboard, the keyboard or a hold is on Float.
+  ULONGLONG now = GetTickCount64();
+  bool busy = !g_vr.capture.Signaled() || g_vr.dashOpen || g_vr.laser || g_vr.pressed || g_vr.keyboardUp ||
+              g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
+  Pace(busy ? kFastMs : kSlowMs);
+  return true;
+}
+
+// FrameArrived's message (WM_APP_VRFRAME): the window's new frame to SteamVR.
+void VrFrame() {
+  g_vr.capture.Taken();
+  ++g_vr.tick;  // poses of now, not of the last tick
+  FrameStep();
+}
+
+// A new frame of the window, if there is one. V-4: nobody sees it (out of the
+// headset's sight, the tab closed): no copy, no texture to SteamVR; it is kept.
+static void FrameStep() {
+  if (!g_vr.capture.Pending()) return;
   if (ID3D11Texture2D* tex = g_vr.capture.Next(g_vr.dashShown || InSight())) {
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
@@ -1813,7 +1921,6 @@ bool VrTimer(UINT id) {
     }
     if (g_vr.dashShown) ShowDash();  // the tab: only while it is open
   }
-  return true;
 }
 
 // Self-test: the capture alone (CI has no SteamVR).
@@ -1821,7 +1928,7 @@ bool VrCaptureTestStart(std::wstring* error) {
   VrStop();
   if (!g_vr.capture.Start(g.hwnd, -1, error)) return false;
   g_vr.captureOnly = true;
-  SetTimer(g.hwnd, kVrTimer, 11, nullptr);
+  Pace(g_vr.capture.Signaled() ? kSlowMs : kFastMs);
   return true;
 }
 
@@ -1872,8 +1979,10 @@ std::wstring VrCaptureTestResult() {
   RECT c = WebViewRect();
   DWORD px = g_vr.capture.Pixel((UINT)(c.left + c.right) / 2, (UINT)(c.top + c.bottom) / 2);
   wchar_t b[256];
-  wsprintfW(b, L"{\"frames\":%u,\"texture\":[%ld,%ld],\"window\":[%ld,%ld],\"center\":\"%08lx\"}",
-            g_vr.capture.Frames(), s.cx, s.cy, r.right - r.left, r.bottom - r.top, (unsigned long)px);
+  // signals: FrameArrived's messages (0 with frames: polled, the timer fast).
+  wsprintfW(b, L"{\"frames\":%u,\"signals\":%u,\"texture\":[%ld,%ld],\"window\":[%ld,%ld],\"center\":\"%08lx\"}",
+            g_vr.capture.Frames(), g_vr.capture.Signals(), s.cx, s.cy, r.right - r.left, r.bottom - r.top,
+            (unsigned long)px);
   return b;
 }
 
@@ -1889,6 +1998,7 @@ bool VrStart(std::wstring* error) {
 void VrStop() {}
 void VrRecenter() {}
 bool VrTimer(UINT) { return false; }
+void VrFrame() {}
 bool VrCaptureTestStart(std::wstring* error) {
   if (error) *error = L"no VR in this build";
   return false;
