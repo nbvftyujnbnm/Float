@@ -1775,12 +1775,23 @@ bool OnScreen() {
 }
 
 bool ToolWindow() { return (GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0; }
+HWND g_owner = nullptr;  // a window to own FloatVR's (Alt+Tab leaves owned windows out)
+long g_plain = 0, g_owned = 0, g_tool = 0;  // frames in a second: as it is, owned, a tool window
+
+// The page changing every frame (or not).
+void Animate(bool on, std::function<void()> then) {
+  Eval(on ? L"(()=>{window.__stop=0;let n=0;const f=()=>{document.body.style.background=n++%2?'#00c800':'#00c400';"
+            L"if(!window.__stop)requestAnimationFrame(f)};requestAnimationFrame(f);return 1})()"
+          : L"(()=>{window.__stop=1;return 1})()",
+       [then](const std::wstring&) { then(); });
+}
 
 std::wstring Where() {
   RECT r{};
   GetWindowRect(g.hwnd, &r);
   return L"at " + std::to_wstring(r.left) + L"," + std::to_wstring(r.top) + (OnScreen() ? L" on a screen" : L" off the screens") +
-         (ToolWindow() ? L", out of the taskbar" : L"") + (WindowParked() ? L", parked" : L"");
+         (WindowOffTaskbar() ? L", out of the taskbar" : L"") + (ToolWindow() ? L", tool window" : L"") +
+         (WindowParked() ? L", parked" : L"");
 }
 
 long Frames(const std::wstring& r) {
@@ -1848,22 +1859,25 @@ void Step() {
         wsprintfW(b, L"0x%08lX", (unsigned long)e);
         return std::wstring(b);
       };
+      // Windows lets the class of another process be set, not read (STATUS_ACCESS_DENIED): set
+      // again then, as FloatVR did. FloatVR's own can be read.
       std::wstring why;
-      if (theirs < 0) {  // why: set again, and read
-        bool set = GpuSetPriority(gpu, kGpuBelowNormal, &setError);
+      bool set = theirs == kGpuBelowNormal;
+      if (theirs < 0) {
+        set = GpuSetPriority(gpu, kGpuBelowNormal, &setError);
         why = L" (read: error " + hex(readError) + L", set: " + (set ? L"ok" : L"error " + hex(setError)) + L")";
       }
-      Record(L"vr_edition_gpu_yield", theirs == kGpuBelowNormal && ours == kGpuBelowNormal,
-             L"GPU process " + std::to_wstring(gpu) + L": class " + std::to_wstring(theirs) + why + L" | FloatVR: class " +
-                 std::to_wstring(ours) + L" (1 below normal, 2 normal)",
-             false);
+      Record(L"vr_edition_gpu_yield", set && VrGpuYielded() && ours == kGpuBelowNormal,
+             L"GPU process " + std::to_wstring(gpu) + L": class " + std::to_wstring(theirs) + why +
+                 (VrGpuYielded() ? L", lowered by FloatVR" : L", not lowered by FloatVR") + L" | FloatVR: class " +
+                 std::to_wstring(ours) + L" (1 below normal, 2 normal)");
       Eval(L"(()=>{document.body.style.background='#00c800';return 1})()", [](const std::wstring&) { Next(1500); });
       return;
     }
     case 3: {
       std::wstring after = VrCaptureTestResult();
       bool green = after.find(L"\"center\":\"ff00c800\"") != std::wstring::npos;
-      Record(L"vr_edition_parked", WindowParked() && !OnScreen() && ToolWindow() && IsWindowVisible(g.hwnd) &&
+      Record(L"vr_edition_parked", WindowParked() && !OnScreen() && WindowOffTaskbar() && IsWindowVisible(g.hwnd) &&
                                        Frames(after) > Frames(g_before) && green,
              Where() + L" | before " + g_before + L" | green " + after);
       // G-2: VR asks for half of the page's pixels (CI has no headset to work it out from).
@@ -1895,13 +1909,11 @@ void Step() {
     }
     case 5: {
       // G-4: a page that changes every frame; at most VrMaxFps pictures a second go to SteamVR.
-      Eval(L"(()=>{let n=0;const f=()=>{document.body.style.background=n++%2?'#00c800':'#00c400';"
-           L"if(!window.__stop)requestAnimationFrame(f)};requestAnimationFrame(f);return 1})()",
-           [](const std::wstring&) {
-             g_before = VrCaptureTestResult();
-             g_rateAt = GetTickCount64();
-             Next(2000);
-           });
+      Animate(true, [] {
+        g_before = VrCaptureTestResult();
+        g_rateAt = GetTickCount64();
+        Next(2000);
+      });
       return;
     }
     case 6: {
@@ -1911,7 +1923,7 @@ void Step() {
       Record(L"vr_edition_max_fps", rate >= 1 && rate <= g.cfg.vrMaxFps + 3,
              std::to_wstring((int)(rate + 0.5)) + L" pictures a second for SteamVR (VrMaxFps " +
                  std::to_wstring(g.cfg.vrMaxFps) + L"), over " + std::to_wstring(s).substr(0, 4) + L" s");
-      Eval(L"(()=>{window.__stop=1;return 1})()", [](const std::wstring&) {
+      Animate(false, [] {
         OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
         Next(800);
       });
@@ -1924,17 +1936,70 @@ void Step() {
       };
       RECT r{};
       GetWindowRect(g.hwnd, &r);
-      bool desk = !WindowParked() && OnScreen() && !ToolWindow() && same(r) && WindowPicture() == 1.0;
+      bool desk = !WindowParked() && OnScreen() && !WindowOffTaskbar() && same(r) && WindowPicture() == 1.0;
       std::wstring there = Where();
       OnCommand(IDM_DESKTOP);  // and off the screens again, at half of the pixels again
-      bool again = WindowParked() && !OnScreen() && ToolWindow() && WindowPicture() == 0.5;
+      bool again = WindowParked() && !OnScreen() && WindowOffTaskbar() && WindowPicture() == 0.5;
       std::wstring away = Where();
       VrStop();  // out of VR: back on the desktop
       GetWindowRect(g.hwnd, &r);
-      bool back = !WindowParked() && OnScreen() && !ToolWindow() && same(r) && WindowPicture() == 1.0;
+      bool back = !WindowParked() && OnScreen() && !WindowOffTaskbar() && same(r) && WindowPicture() == 1.0;
       Record(L"vr_edition_desktop", desk && again && back,
              L"desktop " + there + L" | again " + away + L" | VR off " + Where());
-      Finish();
+      // What keeps the capture's frames coming, off the screens (informational):
+      // owned by another window (out of Alt+Tab), a tool window.
+      std::wstring err;
+      if (!VrCaptureTestStart(&err)) {
+        Finish();
+        return;
+      }
+      Animate(true, [] {
+        g_before = VrCaptureTestResult();
+        Next(1000);
+      });
+      return;
+    }
+    case 8: {
+      std::wstring now = VrCaptureTestResult();
+      g_plain = Frames(now) - Frames(g_before);
+      g_before = now;
+      g_owner = CreateWindowExW(0, L"STATIC", nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g.inst, nullptr);
+      SetWindowLongPtrW(g.hwnd, GWLP_HWNDPARENT, (LONG_PTR)g_owner);
+      Next(1000);
+      return;
+    }
+    case 9: {
+      std::wstring now = VrCaptureTestResult();
+      g_owned = Frames(now) - Frames(g_before);
+      g_before = now;
+      SetWindowLongPtrW(g.hwnd, GWLP_HWNDPARENT, 0);
+      DestroyWindow(g_owner);
+      SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
+      Next(1000);
+      return;
+    }
+    case 10: {
+      std::wstring now = VrCaptureTestResult();
+      g_tool = Frames(now) - Frames(g_before);
+      g_before = now;
+      SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_TOOLWINDOW);
+      Next(1000);
+      return;
+    }
+    case 11: {
+      long again = Frames(VrCaptureTestResult()) - Frames(g_before);
+      Record(L"vr_edition_owned_capture", g_owned > 0,
+             L"frames in a second off the screens: " + std::to_wstring(g_plain) + L" as it is, " +
+                 std::to_wstring(g_owned) + L" owned by another window",
+             false);
+      Record(L"vr_edition_toolwindow_capture", g_tool > 0,
+             L"frames in a second: " + std::to_wstring(g_tool) + L" as a tool window, " + std::to_wstring(again) +
+                 L" after it was not one again",
+             false);
+      Animate(false, [] {
+        VrStop();
+        Finish();
+      });
       return;
     }
   }

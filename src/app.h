@@ -172,6 +172,7 @@ bool WindowCreate(int nCmdShow);
 // screens while it is (unless the tray's "on the desktop too"), back when not.
 void WindowVrChanged();
 bool WindowParked();  // FloatVR: the desktop window is off the screens
+bool WindowOffTaskbar();  // ... and its taskbar button is taken away
 // G-2, FloatVR off the screens: the page drawn at this share (0.1..1) of its
 // pixels on the desktop, its CSS size the same. 1 on the desktop.
 void WindowSetPicture(double k);
@@ -218,6 +219,7 @@ bool VrCaptureTestStart(std::wstring* error);
 // GPU use of Float's processes; a JSON file next to Float.ini and a card in VR.
 bool VrBenchStart(std::wstring* error);
 bool VrBenching();
+bool VrGpuYielded();  // G-3: Chromium's GPU process now is below normal (set by FloatVR; Windows does not let it be read)
 
 // update.cpp: once per start, is there a newer release?
 void UpdateCheckStart(DWORD delayMs);

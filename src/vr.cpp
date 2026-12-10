@@ -1545,14 +1545,14 @@ std::wstring BenchWrite() {
   SIZE tex = g_vr.capture.TextureSize();
   wchar_t head[1024];
   std::swprintf(head, 1024,
-                L"{\n  \"float\": \"%hs\",\n  \"exe\": \"%ls\",\n  \"window\": \"%ls\",\n  \"gpuPriority\": %d,\n"
+                L"{\n  \"float\": \"%hs\",\n  \"exe\": \"%ls\",\n  \"window\": \"%ls\",\n  \"gpuYielded\": %ls,\n"
                 L"  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
                 L"  \"renderTarget\": [%u, %u],\n  \"page\": [%ld, %ld],\n  \"texture\": [%ld, %ld],\n"
                 L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"maxFps\": %d,\n"
                 L"  \"pixelDensity\": %d,\n  \"pictureScale\": %.3f,\n"
                 L"  \"picturesPerSecond\": %.1f,\n  \"gpuCounters\": %ls,\n"
                 L"  \"frameTimings\": %ls,\n",
-                FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main", GpuPriority(BrowserGpuProcess()),
+                FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main", VrGpuYielded() ? L"true" : L"false",
                 JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
                 (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
                 g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0, kVrEdition ? g.cfg.vrPixelDensity : 0,
@@ -2197,6 +2197,7 @@ bool VrNotify(ICoreWebView2Notification* n, const std::wstring& title, const std
 bool VrWanted() { return g_vr.wanted || VrActive(); }
 
 bool VrBenching() { return g_vr.benchAt != 0; }
+bool VrGpuYielded() { DWORD p = BrowserGpuProcess(); return p && p == g_vr.yieldedGpu; }
 
 bool VrBenchStart(std::wstring* error) {
   if (!g_vr.overlay) return *error = L"VR に表示していません", false;
@@ -2487,6 +2488,7 @@ bool VrActive() { return false; }
 bool VrWanted() { return false; }
 bool VrNotify(ICoreWebView2Notification*, const std::wstring&, const std::wstring&) { return false; }
 bool VrBenching() { return false; }
+bool VrGpuYielded() { return false; }
 bool VrBenchStart(std::wstring* error) {
   *error = L"この版は VR に対応していません";
   return false;

@@ -39,6 +39,7 @@ bool g_onDesk = false;    // the tray's "on the desktop too" while in VR
 bool g_closing = false;   // VR stopped by the window's end: left where it is
 POINT g_deskAt{};         // where it was on the desktop
 bool g_tray = false;      // the tray icon is there
+bool g_offTaskbar = false;  // its taskbar button taken away
 // G-2: off the screens, the page is drawn at this share of its pixels on the
 // desktop (what VR can show), its layout as on the desktop.
 double g_picture = 1.0;      // now (1 on the desktop)
@@ -155,18 +156,16 @@ POINT ParkAt() {
                GetSystemMetrics(SM_YVIRTUALSCREEN)};
 }
 
-// Out of the taskbar and Alt+Tab, or back. The window stays shown (hidden,
-// even for a moment, Windows.Graphics.Capture sends no more frames of it): the
-// style keeps it out of Alt+Tab, and the taskbar is told about its button.
-void SetToolWindow(bool on) {
-  LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
-  LONG_PTR nex = on ? (ex | WS_EX_TOOLWINDOW) : (ex & ~(LONG_PTR)WS_EX_TOOLWINDOW);
-  if (nex != ex) SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, nex);
+// Out of the taskbar, or back: the taskbar is told about its button. The
+// window keeps its styles and stays shown: hidden, even for a moment, or with
+// WS_EX_TOOLWINDOW, Windows.Graphics.Capture got no frames of it (CI).
+void SetTaskbarButton(bool on) {
   ComPtr<ITaskbarList> bar;
-  if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList),
-                                 reinterpret_cast<void**>(bar.Put()))) &&
-      SUCCEEDED(bar->HrInit()))
-    on ? bar->DeleteTab(g.hwnd) : bar->AddTab(g.hwnd);
+  HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList),
+                                reinterpret_cast<void**>(bar.Put()));
+  if (SUCCEEDED(hr)) hr = bar->HrInit();
+  if (SUCCEEDED(hr)) hr = on ? bar->AddTab(g.hwnd) : bar->DeleteTab(g.hwnd);
+  g_offTaskbar = !on && SUCCEEDED(hr);
 }
 
 // The page's size as on the desktop (physical pixels): kept while drawn at a
@@ -207,12 +206,12 @@ void Park(bool off, bool activate) {
     g_parked = true;
     POINT p = ParkAt();
     SetWindowPos(g.hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    SetToolWindow(true);
+    SetTaskbarButton(false);
     ApplyPicture();
     if (!IsWindowVisible(g.hwnd)) ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
     return;
   }
-  SetToolWindow(false);
+  SetTaskbarButton(true);
   g_parked = false;
   ApplyPicture();  // all of its pixels again
   RECT r;
@@ -693,6 +692,7 @@ void WindowVrChanged() {
 }
 
 bool WindowParked() { return g_parked; }
+bool WindowOffTaskbar() { return g_offTaskbar; }
 
 void WindowSetPicture(double k) {
   g_wantPicture = std::min(1.0, std::max(0.1, k));
