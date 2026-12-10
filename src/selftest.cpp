@@ -25,6 +25,7 @@ bool g_failNextLightHome = false;
 bool g_lightHome404 = false;
 float g_vrDpr = 1;           // the VR test page's devicePixelRatio
 std::wstring g_vrKeyboard;   // what SteamVR's keyboard was asked for
+std::wstring g_vrSeen, g_vrAway;  // V-4: the capture before and while out of sight
 std::wstring g_swPage, g_swBefore, g_swCleared, g_swAfter;  // YouTube's service worker registrations
 int g_swReloads = 0;         // light-page reloads after a 404, before the navigation under test
 // The service worker registrations of the page's origin, into window.__swr (read in the next step).
@@ -899,7 +900,48 @@ void Step() {
       Next(500);
       return;
     }
-    case 49:
+    case 49: {  // V-4: out of the headset's sight the capture keeps its newest frame, uncopied
+      std::wstring err;
+      if (!VrCaptureTestStart(&err)) {
+        Record(L"vr_out_of_sight", false, err.empty() ? L"not built with FLOAT_VR" : err, false);
+        g_step = 52;
+        Next(100);
+        return;
+      }
+      Next(1500);  // the first frame, copied
+      return;
+    }
+    case 50:
+      g_vrSeen = VrCaptureTestResult();
+      VrTestAway(true);
+      // The page turns red while nobody looks.
+      Eval(L"(()=>{const d=document.createElement('div');d.id='__vrRed';"
+           L"d.style.cssText='position:fixed;inset:0;background:#f00;z-index:2147483647';"
+           L"document.documentElement.appendChild(d);return 1})()",
+           [](const std::wstring&) { Next(1500); });
+      return;
+    case 51:
+      g_vrAway = VrCaptureTestResult();
+      VrTestAway(false);
+      Next(400);
+      return;
+    case 52: {
+      std::wstring back = VrCaptureTestResult();
+      VrStop();
+      auto frames = [](const std::wstring& r) {
+        size_t i = r.find(L"\"frames\":");
+        return i == std::wstring::npos ? -1L : (long)wcstoul(r.c_str() + i + 9, nullptr, 10);
+      };
+      auto red = [](const std::wstring& r) { return r.find(L"\"center\":\"ffff0000\"") != std::wstring::npos; };
+      // Away: not one copy, the old picture. Back: the kept (red) frame at once, the page unchanged since.
+      bool pass = frames(g_vrSeen) > 0 && frames(g_vrAway) == frames(g_vrSeen) && !red(g_vrAway) &&
+                  frames(back) > frames(g_vrAway) && red(back);
+      Record(L"vr_out_of_sight", pass, L"seen " + g_vrSeen + L" | away " + g_vrAway + L" | back " + back);
+      Eval(L"(()=>{const d=document.getElementById('__vrRed');if(d)d.remove()})()",
+           [](const std::wstring&) { Next(300); });
+      return;
+    }
+    case 53:
       Finish();
       return;
   }

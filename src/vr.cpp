@@ -217,6 +217,7 @@ class WindowCapture {
   }
 
   void Stop() {
+    Drop(kept_);
     Close(session_);
     Release(session_);
     Close(pool_);
@@ -231,19 +232,26 @@ class WindowCapture {
 
   // The newest frame since the last call, copied into a texture that stays
   // valid until the next call that returns one; null when nothing changed.
-  ID3D11Texture2D* Next() {
+  // V-4: copy false (nobody sees it now) keeps the newest frame uncopied, for
+  // the next call that copies if none newer comes by then (one of the pool's
+  // two buffers; the other takes the next frame). A new size is copied anyway.
+  ID3D11Texture2D* Next(bool copy = true) {
     if (!pool_) return nullptr;
-    ICaptureFrame* frame = nullptr;
     ICaptureFrame* newer = nullptr;
     while (SUCCEEDED(pool_->TryGetNextFrame(&newer)) && newer) {  // skip to the newest
-      if (frame) { Close(frame); frame->Release(); }
-      frame = newer;
+      Drop(kept_);
+      kept_ = newer;
       newer = nullptr;
     }
-    if (!frame) return nullptr;
-    ID3D11Texture2D* result = nullptr;
+    if (!kept_) return nullptr;
     SizeInt32 content{};
-    frame->get_ContentSize(&content);
+    kept_->get_ContentSize(&content);
+    bool resized = content.Width > 0 && content.Height > 0 &&
+                   (content.Width != size_.Width || content.Height != size_.Height);
+    if (!copy && !resized) return nullptr;
+    ICaptureFrame* frame = kept_;
+    kept_ = nullptr;
+    ID3D11Texture2D* result = nullptr;
     IInspectable* surface = nullptr;
     IDirect3DDxgiInterfaceAccess* access = nullptr;
     ID3D11Texture2D* source = nullptr;
@@ -266,10 +274,9 @@ class WindowCapture {
     Release(source);
     Release(access);
     Release(surface);
-    Close(frame);
-    frame->Release();
+    Drop(frame);
     // The window was resized: buffers of the new size from now on.
-    if (content.Width > 0 && content.Height > 0 && (content.Width != size_.Width || content.Height != size_.Height)) {
+    if (resized) {
       size_ = content;
       pool_->Recreate(winrtDevice_, kPixelFormatB8G8R8A8, 2, size_);
     }
@@ -306,6 +313,13 @@ class WindowCapture {
   SIZE TextureSize() const { return SIZE{(LONG)texW_, (LONG)texH_}; }
 
  private:
+  static void Drop(ICaptureFrame*& f) {  // back to the pool
+    if (!f) return;
+    Close(f);
+    f->Release();
+    f = nullptr;
+  }
+
   bool Fail(std::wstring* error, const std::wstring& what) {
     if (error) *error = what;
     Stop();
@@ -336,6 +350,7 @@ class WindowCapture {
   IInspectable* item_ = nullptr;
   IFramePool* pool_ = nullptr;
   ICaptureSession* session_ = nullptr;
+  ICaptureFrame* kept_ = nullptr;  // V-4: the newest frame, not copied yet
   ID3D11Texture2D* texture_ = nullptr;
   UINT texW_ = 0, texH_ = 0;
   SizeInt32 size_{};
@@ -459,6 +474,9 @@ struct Vr {
   vr::TrackedDeviceIndex_t tipDev[2] = {vr::k_unTrackedDeviceIndexInvalid, vr::k_unTrackedDeviceIndexInvalid};
   vrpose::Pose tip[2] = {vrpose::Identity(), vrpose::Identity()};  // left, right: the tip in the controller
   ULONGLONG tipRetry[2] = {0, 0};  // the tip was not known: ask again then
+  // V-4: out of the headset's sight, the window's texture is not updated.
+  float viewCone = 0;          // half angle (degrees) of what the headset shows, with a margin; 0: not asked yet
+  bool testAway = false;       // self-test: as if out of sight
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -525,6 +543,7 @@ void UnloadRuntime() {
   g_vr.laser = g_vr.keyboardUp = false;
   g_vr.mouseTick = 0;
   g_vr.aimDev = g_vr.tipDev[0] = g_vr.tipDev[1] = vr::k_unTrackedDeviceIndexInvalid;
+  g_vr.viewCone = 0;  // the next headset may differ
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -1035,27 +1054,46 @@ bool TipOf(vr::TrackedDeviceIndex_t dev, vrpose::Pose* out) {
   return true;
 }
 
+using Poses = vr::TrackedDevicePose_t[vr::k_unMaxTrackedDeviceCount];
+
+// All tracked devices now, in standing space.
+void AllPoses(Poses& poses) {
+  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
+}
+
+bool PoseOf(const Poses& poses, vr::TrackedDeviceIndex_t d, vrpose::Pose* p) {
+  if (d >= vr::k_unMaxTrackedDeviceCount || !poses[d].bPoseIsValid) return false;
+  *p = P(poses[d].mDeviceToAbsoluteTracking);
+  return true;
+}
+
+// Where the window is now (held, on a hand or in the room) and its size in
+// metres. False if the controller it is on or in is not tracked.
+bool WindowNow(const Poses& poses, vrpose::Pose* win, float* w, float* h) {
+  vrpose::Pose dev;
+  *win = g_vr.room;
+  if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {
+    if (!PoseOf(poses, g_vr.holder, &dev)) return false;
+    *win = vrpose::Mul(dev, g_vr.held);
+  } else if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
+    if (!PoseOf(poses, g_vr.onHand, &dev)) return false;
+    *win = vrpose::Mul(dev, HandOffset());
+  }
+  RECT c = WebViewRect();
+  *w = std::max(0.05f, ActiveWidth() / 100.0f);
+  *h = c.right > c.left && c.bottom > c.top ? *w * (c.bottom - c.top) / (c.right - c.left) : *w * 0.5625f;
+  return true;
+}
+
 // A controller points at the window (or at its handle, while that is out): the
 // ray from its tip meets it within margin metres. Not the hand the window is on.
 bool PointedAt(float margin) {
-  vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
-  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
-  auto at = [&](vr::TrackedDeviceIndex_t d, vrpose::Pose* p) {
-    if (d >= vr::k_unMaxTrackedDeviceCount || !poses[d].bPoseIsValid) return false;
-    *p = P(poses[d].mDeviceToAbsoluteTracking);
-    return true;
-  };
-  vrpose::Pose win = g_vr.room, dev;  // where the window is now
-  if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {
-    if (!at(g_vr.holder, &dev)) return false;
-    win = vrpose::Mul(dev, g_vr.held);
-  } else if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
-    if (!at(g_vr.onHand, &dev)) return false;
-    win = vrpose::Mul(dev, HandOffset());
-  }
-  RECT c = WebViewRect();
-  float w = std::max(0.05f, ActiveWidth() / 100.0f);
-  float h = c.right > c.left && c.bottom > c.top ? w * (c.bottom - c.top) / (c.right - c.left) : w * 0.5625f;
+  Poses poses;
+  AllPoses(poses);
+  auto at = [&](vr::TrackedDeviceIndex_t d, vrpose::Pose* p) { return PoseOf(poses, d, p); };
+  vrpose::Pose win;
+  float w, h;
+  if (!WindowNow(poses, &win, &w, &h)) return false;
   bool handle = g_vr.laser && g_vr.grab != vr::k_ulOverlayHandleInvalid;  // the bar, out with the laser
   float bw = 0;
   vrpose::Pose grab = handle ? vrpose::Mul(win, GrabUnder(&bw)) : win;
@@ -1081,6 +1119,30 @@ bool PointedAt(float margin) {
     }
   }
   return false;
+}
+
+// V-4: whether the headset may see the window (else its texture is not updated:
+// the copy and SteamVR's copy of it). Unsure (no pose) is yes.
+bool InSight() {
+  if (g_vr.testAway) return false;
+  if (!g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return true;
+  if (!g_vr.viewCone) {  // the headset's field of view, round, with a margin for a quick turn
+    float cone = 0;
+    for (vr::EVREye eye : {vr::Eye_Left, vr::Eye_Right}) {
+      float l = 0, r = 0, t = 0, b = 0;
+      g_vr.system->GetProjectionRaw(eye, &l, &r, &t, &b);
+      vr::HmdMatrix34_t e = g_vr.system->GetEyeToHeadTransform(eye);  // canted displays: turned out
+      float turn = std::acos(std::max(-1.0f, std::min(1.0f, e.m[2][2]))) * 180 / 3.14159265f;
+      cone = std::max(cone, vrpose::ViewCone(l, r, t, b, turn, 15));
+    }
+    g_vr.viewCone = cone;
+  }
+  Poses poses;
+  AllPoses(poses);
+  vrpose::Pose head, win;
+  float w, h;
+  if (!PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) || !WindowNow(poses, &win, &w, &h)) return true;
+  return vrpose::InView(head, win, w, h, g_vr.viewCone);
 }
 
 // Each frame: the laser out while a controller points at Float, back in when not.
@@ -1372,6 +1434,7 @@ void Disconnect() {
   UnloadRuntime();
   g_vr.capture.Stop();
   g_vr.captureOnly = false;
+  g_vr.testAway = false;
   g_vr.serverPid = 0;
 }
 
@@ -1551,7 +1614,8 @@ bool VrTimer(UINT id) {
   GrabEvents();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
-  if (ID3D11Texture2D* tex = g_vr.capture.Next()) {
+  // V-4: nobody sees it (out of the headset's sight, the tab closed): no copy, no texture to SteamVR.
+  if (ID3D11Texture2D* tex = g_vr.capture.Next(g_vr.dashShown || InSight())) {
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
       vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
@@ -1579,6 +1643,8 @@ bool VrCaptureTestStart(std::wstring* error) {
   SetTimer(g.hwnd, kVrTimer, 11, nullptr);
   return true;
 }
+
+void VrTestAway(bool away) { g_vr.testAway = away; }
 
 bool VrTestPointer(UINT type, float x, float y, float scrollY) {
   if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
@@ -1632,6 +1698,7 @@ bool VrCaptureTestStart(std::wstring* error) {
   return false;
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
+void VrTestAway(bool) {}
 bool VrTestPointer(UINT, float, float, float) { return false; }
 void VrOnEdit(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }

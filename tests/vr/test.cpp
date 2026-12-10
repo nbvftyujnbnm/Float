@@ -143,6 +143,24 @@ int main() {
   Expect(!aim.Update(false, true, true, 3010), "aim: off at once with the dashboard open");
   Expect(!aim.Update(true, false, true, 3020), "aim: busy alone does not turn it on");
 
+  // V-4: the window in sight of the head (its texture updated) or surely not.
+  Pose head = vrpose::At(0, 1.5f, 0);  // looking down -Z, at the window
+  Expect(vrpose::InView(head, window, w, h, 80), "view: straight at it");
+  Expect(!vrpose::InView(Yaw(180, 0, 1.5f, 0), window, w, h, 80), "view: turned round");
+  Expect(vrpose::InView(Yaw(90, 0, 1.5f, 0), window, w, h, 80), "view: turned 90 degrees, its edge in a wide view");
+  Expect(!vrpose::InView(Yaw(90, 0, 1.5f, 0), window, w, h, 60), "... not in a narrow one");
+  Expect(!vrpose::InView(Yaw(-100, 0, 1.5f, 0), window, w, h, 80), "view: turned 100 degrees right");
+  Expect(vrpose::InView(vrpose::Mul(head, Pitch(-60)), window, w, h, 80), "view: looking down 60 degrees");
+  Expect(vrpose::InView(vrpose::At(0.1f, 1.5f, -1.4f), window, w, h, 1), "view: head inside its sphere");
+  Pose wrist = vrpose::At(0.25f, 0.8f, 0.05f);  // a hand hanging at the side, a small window on it
+  Expect(!vrpose::InView(head, wrist, 0.15f, 0.08f, 80), "view: on a hand hanging down");
+  Expect(vrpose::InView(vrpose::Mul(head, Pitch(-60)), wrist, 0.15f, 0.08f, 80), "... looked down at");
+  Expect(vrpose::InView(head, vrpose::At(0.3f, 1.0f, -0.2f), 0.15f, 0.08f, 80), "view: on a hand raised in front");
+  Expect(Near(vrpose::ViewCone(-1.39f, 1.25f, -1.47f, 1.46f, 0, 15), 78.7f, 0.2f), "view cone: a wide headset");
+  Expect(Near(vrpose::ViewCone(-1.39f, 1.25f, -1.47f, 1.46f, -10, 15), 88.7f, 0.2f), "view cone: canted displays");
+  Expect(vrpose::ViewCone(0, 0, 0, 0, 0, 15) == 90, "view cone: no projection");
+  Expect(vrpose::ViewCone(-40, 40, -40, 40, 30, 15) == 120, "view cone: at most 120");
+
   std::printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
   return failures ? 1 : 0;
 }

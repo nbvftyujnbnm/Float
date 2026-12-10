@@ -103,6 +103,34 @@ inline bool Hit(const Pose& rect, float w, float h, const Pose& ray, float margi
   return std::fabs(lx) <= w / 2 + margin && std::fabs(ly) <= h / 2 + margin;
 }
 
+// V-4: whether a w x h metre rectangle centred on rect may be in sight of the
+// head: some of it within halfAngle degrees of where the head looks (its -Z),
+// taken round (its bounding sphere). False only when surely not: the head
+// inside that sphere is in sight.
+inline bool InView(const Pose& head, const Pose& rect, float w, float h, float halfAngle) {
+  float d2 = 0, along = 0;
+  for (int i = 0; i < 3; ++i) {
+    float v = rect.m[i][3] - head.m[i][3];
+    d2 += v * v;
+    along += -head.m[i][2] * v;
+  }
+  float d = std::sqrt(d2), r = 0.5f * std::sqrt(w * w + h * h);
+  if (d <= r) return true;
+  const float deg = 180 / 3.14159265f;
+  float off = std::acos(std::fmax(-1.0f, std::fmin(1.0f, along / d))) * deg;  // the middle from straight ahead
+  return off - std::asin(r / d) * deg < halfAngle;
+}
+
+// V-4: the half angle (degrees) of a cone round where the head looks that holds
+// what an eye sees: its projection's tangents (GetProjectionRaw: left, right,
+// top, bottom), its turn from the head's forward (canted displays), and a
+// margin. 90 when the tangents make no sense.
+inline float ViewCone(float l, float r, float t, float b, float eyeTurn, float margin) {
+  float x = std::fmax(std::fabs(l), std::fabs(r)), y = std::fmax(std::fabs(t), std::fabs(b));
+  if (!(x > 0.1f && x < 50 && y > 0.1f && y < 50)) return 90;
+  return std::fmin(120.0f, std::atan(std::sqrt(x * x + y * y)) * 180 / 3.14159265f + std::fabs(eyeTurn) + margin);
+}
+
 // V-3c: whether SteamVR's laser is out for Float while the dashboard is closed
 // (the game gets no controller input while it is). On once a controller has
 // pointed at the window for dwell ms (not as a hand sweeps past), kept while it
