@@ -31,8 +31,13 @@ const wchar_t kSaverArgs[] =
     L"--js-flags=--optimize-for-size "
     L"--enable-features=NetworkServiceInProcess2 "
     L"--disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess";
-// In VR the window is usually behind the game's: Chromium must keep drawing it.
+// The video and Discord windows share one WebView2 process and must launch it
+// with identical arguments. Either window can enter VR while covered by a game.
+#ifdef FLOAT_VR
 const wchar_t kVrArgs[] = L"--disable-features=CalculateNativeWinOcclusion";
+#else
+const wchar_t kVrArgs[] = L"";
+#endif
 
 // Any Evergreen runtime from the first stable release on is accepted; newer
 // APIs are probed with QueryInterface and skipped when missing.
@@ -813,19 +818,6 @@ SelfTestSecurityLog& SelfTestSecurity() {
 }
 #endif
 
-// The other Float window (main or Discord) has the browser process for this
-// data folder, started with VR's arguments and this one without (or the other
-// way round): once more with its arguments, to share it.
-static bool g_otherVrArgs = false;
-
-static void EnvironmentFailed(HRESULT hr) {
-  if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) && !g_otherVrArgs) {
-    g_otherVrArgs = true;
-    PostMessageW(g.hwnd, WM_APP_REINIT, 0, 0);
-    return;
-  }
-  PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
-}
 
 void BrowserInit() {
   // Black instead of a white flash while the first page loads.
@@ -838,7 +830,7 @@ void BrowserInit() {
           [](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
             if (!g.hwnd) return S_OK;
             if (FAILED(hr) || !env) {
-              EnvironmentFailed(FAILED(hr) ? hr : E_FAIL);
+              PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
               return S_OK;
             }
             g.env = ComPtr<ICoreWebView2Environment>::Ref(env);
@@ -864,7 +856,7 @@ void BrowserInit() {
             if (FAILED(h2)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)h2, 0);
             return S_OK;
           }).Get());
-  if (FAILED(hr)) EnvironmentFailed(hr);
+  if (FAILED(hr)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
 }
 
 // MediaBufferMB: how much a page's MSE buffers may hold. Chromium keeps
@@ -879,12 +871,7 @@ std::wstring MediaBufferArgs() {
 }
 
 std::wstring BrowserArguments() {
-  bool vr = g.cfg.vrOverlay || g.startVr;
-#ifdef FLOAT_SELFTEST
-  vr = vr || g.testVrCapture;  // --memtest --vr-capture: as with VR on
-#endif
-  if (g_otherVrArgs) vr = !vr;  // the other window's browser process (BrowserInit)
-  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", vr ? kVrArgs : L"", MediaBufferArgs(),
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", kVrArgs, MediaBufferArgs(),
                            g.cfg.browserArgs});
 }
 
