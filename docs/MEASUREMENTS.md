@@ -35,6 +35,7 @@ JSON の読み方（段ごと：`shown`・`away`・`hidden`）：
 | `gpu` | Float の全プロセスの GPU 使用率（%）と GPU のメモリ（MB）。Windows のカウンターがないときは `null` |
 | `memory` | Float の全プロセスの合計 WS・専有 WS・確保量（MB）、CPU（1 コアを 100%）、ページフォールト（毎秒）。`processes` は数えたプロセス、`unread` は開けなかったもの（合計に入らない）、`kinds` は種類ごとの数 |
 | `capture` | 取り込みのコマ（`framesPerSecond`）、コピー（`copiesPerSecond`）、SteamVR に渡した数（`toSteamVrPerSecond`）、各段の初めから最初の新しい絵までの時間（`firstPictureMs`、来なければ `null`） |
+| `video` | 測った窓のページの動画：再生の進み（`playedPerSecond`、1 なら止まらず再生）、表示したコマ（`framesPerSecond`）、落としたコマ（`droppedFrames`）、動画の大きさ（`size`、デコードしている解像度）。動画がない（Discord の窓など）ときは `null`。動画の数字が欲しいときは動画の窓で測る |
 
 `shown` と `hidden` の差が Float を出していることの負荷。`away` と `hidden` の差が、視界外でもページの描画を止めれば
 （#13 P1）減らせる分の見込み。`summary` は VR の中のカードと同じ文。ページのアドレス・題名・メッセージは書かない。

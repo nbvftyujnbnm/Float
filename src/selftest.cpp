@@ -53,6 +53,7 @@ int g_menuAsks = 0;        // #8: Float's menu asked for (WM_APP_MENU) ...
 bool g_menuQuiet = false;  // ... and not shown (it would wait for a click)
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
 std::wstring g_notifyMsg;  // the Discord page's notification (browser.cpp: notify:title|body)
+std::wstring g_vstatsMsg;  // #13: the last video reading from float.js (vstats:...)
 COLORREF g_px100 = 0, g_px50 = 0;
 bool g_shot100 = false;
 
@@ -284,6 +285,10 @@ struct Snapshot {
   SIZE_T ws = 0, pws = 0, commit = 0;
 };
 
+// --memtest --with-discord: the Discord window's host, beside this one (#13).
+// Its WebView2 processes are this window's browser's, in the tree already.
+HANDLE g_snapshotPeer = nullptr;
+
 ULONGLONG FileTime64(const FILETIME& f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
 
 std::wstring ArgValue(const std::wstring& cmd, const wchar_t* name) {
@@ -378,6 +383,14 @@ Snapshot TakeSnapshot() {
     Proc p = ReadProc(tree[i].pid, tree[i].h);
     p.type = i == 0 ? L"host" : ProcessType(tree[i].h);
     if (i) CloseHandle(tree[i].h);
+    s.ws += p.ws;
+    s.pws += p.pws;
+    s.commit += p.commit;
+    s.procs.push_back(p);
+  }
+  if (g_snapshotPeer && WaitForSingleObject(g_snapshotPeer, 0) == WAIT_TIMEOUT) {
+    Proc p = ReadProc(GetProcessId(g_snapshotPeer), g_snapshotPeer);
+    p.type = L"host-discord";
     s.ws += p.ws;
     s.pws += p.pws;
     s.commit += p.commit;
@@ -1304,6 +1317,13 @@ std::vector<bool> lowAt;           // memory target LOW at each sample
 unsigned fittedSamples = 0, lowMemorySamples = 0;
 
 bool Long() { return g.testMinutes > 0; }
+
+// --with-discord: what the Discord window said when it started (its WebView2: "ok", or why not).
+std::wstring DiscordPeerJson() {
+  std::wstring r = ReadUtf8(g.selftestDir + L"\\peer.json");
+  while (!r.empty() && (r.back() == L'\n' || r.back() == L'\r')) r.pop_back();
+  return r.empty() ? JsonStr(L"no peer.json") : r;
+}
 std::wstring vrError;  // --vr-capture: why the capture did not start
 
 const wchar_t kPlayJs[] =
@@ -1621,12 +1641,19 @@ void Finish(const std::wstring& play) {
       L",\n  \"page_main\": " + PageMainJson() +
       L",\n  \"minutes\": " + std::to_wstring(g.testMinutes) +
       L",\n  \"vr_capture\": " + (!g.testVrCapture ? L"null" : vrError.empty() ? VrCaptureTestResult() : JsonStr(vrError)) +
+      L",\n  \"discord_window\": " + (!g.testWithDiscord ? std::wstring(L"null") : DiscordPeerJson()) +
       L",\n  \"last\": " + (samples.empty() ? L"null"
                                     : SnapshotJson(samples.back(), &samples.front(),
                                                    times.back() - times.front())) +
       L",\n  \"series\": " + SeriesJson() + L"\n}\n";
   WriteUtf8(g.selftestDir + L"\\memtest.json", json);
   if (g.testVrCapture) VrStop();
+  if (g_snapshotPeer) {  // the Discord window: closed with this one
+    if (HWND d = FindWindowW(kDiscordClass, nullptr)) PostMessageW(d, WM_CLOSE, 0, 0);
+    if (WaitForSingleObject(g_snapshotPeer, 10000) == WAIT_TIMEOUT) TerminateProcess(g_snapshotPeer, 9);
+    CloseHandle(g_snapshotPeer);
+    g_snapshotPeer = nullptr;
+  }
   g_selftestExit = playing ? 0 : 3;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
@@ -1727,6 +1754,18 @@ void Start() {
   SetForegroundWindow(g.hwnd);
   SetTimer(g.hwnd, kWatchdogTimer, 150000 + std::max(0, std::min(g.testMinutes, 600)) * 60000, nullptr);
   WatchFrames();
+  if (g.testWithDiscord) {  // #13: the Discord window too, on this window's browser
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --discord --selftest-peer \"" + g.selftestDir + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (n && n < MAX_PATH && CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+      CloseHandle(pi.hThread);
+      g_snapshotPeer = pi.hProcess;
+    }
+  }
   phase = 1;
   NavigateHome();  // as a normal start does
 }
@@ -1976,13 +2015,16 @@ void Report(const std::wstring& webview) {
             L"{\"webview\": " + JsonStr(webview) + L", \"args\": " + JsonStr(BrowserArguments()) + L"}\n");
 }
 
-// It stays (its processes are counted beside the Discord window's) until that
-// window closes it, or 60 s.
+// It stays (its processes are counted beside the other window's) until that
+// window closes it or is gone (looked for every 5 s, SelfTestTimer).
+// --memtest --with-discord starts the Discord window this way: Discord's
+// origin, as served by Float (no network, no login).
 void Start() {
   Report(L"ok");
   g_selftestExit = 0;
-  SetTimer(g.hwnd, kWatchdogTimer, 60000, nullptr);
-  g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><title>peer</title><body>peer");  // its renderer
+  SetTimer(g.hwnd, kWatchdogTimer, 5000, nullptr);
+  if (g.discord) g.wv->Navigate(discord::kTestPage);
+  else g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><title>peer</title><body>peer");  // its renderer
 }
 
 }  // namespace peer
@@ -2184,15 +2226,23 @@ void Step() {
       Record(L"vr_edition_max_fps", rate >= 1 && rate <= g.cfg.vrMaxFps + 3,
              std::to_wstring((int)(rate + 0.5)) + L" pictures a second for SteamVR (VrMaxFps " +
                  std::to_wstring(g.cfg.vrMaxFps) + L"), over " + std::to_wstring(s).substr(0, 4) + L" s");
-      // #13 P0: the VR load measurement, quicker, the page still changing every frame.
-      std::wstring err;
-      if (!VrTestBench(&err)) {
-        Record(L"vr_bench_states", false, L"not started: " + err);
-        g_step = 7;  // on to the desktop
-        Animate(false, [] { Next(10); });
-        return;
-      }
-      Next(20000);
+      // #13 P0: the VR load measurement, quicker, the page still changing every frame,
+      // with a video playing in it (a canvas's stream: no network).
+      Eval(L"(()=>{const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d');"
+           L"let n=0;setInterval(()=>{x.fillStyle=n++%2?'#c00':'#0c0';x.fillRect(0,0,320,180)},33);"
+           L"const v=document.createElement('video');v.id='bv';v.muted=true;v.autoplay=true;"
+           L"v.style.cssText='position:fixed;left:0;top:0;width:160px;height:90px';"
+           L"v.srcObject=c.captureStream(30);document.body.appendChild(v);v.play().catch(()=>{});return 1})()",
+           [](const std::wstring&) {
+             std::wstring err;
+             if (!VrTestBench(&err)) {
+               Record(L"vr_bench_states", false, L"not started: " + err);
+               g_step = 9;  // on to the desktop
+               Animate(false, [] { Next(10); });
+               return;
+             }
+             Next(20000);
+           });
       return;
     }
     case 7: {
@@ -2223,19 +2273,51 @@ void Step() {
       d += L" | kinds:";
       for (int k = 0; k < vrbench::kKinds; ++k)
         if (p[0].mem.kinds[k]) d += L" " + vrbench::KindNameW(k) + L"=" + std::to_wstring(p[0].mem.kinds[k]);
+      // The page's video, read each second (float.js "vstats:").
+      bool video = true;
+      for (int k = 0; k < 3; ++k) {
+        const vrbench::VideoUse& v = p[k].video;
+        wchar_t b[160];
+        std::swprintf(b, 160, L" | video %ls: %d readings, %.1f s, played %.2f s/s, %.1f frames/s, %dx%d", names[k],
+                      v.reads, v.wallS, v.wallS > 0 ? v.playedS / v.wallS : 0.0, v.wallS > 0 ? v.frames / v.wallS : 0.0,
+                      v.width, v.height);
+        d += b;
+      }
+      video = p[0].video.reads >= 4 && p[0].video.wallS > 0 && p[0].video.width == 320 && p[0].video.height == 180 &&
+              p[0].video.playedS > 0;
       // Shown: copies. Out of sight (V-4): the page is drawn, nothing copied. Hidden: seen in the log.
       bool capture = p[0].capture.copied > 0 && p[1].capture.arrived > 0 && p[1].capture.copied == 0;
       bool written = json.find(L"\"order\": [\"shown\", \"away\", \"hidden\"") != std::wstring::npos &&
                      json.find(L"\"memory\": {\"samples\"") != std::wstring::npos &&
                      json.find(L"\"frames\": 0, \"dropped\": null") != std::wstring::npos;  // no SteamVR: not zero
-      Record(L"vr_bench_states", mem && capture && written, d);
+      bool videoJson = json.find(L"\"video\": {\"readings\"") != std::wstring::npos;
+      Record(L"vr_bench_states", mem && capture && written && video && videoJson, d);
+      // The video in a child frame (as YouTube's player is): its numbers relayed up by float.js.
+      g_vstatsMsg.clear();
+      Eval(L"(()=>{document.getElementById('bv').remove();const f=document.createElement('iframe');"
+           L"f.style.cssText='position:fixed;left:0;top:0;width:200px;height:120px;border:0';"
+           L"f.srcdoc='<body style=margin:0><canvas id=c width=64 height=36></canvas><video id=v muted autoplay></video>"
+           L"<script>const c=document.getElementById(\"c\"),x=c.getContext(\"2d\");let n=0;"
+           L"setInterval(()=>{x.fillStyle=n++%2?\"#00c\":\"#0cc\";x.fillRect(0,0,64,36)},33);"
+           L"const v=document.getElementById(\"v\");v.srcObject=c.captureStream(30);v.play().catch(()=>{})</script>';"
+           L"document.body.appendChild(f);return 1})()",
+           [](const std::wstring&) { Next(2000); });
+      return;
+    }
+    case 8:
+      RunScript(L"window.__float&&__float.stats()");
+      Next(800);
+      return;
+    case 9: {
+      Record(L"vr_bench_video_frame", g_vstatsMsg.find(L",64,36,") != std::wstring::npos,
+             g_vstatsMsg.empty() ? L"no vstats from the frame" : g_vstatsMsg, false);
       Animate(false, [] {
         OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
         Next(800);
       });
       return;
     }
-    case 8: {
+    case 10: {
       // On the desktop: where it was, all of its pixels (G-2).
       auto same = [](const RECT& r) {
         return r.left == g_start.left && r.top == g_start.top && r.right == g_start.right && r.bottom == g_start.bottom;
@@ -2313,13 +2395,15 @@ void SelfTestOnMessage(const std::wstring& msg) {
   if (msg.compare(0, 8, L"yt:watch") == 0) g_ytMsg = msg;
   if (msg.compare(0, 5, L"edit:") == 0) g_editMsg = msg;
   if (msg.compare(0, 7, L"notify:") == 0) g_notifyMsg = msg;
+  if (msg.compare(0, 7, L"vstats:") == 0) g_vstatsMsg = msg;
 }
 
 void SelfTestTimer(UINT id) {
   if (g.selftestDir.empty() || (id != kStepTimer && id != kWatchdogTimer)) return;
   KillTimer(g.hwnd, id);
-  if (g.selftestPeer) {  // not closed by the Discord window: it reported already
-    PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+  if (g.selftestPeer) {  // it reported already: it stays while the window that started it does
+    if (FindWindowW(g.discord ? kMainClass : kDiscordClass, nullptr)) SetTimer(g.hwnd, kWatchdogTimer, 5000, nullptr);
+    else PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
     return;
   }
   if (g.memtest) {

@@ -1882,6 +1882,19 @@ std::wstring PhaseJson(const vrbench::Phase& p) {
   } else {
     j += L"null";
   }
+  // The page's video (the window measured; the Discord window has none).
+  const vrbench::VideoUse& v = p.video;
+  j += L",\n    \"video\": ";
+  if (v.wallS > 0) {
+    std::swprintf(b, 512,
+                  L"{\"readings\": %d, \"seconds\": %.1f, \"playedPerSecond\": %.2f, \"framesPerSecond\": %.1f, "
+                  L"\"droppedFrames\": %llu, \"size\": [%d, %d]}",
+                  v.reads, v.wallS, v.playedS / v.wallS, v.frames / v.wallS, (unsigned long long)v.dropped, v.width,
+                  v.height);
+    j += b;
+  } else {
+    j += L"null";
+  }
   return j + L"}";
 }
 
@@ -1942,6 +1955,7 @@ std::wstring BenchWrite() {
 void BenchFinish() {
   BenchFrames(&g_vr.bench[BenchState()]);  // the last phase's last frames
   BenchCounts();
+  g_vr.bench[BenchState()].video.Close();
   std::wstring name = BenchWrite();
   g_vr.benchFile = name;
   BenchReset();
@@ -1964,6 +1978,7 @@ void BenchStep() {
   if (k != g_vr.benchPhase) {  // the next phase: what is left of the last one, then its state
     if (g_vr.benchPhase >= 0) BenchFrames(&g_vr.bench[BenchState()]);
     BenchCounts();
+    g_vr.bench[BenchState()].video.Close();
     if (g_vr.benchPhase < 0) CloseToast(false);  // the card that said it starts
     g_vr.benchPhase = k;
     g_vr.benchSettled = false;
@@ -1987,6 +2002,7 @@ void BenchStep() {
     if (g_vr.compositor && g_vr.compositor->GetFrameTiming(&last, 0)) g_vr.benchFrom = last.m_nFrameIndex;
     std::vector<DWORD> pids;
     BenchProcesses(now, &pids);
+    RunScript(L"window.__float&&__float.stats()");  // the video's progress: VrBenchVideo
     vrbench::GpuUse skip;
     if (g_vr.gpuCounters) GpuStatsSample(pids, &skip);  // the counters' interval starts here
     g_vr.benchArrived0 = g_vr.capture.Arrived();
@@ -2005,6 +2021,7 @@ void BenchStep() {
   g_vr.benchSampled = now;
   std::vector<DWORD> pids;
   BenchProcesses(now, &pids);
+  RunScript(L"window.__float&&__float.stats()");
   vrbench::GpuUse u;
   if (g_vr.gpuCounters && GpuStatsSample(pids, &u)) phase.AddGpu(u);
 }
@@ -2922,6 +2939,14 @@ bool VrTestPointer(UINT type, float x, float y, float scrollY) {
 
 // A text field clicked (float.js): "1:text" one line, "0:text" more. SteamVR's
 // keyboard opens if the laser clicked it, not the desktop's mouse.
+void VrBenchVideo(const std::wstring& m) {
+  if (!g_vr.benchAt || !g_vr.benchSettled) return;
+  vrbench::VideoRead r;
+  if (!vrbench::ParseVideo(m, &r)) return;
+  r.at = GetTickCount64();
+  g_vr.bench[BenchState()].video.Read(r);
+}
+
 void VrOnEdit(const std::wstring& m) {
   if (m.size() < 2 || m[1] != L':' || !g_vr.pressTick || GetTickCount64() - g_vr.pressTick > 2000) return;
   g_vr.pressTick = 0;
@@ -2998,6 +3023,7 @@ bool VrRightClicked() { return false; }
 void VrShowMenu() {}
 std::wstring VrTestMenu(int) { return L""; }
 void VrOnEdit(const std::wstring&) {}
+void VrBenchVideo(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }
 std::vector<uint8_t> VrTestToast(const std::wstring&, const std::wstring&, const std::wstring&, int* w, int* h) {
   *w = *h = 0;

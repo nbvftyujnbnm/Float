@@ -51,6 +51,10 @@ $all = @(
   @{ name = 'default+mse0'; defaults = $true; mediabuf = 0 },  # MediaBufferMB=0: Chromium keeps played MSE data up to 150 MB a buffer
   @{ name = 'default+vr'; defaults = $true; vr = 'on' },  # the VR side in Float: window capture and texture copy (no SteamVR)
   @{ name = 'default+vr-away'; defaults = $true; vr = 'away' },  # ... the window out of the headset's sight (V-4: no copies)
+  # #13: the Discord window open beside (Discord's origin served by Float: no network, no login), on the
+  # same WebView2 browser; its host is counted too. Not with browser arguments of its own (local-mse):
+  # windows with different ones cannot share a browser.
+  @{ name = 'default+vr+discord'; defaults = $true; vr = 'on'; discord = $true },
   # G-5 (on request): Chromium's GPU memory limits, VR on. Without a GPU (CI) the
   # textures are in the GPU process's own memory, so its commit stands for VRAM.
   @{ name = 'default+vr+gpumem64'; defaults = $true; vr = 'on'; args = '--force-gpu-mem-available-mb=64' },
@@ -65,14 +69,14 @@ $videoExtras = @($Configs | Where-Object { $_ -in @('default+mse0', 'default+tri
 $siteConfigs += $videoExtras
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = if ($Configs) { $Configs } else { @('base', 'default', 'default+vr', 'default+vr-away') }  # local videos: any configuration asked for
+$localConfigs = if ($Configs) { $Configs } else { @('base', 'default', 'default+vr', 'default+vr-away', 'default+vr+discord') }  # local videos: any configuration asked for
 $plan = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 # The same video through Media Source Extensions, as streaming sites play it
 # (needs media-v.webm / media-a.webm, made by CI next to media.webm).
 $mse = Join-Path (Split-Path -Parent $Media) 'mse.html'
 if ((Test-Path $mse) -and (Test-Path (Join-Path (Split-Path -Parent $Media) 'media-v.webm'))) {
   # HardwareDecodeOnly off: without a GPU (CI) the page would be told VP9 is not supported.
-  $plan += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = $localConfigs; args = '--allow-file-access-from-files'; hw = 0 }
+  $plan += @{ name = 'local-mse'; url = (Resolve-Path $mse).Path; configs = @($localConfigs | Where-Object { $_ -ne 'default+vr+discord' }); args = '--allow-file-access-from-files'; hw = 0 }
 }
 if ($Online) {
   # YouTube refuses video data to datacenter addresses (CI): page weight only.
@@ -206,6 +210,7 @@ foreach ($s in $plan) {
     if ($c.background) { $line += ' --background' }
     if ($c.vr) { $line += ' --vr-capture' }
     if ($c.vr -eq 'away') { $line += ' --vr-away' }
+    if ($c.discord) { $line += ' --with-discord' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -243,6 +248,7 @@ foreach ($s in $plan) {
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
     if ($j.vr_capture) { Write-Host "   VR capture: $($j.vr_capture | ConvertTo-Json -Compress)" }
+    if ($j.discord_window) { Write-Host "   Discord window: $($j.discord_window | ConvertTo-Json -Compress)" }
     if ($row.main) { Write-Host "   page main thread % (task / script / layout / style): $($row.main)" }
     if ($Minutes -gt 0 -and $growth) {
       Write-Host "   growth after the first minute: $($growth.text)"

@@ -150,6 +150,45 @@ int main() {
   Expect(Near(c.PerSecond(c.arrived), 30) && Near(c.PerSecond(c.copied), 10) && CaptureUse{}.PerSecond(5) == 0,
          "per second");
 
+  // The page's video (float.js "vstats:").
+  VideoRead vr;
+  Expect(ParseVideo(L"12.50,300,2,854,480,0", &vr) && Near(vr.t, 12.5) && vr.frames == 300 && vr.dropped == 2 &&
+             vr.width == 854 && vr.height == 480 && !vr.paused,
+         "a reading");
+  Expect(ParseVideo(L"0.00,0,0,0,0,1", &vr) && vr.paused, "paused");
+  Expect(!ParseVideo(L"12.5,300,2,854,480", &vr) && !ParseVideo(L"12.5,300,2,854,480,0,1", &vr) &&
+             !ParseVideo(L"12.5,-3,2,854,480,0", &vr) && !ParseVideo(L"1e9,3,2,854,480,0", &vr) &&
+             !ParseVideo(L"12.5,,2,854,480,0", &vr) && !ParseVideo(L"", &vr),
+         "anything else is refused");
+  auto Vr = [](double t, uint64_t frames, uint64_t dropped, uint64_t at) {
+    VideoRead r;
+    r.t = t;
+    r.frames = frames;
+    r.dropped = dropped;
+    r.width = 854;
+    r.height = 480;
+    r.at = at;
+    return r;
+  };
+  VideoUse v;
+  v.Read(Vr(10, 300, 1, 1000));
+  v.Read(Vr(10.1, 303, 1, 1100));  // another frame's answer in the same round: left out
+  v.Read(Vr(11, 330, 1, 2000));
+  v.Read(Vr(12, 360, 3, 3000));
+  v.Close();
+  Expect(v.reads == 3 && Near(v.playedS, 2) && Near(v.wallS, 2) && v.frames == 60 && v.dropped == 2 && v.width == 854,
+         "a phase: played 2 s in 2 s, 60 frames, 2 dropped");
+  v.Read(Vr(50, 900, 0, 10000));
+  v.Read(Vr(51, 930, 0, 11000));
+  v.Read(Vr(0.5, 10, 0, 12000));  // another video: what came before counts, a new stretch
+  v.Read(Vr(1.5, 40, 0, 13000));
+  v.Close();
+  Expect(Near(v.playedS, 4) && Near(v.wallS, 4) && v.frames == 120, "a second phase, with another video in it");
+  VideoUse once;
+  once.Read(Vr(5, 100, 0, 1000));
+  once.Close();
+  Expect(once.reads == 1 && once.wallS == 0, "one reading: no stretch");
+
   // The card: the working set of all of Float's processes, when measured.
   shown.mem.Add(TotalOf(before));
   Expect(Summary(shown, hidden) == L"ゲームの GPU +0.50 ms・合成 +0.25 ms・VRAM 210 MB・メモリ 30 MB", "summary with memory");

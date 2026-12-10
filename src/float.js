@@ -235,6 +235,7 @@
     return false;
   };
   const GESTURE = /^(?:drag|menu|grow|shrink)$/;
+  const VSTATS = /^vstats:[0-9.]{1,14}(?:,[0-9]{1,14}){5}$/;
   const FIT_STATUS = /^(\d{1,10}):(fit:[01]|aspect:\d{1,5}:\d{1,5})$/;
   const sendStatus = (msg, request = S.request) => { if (request) send(request + ':' + msg); };
 
@@ -243,6 +244,11 @@
     if (!d || typeof d !== 'object' || typeof d.__float !== 'string') return;
     if (d.__float === 'up') {
       if (typeof d.msg !== 'string' || !isChild(e.source)) return;
+      if (VSTATS.test(d.msg)) {  // a frame's video, for the VR load measurement
+        e.stopImmediatePropagation();
+        send(d.msg);
+        return;
+      }
       if (!GESTURE.test(d.msg)) {
         const status = FIT_STATUS.exec(d.msg);
         if (!status || !S.on || e.source !== S.frame || status[1] !== S.request) return;
@@ -259,6 +265,9 @@
       } else if (d.cmd === 'key' && typeof d.key === 'string' && S.on) {
         e.stopImmediatePropagation();
         media(d.key);
+      } else if (d.cmd === 'stats') {
+        e.stopImmediatePropagation();
+        stats();
       }
     }
   }, true);
@@ -619,11 +628,28 @@
     setTimeout(() => el.remove(), 8600);
   }
 
+  // ---- the video's progress, for the VR load measurement (#13) -----------
+  // The playing video here (else the first), as numbers only; then the same
+  // asked of the child frames (the YouTube player is in one).
+  function stats() {
+    const vs = [...document.querySelectorAll('video')];
+    const v = vs.find((x) => !x.paused && x.readyState >= 2) || vs[0];
+    if (v) {
+      const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+      send('vstats:' + [(v.currentTime || 0).toFixed(2), q.totalVideoFrames | 0, q.droppedVideoFrames | 0,
+        v.videoWidth | 0, v.videoHeight | 0, v.paused ? 1 : 0].join(','));
+    }
+    for (let i = 0; i < window.frames.length; i++) {
+      try { window.frames[i].postMessage({ __float: 'down', cmd: 'stats' }, '*'); } catch (_) { /* gone */ }
+    }
+  }
+
   Object.defineProperty(window, '__float', {
     value: Object.freeze({
       fit: (on, wait, request) => fit(!!on, !!wait, request),
       notice: (text) => notice(String(text)),
       state: () => ({ on: S.on, target: S.el ? S.el.tagName : null, slow: slow.on }),
+      stats: () => stats(),
     }),
   });
 })();

@@ -119,6 +119,7 @@ struct App {
   int testMinutes = 0;       // --minutes N: a long --memtest run, one sample every 10 s for N minutes
   bool testVrCapture = false;  // --vr-capture: --memtest with the VR capture on (no SteamVR), from playback on
   bool testVrAway = false;     // --vr-away: ... as if out of the headset's sight (no copies)
+  bool testWithDiscord = false;  // --with-discord: --memtest with the Discord window open beside (#13)
   std::wstring testArgs;     // --browser-args
   std::wstring testHandOff;  // the Discord window's last link for the main window (not sent in tests)
 #endif
@@ -245,6 +246,8 @@ void VrShowMenu();      // #9: Float's menu in VR, where the laser pressed
 std::wstring VrTestMenu(int use);
 // A text field clicked in the page ("edit:" message from float.js, without the prefix).
 void VrOnEdit(const std::wstring& m);
+// #13: the page's video while the VR load is measured (float.js "vstats:", without the prefix).
+void VrBenchVideo(const std::wstring& m);
 // Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.
 std::wstring VrTestKeyboard(const std::wstring& text);
 // Self-test (#13 P0): the VR load measurement at a quicker pace (0.3 s, then 6 phases of 3 s,

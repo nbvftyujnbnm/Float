@@ -181,12 +181,80 @@ struct CaptureUse {
   double PerSecond(uint64_t n) const { return ms ? n * 1000.0 / (double)ms : 0; }
 };
 
+// One reading of the page's video (float.js "vstats:", from whichever frame
+// has it: "seconds,frames,dropped,width,height,paused"), and when it came (ms).
+struct VideoRead {
+  double t = 0;
+  uint64_t frames = 0, dropped = 0;
+  int width = 0, height = 0;
+  bool paused = false;
+  uint64_t at = 0;
+};
+
+// Numbers only, all six; false for anything else (a frame may send it).
+inline bool ParseVideo(const std::wstring& s, VideoRead* r) {
+  double v[6];
+  size_t at = 0;
+  for (int i = 0; i < 6; ++i) {
+    size_t end = s.find(L',', at);
+    if ((end == std::wstring::npos) != (i == 5)) return false;
+    std::wstring part = s.substr(at, end == std::wstring::npos ? std::wstring::npos : end - at);
+    if (part.empty() || part.size() > 14 || part.find_first_not_of(L"0123456789.") != std::wstring::npos) return false;
+    wchar_t* stop = nullptr;
+    v[i] = std::wcstod(part.c_str(), &stop);
+    if (!stop || *stop) return false;
+    at = end + 1;
+  }
+  r->t = v[0];
+  r->frames = (uint64_t)v[1];
+  r->dropped = (uint64_t)v[2];
+  r->width = (int)v[3];
+  r->height = (int)v[4];
+  r->paused = v[5] != 0;
+  return true;
+}
+
+// The page's video over the phases of a kind: from each one's first reading
+// to its last, the seconds it played and the frames it showed against the
+// time between. Another video (fewer frames, or back in time) starts a new
+// stretch; the stretch before it counts.
+struct VideoUse {
+  double playedS = 0, wallS = 0;
+  uint64_t frames = 0, dropped = 0;
+  int width = 0, height = 0, reads = 0;
+
+  void Read(const VideoRead& r) {
+    if (has_ && r.at < last_.at + 300) return;  // one a second: a second frame's answer is left out
+    if (has_ && (r.frames < last_.frames || r.t + 0.5 < last_.t)) Close();
+    if (!has_) first_ = r;
+    has_ = true;
+    last_ = r;
+    width = r.width;
+    height = r.height;
+    ++reads;
+  }
+  void Close() {  // the phase is over
+    if (has_ && last_.at > first_.at) {
+      playedS += std::max(0.0, last_.t - first_.t);
+      wallS += (last_.at - first_.at) / 1000.0;
+      frames += last_.frames - first_.frames;
+      dropped += last_.dropped >= first_.dropped ? last_.dropped - first_.dropped : 0;
+    }
+    has_ = false;
+  }
+
+ private:
+  bool has_ = false;
+  VideoRead first_, last_;
+};
+
 // Frames and use while Float was shown, out of sight or hidden.
 struct Phase {
   std::vector<Frame> frames;
   GpuUse gpu;
   MemUse mem;
   CaptureUse capture;
+  VideoUse video;
   void Add(const Frame& f) {
     for (const Frame& o : frames)
       if (o.index == f.index) return;  // timings are read overlapping

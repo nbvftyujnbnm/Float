@@ -74,6 +74,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testVrCapture = true;
     } else if (a == L"--vr-away") {
       g.testVrAway = true;
+    } else if (a == L"--with-discord") {
+      g.testWithDiscord = true;
 #endif
     } else if (!a.empty()) {
       if (!g.startUrl.empty()) g.startUrl += L' ';

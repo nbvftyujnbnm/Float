@@ -315,6 +315,13 @@ void OnWebMessage(const std::wstring& m) {
     LeavePlayer();
     return;
   }
+  if (m.compare(0, 7, L"vstats:") == 0) {  // #13: the video's progress, while the VR load is measured
+#ifdef FLOAT_SELFTEST
+    SelfTestOnMessage(m);
+#endif
+    VrBenchVideo(m.substr(7));
+    return;
+  }
   if (m.compare(0, 5, L"edit:") == 0) {  // a text field clicked: SteamVR's keyboard, if the laser did it
 #ifdef FLOAT_SELFTEST
     SelfTestOnMessage(m);
