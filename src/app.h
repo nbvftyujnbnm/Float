@@ -37,6 +37,7 @@ struct Config {
   int vrHandWidth = 24;             // its width in cm on a hand
   std::wstring vrPlace;             // where it was put in the room (vr_pose.h text); empty: in front
   bool vrInGame = true;             // with the dashboard closed: the laser comes out when a controller points at it
+  bool vrGlance = true;             // on a hand: shown while the wrist is turned up and looked at (like a watch)
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted

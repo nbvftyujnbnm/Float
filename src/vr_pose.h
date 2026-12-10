@@ -121,6 +121,25 @@ inline bool InView(const Pose& head, const Pose& rect, float w, float h, float h
   return off - std::asin(r / d) * deg < halfAngle;
 }
 
+// V-3e: a glance at a watch. A window on a hand is looked at like one when its
+// front (+Z) turns to the head within facing degrees, its middle is within gaze
+// degrees of where the head looks (-Z), and it is within reach metres.
+inline bool WristLook(const Pose& head, const Pose& win, float facing, float gaze, float reach) {
+  float d2 = 0, front = 0, ahead = 0;
+  for (int i = 0; i < 3; ++i) {
+    float v = head.m[i][3] - win.m[i][3];  // from the window to the head
+    d2 += v * v;
+    front += win.m[i][2] * v;
+    ahead += head.m[i][2] * v;  // -Z of the head . (window - head)
+  }
+  float d = std::sqrt(d2);
+  if (d > reach) return false;
+  if (d < 1e-3f) return true;
+  const float deg = 180 / 3.14159265f;
+  auto angle = [&](float dot) { return std::acos(std::fmax(-1.0f, std::fmin(1.0f, dot / d))) * deg; };
+  return angle(front) < facing && angle(ahead) < gaze;
+}
+
 // V-4: the half angle (degrees) of a cone round where the head looks that holds
 // what an eye sees: its projection's tangents (GetProjectionRaw: left, right,
 // top, bottom), its turn from the head's forward (canted displays), and a

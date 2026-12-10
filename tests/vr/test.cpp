@@ -161,6 +161,28 @@ int main() {
   Expect(vrpose::ViewCone(0, 0, 0, 0, 0, 15) == 90, "view cone: no projection");
   Expect(vrpose::ViewCone(-40, 40, -40, 40, 30, 15) == 120, "view cone: at most 120");
 
+  // V-3e: the window on a hand, looked at like a watch.
+  float eye[3] = {0, 1.6f, 0};
+  Pose wristUp = vrpose::Facing(vrpose::At(0.1f, 1.25f, -0.35f), eye[0], eye[1], eye[2]);  // raised, turned to the eyes
+  // The head looking at it: its -Z toward the window (facing the point behind the head).
+  auto lookAt = [&](const Pose& w) {
+    return vrpose::Facing(vrpose::At(eye[0], eye[1], eye[2]), 2 * eye[0] - w.m[0][3], 2 * eye[1] - w.m[1][3],
+                          2 * eye[2] - w.m[2][3]);
+  };
+  Pose glancing = lookAt(wristUp);
+  Expect(vrpose::WristLook(glancing, wristUp, 45, 30, 0.8f), "wrist: raised, turned up and looked at");
+  Expect(!vrpose::WristLook(glancing, vrpose::Mul(wristUp, Yaw(180, 0, 0, 0)), 45, 30, 0.8f), "wrist: turned away");
+  Expect(!vrpose::WristLook(glancing, vrpose::Mul(wristUp, Yaw(60, 0, 0, 0)), 45, 30, 0.8f),
+         "wrist: turned 60 degrees, not shown ...");
+  Expect(vrpose::WristLook(glancing, vrpose::Mul(wristUp, Yaw(60, 0, 0, 0)), 65, 50, 1.0f), "... but kept shown");
+  Pose ahead2 = vrpose::At(eye[0], eye[1], eye[2]);  // looking straight ahead: the hand ~43 degrees below
+  Expect(!vrpose::WristLook(ahead2, wristUp, 45, 30, 0.8f), "wrist: not looked at (eyes ahead)");
+  Expect(vrpose::WristLook(ahead2, wristUp, 65, 50, 1.0f), "... still within the wider gaze to keep it");
+  Pose far = vrpose::Facing(vrpose::At(0.1f, 1.25f, -1.2f), eye[0], eye[1], eye[2]);
+  Expect(!vrpose::WristLook(lookAt(far), far, 45, 30, 0.8f), "wrist: out of reach");
+  Pose down = vrpose::Mul(vrpose::At(0.25f, 0.85f, 0.05f), Yaw(90, 0, 0, 0));  // hanging at the side, facing out
+  Expect(!vrpose::WristLook(lookAt(down), down, 45, 30, 0.8f), "wrist: hanging down, even looked at");
+
   std::printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
   return failures ? 1 : 0;
 }

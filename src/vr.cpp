@@ -477,6 +477,9 @@ struct Vr {
   // V-4: out of the headset's sight, the window's texture is not updated.
   float viewCone = 0;          // half angle (degrees) of what the headset shows, with a margin; 0: not asked yet
   bool testAway = false;       // self-test: as if out of sight
+  // V-3e: on a hand (VrGlance), shown like a watch: while the wrist is turned up and looked at.
+  vrpose::Aim glance;
+  bool hidden = false;         // the window is hidden for now (the wrist not looked at)
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -544,6 +547,8 @@ void UnloadRuntime() {
   g_vr.mouseTick = 0;
   g_vr.aimDev = g_vr.tipDev[0] = g_vr.tipDev[1] = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.viewCone = 0;  // the next headset may differ
+  g_vr.glance = vrpose::Aim{};
+  g_vr.hidden = false;
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -882,7 +887,7 @@ vrpose::Pose GrabUnder(float* width) {
 // Shown while the laser is out; it goes where the window goes (room, hand, held).
 void PlaceGrab() {
   if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
-  if (!g_vr.dashOpen && !g_vr.laser) {
+  if ((!g_vr.dashOpen && !g_vr.laser) || g_vr.hidden) {
     g_vr.overlay->HideOverlay(g_vr.grab);
     return;
   }
@@ -1124,7 +1129,7 @@ bool PointedAt(float margin) {
 // V-4: whether the headset may see the window (else its texture is not updated:
 // the copy and SteamVR's copy of it). Unsure (no pose) is yes.
 bool InSight() {
-  if (g_vr.testAway) return false;
+  if (g_vr.testAway || g_vr.hidden) return false;
   if (!g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return true;
   if (!g_vr.viewCone) {  // the headset's field of view, round, with a margin for a quick turn
     float cone = 0;
@@ -1145,11 +1150,42 @@ bool InSight() {
   return vrpose::InView(head, win, w, h, g_vr.viewCone);
 }
 
+// V-3e: on a hand (VrGlance), the window shows as a watch does: once the wrist
+// has been turned up to the eyes and looked at for 150 ms, kept while it stays
+// roughly so (or the laser, the trigger or the keyboard is on it), hidden 400 ms
+// after. Always shown with the dashboard open, in the room, or VrGlance=0.
+// Hidden, it gets no texture (InSight), no laser and no bar.
+void GlanceHand() {
+  if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  bool on = true;
+  if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid && g.cfg.vrGlance && !g_vr.dashOpen) {
+    ULONGLONG now = GetTickCount64();
+    Poses poses;
+    AllPoses(poses);
+    vrpose::Pose head, hand;
+    if (!PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) || !PoseOf(poses, g_vr.onHand, &hand)) {
+      on = !g_vr.hidden;  // not tracked for a moment: as it is
+    } else {
+      vrpose::Pose win = vrpose::Mul(hand, HandOffset());
+      bool busy = g_vr.laser || g_vr.pressed || g_vr.keyboardUp || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
+      on = g_vr.glance.Update(true, vrpose::WristLook(head, win, 45, 30, 0.8f),
+                              vrpose::WristLook(head, win, 65, 50, 1.0f) || busy, now);
+    }
+  } else {
+    g_vr.glance = vrpose::Aim{};  // back on a hand: hidden until looked at
+  }
+  if (on == !g_vr.hidden) return;  // as it is
+  g_vr.hidden = !on;
+  if (on) g_vr.overlay->ShowOverlay(g_vr.handle);
+  else g_vr.overlay->HideOverlay(g_vr.handle);
+  PlaceGrab();
+}
+
 // Each frame: the laser out while a controller points at Float, back in when not.
 void AimLaser() {
   if (!g_vr.overlay || !g_vr.system || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
   ULONGLONG now = GetTickCount64();
-  bool can = g.cfg.vrInGame && !g_vr.dashOpen;
+  bool can = g.cfg.vrInGame && !g_vr.dashOpen && !g_vr.hidden;
   bool pointed = can && PointedAt(g_vr.laser ? 0.10f : 0.02f);
   bool busy = (g_vr.mouseTick && now - g_vr.mouseTick < 1500) || g_vr.pressed ||
               g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || g_vr.keyboardUp;
@@ -1612,6 +1648,7 @@ bool VrTimer(UINT id) {
   OverlayEvents(g_vr.handle);
   OverlayEvents(g_vr.dash);
   GrabEvents();
+  GlanceHand();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   // V-4: nobody sees it (out of the headset's sight, the tab closed): no copy, no texture to SteamVR.
