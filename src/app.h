@@ -165,6 +165,7 @@ const UINT kSettleTimer = 9;  // WM_TIMER id: a page finished loading a while ag
 // ---- config.cpp ----
 void ConfigInit();            // resolves paths and loads Float.ini
 void ConfigSave();
+int ConfigSaves();  // how many times ConfigSave ran (the self-test)
 
 // ---- window.cpp ----
 bool WindowCreate(int nCmdShow);

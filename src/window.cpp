@@ -668,6 +668,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       ConfigSave();
       DestroyWindow(hwnd);
       return 0;
+    case WM_ENDSESSION:  // Windows restarting or shutting down: no WM_CLOSE comes (#11)
+      if (wp) ConfigSave();
+      return 0;
     case WM_DESTROY:
       if (g.hotkey) UnregisterHotKey(hwnd, kHotkeyId);
       g_closing = true;

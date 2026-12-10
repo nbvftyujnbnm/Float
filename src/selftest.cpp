@@ -1046,9 +1046,18 @@ void Step() {
            [](const std::wstring&) { Next(300); });
       return;
     }
-    case 58:
+    case 58: {
+      // #11: Windows ending the session sends no WM_CLOSE; the settings are saved then.
+      int before = ConfigSaves();
+      SendMessageW(g.hwnd, WM_ENDSESSION, FALSE, 0);  // a shutdown called off: nothing
+      int cancelled = ConfigSaves() - before;
+      SendMessageW(g.hwnd, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+      int ended = ConfigSaves() - before - cancelled;
+      Record(L"config_saved_at_session_end", cancelled == 0 && ended == 1,
+             L"saves: " + std::to_wstring(cancelled) + L" when called off, " + std::to_wstring(ended) + L" when ending");
       Finish();
       return;
+    }
   }
 }
 

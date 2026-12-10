@@ -204,7 +204,11 @@ void ConfigInit() {
     WriteInt(L"UpdateCheck", c.updateCheck);
 }
 
+int g_configSaves = 0;
+int ConfigSaves() { return g_configSaves; }
+
 void ConfigSave() {
+  ++g_configSaves;
 #ifdef FLOAT_SELFTEST
   if (!g.selftestDir.empty()) return;  // never touch the user's settings in tests
 #endif
