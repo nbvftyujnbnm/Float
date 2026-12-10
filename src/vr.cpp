@@ -281,6 +281,7 @@ class WindowCapture {
     Release(context_);
     Release(device_);
     frames_ = 0;
+    arrived_ = 0;
   }
 
   // The newest frame since the last call, copied into a texture that stays
@@ -337,6 +338,7 @@ class WindowCapture {
       Drop(kept_);
       kept_ = newer;
       newer = nullptr;
+      ++arrived_;
     }
     return kept_ != nullptr;
   }
@@ -375,7 +377,8 @@ class WindowCapture {
 
   ID3D11Device* Device() const { return device_; }
   ID3D11DeviceContext* Context() const { return context_; }
-  unsigned Frames() const { return frames_; }
+  unsigned Frames() const { return frames_; }      // copied
+  unsigned Arrived() const { return arrived_; }    // taken from the pool (copied or not)
   ID3D11Texture2D* Texture() const { return texture_; }
   SIZE TextureSize() const { return SIZE{(LONG)texW_, (LONG)texH_}; }
 
@@ -426,6 +429,7 @@ class WindowCapture {
   UINT texW_ = 0, texH_ = 0;
   SizeInt32 size_{};
   unsigned frames_ = 0;
+  unsigned arrived_ = 0;
 };
 
 // ---- V-2: SteamVR -----------------------------------------------------------
@@ -588,23 +592,31 @@ struct Vr {
   ComPtr<ICoreWebView2Notification> toastOf;  // told it was closed (or clicked) when it goes
   ULONGLONG toastUntil = 0;                   // 0: none shown
   bool toastStays = false;                    // not closed when the window is seen (a measurement's result)
-  // G-0: what Float costs the game (VrBenchStart). SteamVR's frame timings, and
-  // the GPU use of Float's processes, with Float shown and hidden in turn.
+  // G-0, #13 P0: what Float costs the game (VrBenchStart). SteamVR's frame
+  // timings, and the GPU, memory and CPU use of Float's processes (both
+  // windows'), with Float shown, out of sight and hidden in turn.
   vr::IVRCompositor* compositor = nullptr;  // for the timings (optional)
   ULONGLONG benchAt = 0;       // when it started; 0: not measuring
-  int benchPhase = -1;         // 0..3: shown, hidden, shown, hidden; -1: before the first
+  ULONGLONG benchLeadMs = 0, benchPhaseMs = 0, benchSettleMs = 0;  // its pace (shorter in the self-test)
+  int benchPhase = -1;         // 0..5 (kBenchOrder); -1: before the first
+  ULONGLONG benchPhaseAt = 0;  // when this phase began
   bool benchSettled = false;   // the phase's first 2 s are over (counted from here)
-  ULONGLONG benchSampled = 0;    // the last read of the GPU counters
+  ULONGLONG benchSampled = 0;    // the last read of the counters
   ULONGLONG benchFramesRead = 0; // the last read of SteamVR's frame timings
   uint32_t benchFrom = 0;      // frames up to this one are not counted (before the phase settled)
   bool benchOff = false;       // hidden for the measurement: no overlay, the page not drawn
+  bool benchAway = false;      // out of sight for the measurement: no copies (V-4), the overlay kept
   bool gpuCounters = false;    // Windows' GPU counters are open
-  vrbench::Phase bench[2];     // shown, hidden
+  vrbench::Phase bench[3];     // shown, away, hidden
+  uint64_t benchArrived0 = 0, benchCopied0 = 0, benchSent0 = 0;  // the capture's counts when the phase settled ...
+  ULONGLONG benchCountAt = 0;                                    // ... then; 0: not counting
+  uint64_t benchArrivedStart = 0, benchCopiedStart = 0;  // ... when it began (its first new picture)
+  bool benchFirstSeen = false;
+  std::vector<vrbench::Proc> benchProcs;  // the processes' last sample in this phase ...
+  ULONGLONG benchProcsAt = 0;             // ... taken then; 0: none yet
+  std::wstring benchFile;      // the last result's file name
+  uint64_t sent = 0;           // textures given to SteamVR
   double copiedAt = 0;         // G-4: when the last frame went to SteamVR (ms, NowMs)
-  uint32_t benchCopyFrom = 0;  // G-0: copies counted from (a shown phase, settled) ...
-  ULONGLONG benchCopyAt = 0;   // ... since then; 0: not counting
-  uint64_t benchCopies = 0;    // copies in the shown phases ...
-  ULONGLONG benchCopyMs = 0;   // ... over this long
   DWORD yieldedGpu = 0;        // G-3: the WebView2 GPU process given a lower GPU priority
   bool yieldedSelf = false;    // ... and this process (its copies of the capture)
   double picture = 1.0;        // G-2: the share of the page's pixels asked of the window
@@ -1553,7 +1565,7 @@ bool PointedAt(float margin) {
 // V-4: whether the headset may see the window (else its texture is not updated:
 // the copy and SteamVR's copy of it). Unsure (no pose) is yes.
 bool InSight() {
-  if (g_vr.testAway || g_vr.hidden) return false;
+  if (g_vr.testAway || g_vr.benchAway || g_vr.hidden) return false;
   if (!g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return true;
   if (!g_vr.viewCone) {  // the headset's field of view, round, with a margin for a quick turn
     float cone = 0;
@@ -1692,22 +1704,35 @@ bool ShowToast(ICoreWebView2Notification* n, const std::wstring& title, const st
   return true;
 }
 
-// ---- G-0: what Float costs the game (VrBenchStart) ----
+// ---- G-0, #13 P0: what Float costs the game (VrBenchStart) ----
 //
-// 3 s to read the card, then 4 phases of 10 s: Float shown as it is, Float
-// hidden (no overlay, the page not drawn), shown, hidden. In each, after 2 s
-// to settle, SteamVR's timing of every frame and, each second, the GPU use of
-// Float's processes. The difference is what Float costs; written to a JSON
-// file next to Float.ini, and summed up on a card.
+// 3 s to read the card, then 6 phases of 10 s, in the order shown, out of
+// sight, hidden, hidden, out of sight, shown (each state twice, around the
+// middle: a slow drift in the game weighs on them alike):
+//   shown        as it is
+//   out of sight as when nobody looks at it (V-4): the overlay keeps its last
+//                picture, nothing is copied to it; the page is still drawn
+//   hidden       no overlay, the page not drawn (WebView2's IsVisible false)
+// In each, after 2 s to settle: SteamVR's timing of every frame and, each
+// second, the GPU use, memory, CPU and page faults of all of Float's
+// processes (both windows': FloatProcessSet), and what the capture did.
+// Written to a JSON file next to Float.ini, and summed up on a card. Nothing
+// of the pages (addresses, titles, messages) goes into it.
 
-const ULONGLONG kBenchLeadMs = 3000, kBenchPhaseMs = 10000, kBenchSettleMs = 2000;
-const int kBenchPhases = 4;
+enum BenchState { kBenchShown, kBenchAway, kBenchHidden };
+const int kBenchOrder[] = {kBenchShown, kBenchAway, kBenchHidden, kBenchHidden, kBenchAway, kBenchShown};
+const int kBenchPhases = 6;
+const wchar_t* const kBenchNames[] = {L"shown", L"away", L"hidden"};
 
 void GlanceHand();
 std::string ToUtf8(const std::wstring& w);
 std::wstring JsonQuote(const std::wstring& s);
 
-void BenchHide(bool off) {
+int BenchState() { return g_vr.benchPhase >= 0 ? kBenchOrder[g_vr.benchPhase] : kBenchShown; }
+
+void BenchShow(int state) {
+  g_vr.benchAway = state == kBenchAway;
+  bool off = state == kBenchHidden;
   if (g_vr.benchOff == off) return;
   g_vr.benchOff = off;
   if (g.ctrl) g.ctrl->put_IsVisible(off ? FALSE : !IsIconic(g.hwnd));  // hidden: no frames to copy
@@ -1735,18 +1760,49 @@ void BenchFrames(vrbench::Phase* p) {
   }
 }
 
-// Copies to SteamVR while shown (settled): how many pictures a second Float sent.
-void BenchCopies() {
-  if (!g_vr.benchCopyAt) return;
-  g_vr.benchCopies += g_vr.capture.Frames() - g_vr.benchCopyFrom;
-  g_vr.benchCopyMs += GetTickCount64() - g_vr.benchCopyAt;
-  g_vr.benchCopyAt = 0;
+uint64_t Since(uint64_t now, uint64_t from) { return now >= from ? now - from : 0; }  // a restarted capture: 0
+
+// What the capture did since the phase settled: its frames, the copies, the textures to SteamVR.
+void BenchCounts() {
+  if (!g_vr.benchCountAt) return;
+  vrbench::CaptureUse& c = g_vr.bench[BenchState()].capture;
+  c.arrived += Since(g_vr.capture.Arrived(), g_vr.benchArrived0);
+  c.copied += Since(g_vr.capture.Frames(), g_vr.benchCopied0);
+  c.sent += Since(g_vr.sent, g_vr.benchSent0);
+  c.ms += GetTickCount64() - g_vr.benchCountAt;
+  g_vr.benchCountAt = 0;
+}
+
+// The first new picture since the phase began: copied when shown (what the
+// headset sees again), else a frame of the capture (the page drawn).
+void BenchFirstPicture(ULONGLONG now) {
+  if (g_vr.benchFirstSeen) return;
+  bool seen = BenchState() == kBenchShown ? g_vr.capture.Frames() > g_vr.benchCopiedStart
+                                          : g_vr.capture.Arrived() > g_vr.benchArrivedStart;
+  if (!seen) return;
+  g_vr.benchFirstSeen = true;
+  g_vr.bench[BenchState()].capture.firstPictureMs.back() = (long)(now - g_vr.benchPhaseAt);
+}
+
+// Each second: all of Float's processes, their sums, and (after the phase's
+// first sample) their CPU and page faults since the last one. *pids: who they are.
+void BenchProcesses(ULONGLONG now, std::vector<DWORD>* pids) {
+  std::vector<vrbench::Proc> set = FloatProcessSet(true);
+  vrbench::MemUse& m = g_vr.bench[BenchState()].mem;
+  m.Add(vrbench::TotalOf(set));
+  if (g_vr.benchProcsAt) m.Add(vrbench::RatesBetween(g_vr.benchProcs, set, now - g_vr.benchProcsAt));
+  for (const vrbench::Proc& p : set) pids->push_back(p.pid);
+  g_vr.benchProcs = std::move(set);
+  g_vr.benchProcsAt = now;
 }
 
 void BenchReset() {
   g_vr.benchAt = 0;
   g_vr.benchPhase = -1;
   g_vr.benchSettled = false;
+  g_vr.benchCountAt = 0;
+  g_vr.benchProcs.clear();
+  g_vr.benchProcsAt = 0;
   if (g_vr.gpuCounters) GpuStatsClose();
   g_vr.gpuCounters = false;
 }
@@ -1755,26 +1811,78 @@ void BenchReset() {
 void BenchStop() {
   if (!g_vr.benchAt) return;
   BenchReset();
-  BenchHide(false);
+  BenchShow(kBenchShown);
 }
 
-std::wstring SpreadJson(vrbench::Spread s) {
-  wchar_t b[64];
-  std::swprintf(b, 64, L"{\"median\": %.3f, \"p95\": %.3f}", s.median, s.p95);
+std::wstring SpreadJson(const std::vector<float>& v, const wchar_t* format = L"%.3f") {
+  if (v.empty()) return L"null";  // not measured: not zero
+  vrbench::Spread s = vrbench::SpreadOf(v);
+  wchar_t f[64], b[96];
+  std::swprintf(f, 64, L"{\"median\": %ls, \"p95\": %ls}", format, format);
+  std::swprintf(b, 96, f, s.median, s.p95);
   return b;
+}
+
+std::wstring FramesJson(const vrbench::Phase& p, float vrbench::Frame::*m) {
+  std::vector<float> v;
+  for (const vrbench::Frame& f : p.frames) v.push_back(f.*m);
+  return SpreadJson(v);
 }
 
 std::wstring PhaseJson(const vrbench::Phase& p) {
+  wchar_t b[512];
+  std::swprintf(b, 512, L"{\"frames\": %u, \"dropped\": %d, \"reprojected\": %d, ", (unsigned)p.frames.size(),
+                p.Dropped(), p.Reprojected());
+  std::wstring j = b;
+  if (p.frames.empty()) j = L"{\"frames\": 0, \"dropped\": null, \"reprojected\": null, ";  // no timings: not none dropped
+  j += L"\"gameGpuMs\": " + FramesJson(p, &vrbench::Frame::gameGpuMs) + L", \"compositorGpuMs\": " +
+       FramesJson(p, &vrbench::Frame::compositorGpuMs) + L", \"totalGpuMs\": " +
+       FramesJson(p, &vrbench::Frame::totalGpuMs) + L",\n    \"gpu\": ";
   vrbench::GpuUse u = p.MeanGpu();
-  wchar_t b[1024];
-  std::swprintf(b, 1024,
-                L"{\"frames\": %u, \"dropped\": %d, \"reprojected\": %d, \"gameGpuMs\": %ls, \"compositorGpuMs\": %ls, "
-                L"\"totalGpuMs\": %ls, \"float\": {\"samples\": %d, \"engine3d\": %.2f, \"copy\": %.2f, "
-                L"\"videoDecode\": %.2f, \"other\": %.2f, \"vramDedicatedMB\": %.1f, \"vramSharedMB\": %.1f}}",
-                (unsigned)p.frames.size(), p.Dropped(), p.Reprojected(), SpreadJson(p.Game()).c_str(),
-                SpreadJson(p.Compositor()).c_str(), SpreadJson(p.Total()).c_str(), u.samples, u.engine3d, u.copy,
-                u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
-  return b;
+  if (u.samples) {
+    std::swprintf(b, 512,
+                  L"{\"samples\": %d, \"engine3d\": %.2f, \"copy\": %.2f, \"videoDecode\": %.2f, \"other\": %.2f, "
+                  L"\"vramDedicatedMB\": %.1f, \"vramSharedMB\": %.1f}",
+                  u.samples, u.engine3d, u.copy, u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
+    j += b;
+  } else {
+    j += L"null";
+  }
+  const vrbench::MemUse& m = p.mem;
+  j += L",\n    \"memory\": ";
+  if (m.Samples()) {
+    std::swprintf(b, 512, L"{\"samples\": %d, \"processes\": %d, \"unread\": %d, \"kinds\": {", m.Samples(),
+                  m.processes, m.unread);
+    j += b;
+    bool first = true;
+    for (int k = 0; k < vrbench::kKinds; ++k) {
+      if (!m.kinds[k]) continue;
+      std::swprintf(b, 512, L"%ls\"%hs\": %d", first ? L"" : L", ", vrbench::KindName(k), m.kinds[k]);
+      j += b;
+      first = false;
+    }
+    j += L"}, \"wsMB\": " + SpreadJson(m.wsMB, L"%.1f") + L", \"privateWsMB\": " + SpreadJson(m.privateWsMB, L"%.1f") +
+         L", \"commitMB\": " + SpreadJson(m.commitMB, L"%.1f") + L", \"cpuPercent\": " +
+         SpreadJson(m.cpuPercent, L"%.1f") + L", \"pageFaultsPerSecond\": " + SpreadJson(m.faultsPerSecond, L"%.0f") +
+         L"}";
+  } else {
+    j += L"null";
+  }
+  const vrbench::CaptureUse& c = p.capture;
+  j += L",\n    \"capture\": ";
+  if (c.ms) {
+    std::swprintf(b, 512,
+                  L"{\"seconds\": %.1f, \"framesPerSecond\": %.1f, \"copiesPerSecond\": %.1f, "
+                  L"\"toSteamVrPerSecond\": %.1f, \"firstPictureMs\": [",
+                  c.ms / 1000.0, c.PerSecond(c.arrived), c.PerSecond(c.copied), c.PerSecond(c.sent));
+    j += b;
+    for (size_t i = 0; i < c.firstPictureMs.size(); ++i)
+      j += (i ? L", " : L"") + (c.firstPictureMs[i] < 0 ? std::wstring(L"null") : std::to_wstring(c.firstPictureMs[i]));
+    j += L"]}";
+  } else {
+    j += L"null";
+  }
+  return j + L"}";
 }
 
 // The result next to Float.ini: vr-bench[-discord]-YYYYMMDD-HHMMSS.json. Its name, or "".
@@ -1797,24 +1905,31 @@ std::wstring BenchWrite() {
   }
   RECT c = WebViewRect();
   SIZE tex = g_vr.capture.TextureSize();
-  wchar_t head[1024];
-  std::swprintf(head, 1024,
-                L"{\n  \"float\": \"%hs\",\n  \"exe\": \"%ls\",\n  \"window\": \"%ls\",\n  \"gpuYielded\": %ls,\n"
+  const vrbench::CaptureUse& shown = g_vr.bench[kBenchShown].capture;
+  wchar_t head[1536];
+  std::swprintf(head, 1536,
+                L"{\n  \"float\": \"%hs\",\n  \"exe\": \"%ls\",\n  \"window\": \"%ls\",\n"
+                L"  \"windows\": {\"main\": %ls, \"discord\": %ls},\n  \"gpuYielded\": %ls,\n"
                 L"  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
                 L"  \"renderTarget\": [%u, %u],\n  \"page\": [%ld, %ld],\n  \"texture\": [%ld, %ld],\n"
                 L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"maxFps\": %d,\n"
                 L"  \"pixelDensity\": %d,\n  \"pictureScale\": %.3f,\n"
                 L"  \"picturesPerSecond\": %.1f,\n  \"gpuCounters\": %ls,\n"
-                L"  \"frameTimings\": %ls,\n",
-                FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main", VrGpuYielded() ? L"true" : L"false",
+                L"  \"frameTimings\": %ls,\n"
+                L"  \"order\": [\"shown\", \"away\", \"hidden\", \"hidden\", \"away\", \"shown\"],\n"
+                L"  \"phaseSeconds\": %.1f,\n  \"settleSeconds\": %.1f,\n",
+                FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main",
+                FindWindowW(kMainClass, nullptr) ? L"true" : L"false",
+                FindWindowW(kDiscordClass, nullptr) ? L"true" : L"false", VrGpuYielded() ? L"true" : L"false",
                 JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
                 (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
                 g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0, kVrEdition ? g.cfg.vrPixelDensity : 0,
-                WindowPicture(),
-                g_vr.benchCopyMs ? g_vr.benchCopies * 1000.0 / g_vr.benchCopyMs : 0.0, g_vr.gpuCounters ? L"true" : L"false", g_vr.compositor ? L"true" : L"false");
-  std::wstring json = std::wstring(head) + L"  \"shown\": " + PhaseJson(g_vr.bench[0]) + L",\n  \"hidden\": " +
-                      PhaseJson(g_vr.bench[1]) + L",\n  \"summary\": " +
-                      JsonQuote(vrbench::Summary(g_vr.bench[0], g_vr.bench[1])) + L"\n}\n";
+                WindowPicture(), shown.PerSecond(shown.copied), g_vr.gpuCounters ? L"true" : L"false",
+                g_vr.compositor ? L"true" : L"false", g_vr.benchPhaseMs / 1000.0, g_vr.benchSettleMs / 1000.0);
+  std::wstring json = head;
+  for (int k = kBenchShown; k <= kBenchHidden; ++k)
+    json += L"  \"" + std::wstring(kBenchNames[k]) + L"\": " + PhaseJson(g_vr.bench[k]) + L",\n";
+  json += L"  \"summary\": " + JsonQuote(vrbench::Summary(g_vr.bench[kBenchShown], g_vr.bench[kBenchHidden])) + L"\n}\n";
   std::string u = ToUtf8(json);
   HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
   if (f == INVALID_HANDLE_VALUE) return L"";
@@ -1825,11 +1940,14 @@ std::wstring BenchWrite() {
 }
 
 void BenchFinish() {
-  BenchFrames(&g_vr.bench[1]);  // the last phase's last frames
+  BenchFrames(&g_vr.bench[BenchState()]);  // the last phase's last frames
+  BenchCounts();
   std::wstring name = BenchWrite();
+  g_vr.benchFile = name;
   BenchReset();
-  BenchHide(false);
-  ShowToast(nullptr, L"VR の負荷（Float を出した分）", vrbench::Summary(g_vr.bench[0], g_vr.bench[1]),
+  BenchShow(kBenchShown);
+  ShowToast(nullptr, L"VR の負荷（Float を出した分）",
+            vrbench::Summary(g_vr.bench[kBenchShown], g_vr.bench[kBenchHidden]),
             name.empty() ? L"結果を保存できませんでした" : L"保存：" + name, true, 20000);
 }
 
@@ -1837,46 +1955,58 @@ void BenchFinish() {
 void BenchStep() {
   if (!g_vr.benchAt) return;
   ULONGLONG now = GetTickCount64(), t = now - g_vr.benchAt;
-  if (t < kBenchLeadMs) return;
-  int k = (int)((t - kBenchLeadMs) / kBenchPhaseMs);
+  if (t < g_vr.benchLeadMs) return;
+  int k = (int)((t - g_vr.benchLeadMs) / g_vr.benchPhaseMs);
   if (k >= kBenchPhases) {
     BenchFinish();
     return;
   }
-  bool hidden = k % 2 == 1;
-  if (k != g_vr.benchPhase) {  // the next phase: what is left of the last one, then shown / hidden
-    if (g_vr.benchPhase >= 0) BenchFrames(&g_vr.bench[g_vr.benchPhase % 2]);
-    BenchCopies();
+  if (k != g_vr.benchPhase) {  // the next phase: what is left of the last one, then its state
+    if (g_vr.benchPhase >= 0) BenchFrames(&g_vr.bench[BenchState()]);
+    BenchCounts();
     if (g_vr.benchPhase < 0) CloseToast(false);  // the card that said it starts
     g_vr.benchPhase = k;
     g_vr.benchSettled = false;
-    BenchHide(hidden);
+    g_vr.benchPhaseAt = now;
+    g_vr.benchArrivedStart = g_vr.capture.Arrived();
+    g_vr.benchCopiedStart = g_vr.capture.Frames();
+    g_vr.benchFirstSeen = false;
+    g_vr.bench[BenchState()].capture.firstPictureMs.push_back(-1);
+    g_vr.benchProcs.clear();
+    g_vr.benchProcsAt = 0;
+    BenchShow(BenchState());
   }
+  BenchFirstPicture(now);
+  vrbench::Phase& phase = g_vr.bench[BenchState()];
   if (!g_vr.benchSettled) {
-    if ((t - kBenchLeadMs) % kBenchPhaseMs < kBenchSettleMs) return;
+    if ((t - g_vr.benchLeadMs) % g_vr.benchPhaseMs < g_vr.benchSettleMs) return;
     g_vr.benchSettled = true;
     g_vr.benchFrom = 0;
     vr::Compositor_FrameTiming last{};
     last.m_nSize = sizeof(last);
     if (g_vr.compositor && g_vr.compositor->GetFrameTiming(&last, 0)) g_vr.benchFrom = last.m_nFrameIndex;
+    std::vector<DWORD> pids;
+    BenchProcesses(now, &pids);
     vrbench::GpuUse skip;
-    if (g_vr.gpuCounters) GpuStatsSample(FloatProcesses(), &skip);  // the counters' interval starts here
-    if (!hidden) {
-      g_vr.benchCopyFrom = g_vr.capture.Frames();
-      g_vr.benchCopyAt = now;
-    }
+    if (g_vr.gpuCounters) GpuStatsSample(pids, &skip);  // the counters' interval starts here
+    g_vr.benchArrived0 = g_vr.capture.Arrived();
+    g_vr.benchCopied0 = g_vr.capture.Frames();
+    g_vr.benchSent0 = g_vr.sent;
+    g_vr.benchCountAt = now;
     g_vr.benchSampled = g_vr.benchFramesRead = now;
     return;
   }
   // SteamVR keeps the last 128 frames: read twice a second (up to 240 Hz); the counters once a second.
   if (now - g_vr.benchFramesRead >= 500) {
     g_vr.benchFramesRead = now;
-    BenchFrames(&g_vr.bench[hidden ? 1 : 0]);
+    BenchFrames(&phase);
   }
   if (now - g_vr.benchSampled < 1000) return;
   g_vr.benchSampled = now;
+  std::vector<DWORD> pids;
+  BenchProcesses(now, &pids);
   vrbench::GpuUse u;
-  if (g_vr.gpuCounters && GpuStatsSample(FloatProcesses(), &u)) g_vr.bench[hidden ? 1 : 0].AddGpu(u);
+  if (g_vr.gpuCounters && GpuStatsSample(pids, &u)) phase.AddGpu(u);
 }
 
 // V-3e: on a hand (VrGlance), the window shows as a watch does: once the wrist
@@ -2518,20 +2648,24 @@ bool VrWanted() { return g_vr.wanted || VrActive(); }
 bool VrBenching() { return g_vr.benchAt != 0; }
 bool VrGpuYielded() { DWORD p = BrowserGpuProcess(); return p && p == g_vr.yieldedGpu; }
 
-bool VrBenchStart(std::wstring* error) {
-  if (!g_vr.overlay) return *error = L"VR に表示していません", false;
+static bool BenchStart(std::wstring* error, ULONGLONG leadMs, ULONGLONG phaseMs, ULONGLONG settleMs) {
+  if (!g_vr.overlay && !g_vr.captureOnly) return *error = L"VR に表示していません", false;
   if (g_vr.benchAt) return true;
-  g_vr.bench[0] = vrbench::Phase{};
-  g_vr.bench[1] = vrbench::Phase{};
-  g_vr.benchCopies = g_vr.benchCopyMs = g_vr.benchCopyAt = 0;
+  for (vrbench::Phase& p : g_vr.bench) p = vrbench::Phase{};
+  g_vr.benchFile.clear();
+  g_vr.benchLeadMs = leadMs;
+  g_vr.benchPhaseMs = phaseMs;
+  g_vr.benchSettleMs = settleMs;
   g_vr.gpuCounters = GpuStatsOpen();
   g_vr.benchAt = GetTickCount64();
   g_vr.benchPhase = -1;
-  ShowToast(nullptr, L"VR の負荷を計測します（40 秒）",
-            L"そのまま遊んでいてください。Float が 10 秒ごとに消えたり出たりします",
-            g_vr.compositor ? L"" : L"SteamVR のフレーム時間は取れません（GPU の使用量だけ）", true, kBenchLeadMs);
+  ShowToast(nullptr, L"VR の負荷を計測します（1 分）",
+            L"そのまま遊んでいてください。Float が 10 秒ごとに「表示・視界外・非表示」を切り替えます",
+            g_vr.compositor ? L"" : L"SteamVR のフレーム時間は取れません（GPU とメモリだけ）", true, leadMs);
   return true;
 }
+
+bool VrBenchStart(std::wstring* error) { return BenchStart(error, 3000, 10000, 2000); }
 
 void VrStop() {
   if (g.hwnd) KillTimer(g.hwnd, kVrWatchTimer);
@@ -2714,6 +2848,7 @@ static void FrameStep() {
       }
       g_vr.overlay->SetOverlayTextureBounds(g_vr.handle, &b);
       g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);
+      ++g_vr.sent;
     }
     if (g_vr.dashShown) ShowDash();  // the tab: only while it is open
   }
@@ -2731,6 +2866,10 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 
 void VrTestAway(bool away) { g_vr.testAway = away; }
+
+bool VrTestBench(std::wstring* error) { return BenchStart(error, 300, 3000, 800); }
+const vrbench::Phase* VrTestBenchPhases() { return g_vr.bench; }
+std::wstring VrTestBenchFile() { return g_vr.benchFile; }
 
 // Self-test: the Japanese IME asked for a reading; the answer by VrTestKanjiResult.
 static std::vector<std::wstring> g_testKanji;
@@ -2846,6 +2985,12 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
 void VrTestAway(bool) {}
+bool VrTestBench(std::wstring* error) {
+  if (error) *error = L"no VR in this build";
+  return false;
+}
+const vrbench::Phase* VrTestBenchPhases() { return nullptr; }
+std::wstring VrTestBenchFile() { return L""; }
 void VrTestKanjiStart(const std::wstring&) {}
 std::wstring VrTestKanjiResult() { return L"{\"status\":\"not built with FLOAT_VR\"}"; }
 bool VrTestPointer(UINT, float, float, float) { return false; }

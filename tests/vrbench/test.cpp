@@ -89,6 +89,71 @@ int main() {
   Expect(Summary(shown, Phase{}) == L"SteamVR のフレーム時間なし・VRAM 210 MB", "summary without timings");
   Expect(Summary(hidden, shown) == L"ゲームの GPU -0.50 ms・合成 -0.25 ms・VRAM 不明", "summary without counters");
 
+  // #13 P0: both windows' processes, each once (a PID with its creation time).
+  auto P = [](uint32_t pid, uint64_t born, int kind, bool read = true, uint64_t wsMB = 10, uint64_t cpu = 0,
+              uint64_t faults = 0) {
+    Proc p;
+    p.pid = pid;
+    p.born = born;
+    p.kind = kind;
+    p.read = read;
+    p.ws = wsMB << 20;
+    p.privateWs = (wsMB / 2) << 20;
+    p.commit = (wsMB * 2) << 20;
+    p.cpu = cpu;
+    p.faults = faults;
+    return p;
+  };
+  std::vector<Proc> set;
+  Expect(AddProc(&set, P(100, 1, kHostMain)) && AddProc(&set, P(200, 2, kHostDiscord)), "two hosts");
+  Expect(AddProc(&set, P(300, 3, kBrowser)) && AddProc(&set, P(301, 4, kRenderer)), "the browser's processes");
+  Expect(!AddProc(&set, P(300, 3, kOther)) && set[2].kind == kBrowser, "found again by the tree walk: once, its kind kept");
+  Expect(AddProc(&set, P(400, 5, kOther)) && !AddProc(&set, P(400, 5, kGpuProcess)) && set[4].kind == kGpuProcess,
+         "found first as other, then known: the known kind");
+  Expect(AddProc(&set, P(301, 9, kRenderer)), "a reused PID (another creation time) is another process");
+  Expect(!AddProc(&set, P(0, 0, kOther)), "no PID: not added");
+  Expect(AddProc(&set, P(500, 0, kUtility, false)), "one that cannot be read is in the set");
+  Total t = TotalOf(set);
+  Expect(t.processes == 7 && t.unread == 1, "counted: 7, one unread");
+  Expect(t.ws == (60ull << 20) && t.privateWs == (30ull << 20) && t.commit == (120ull << 20),
+         "sums of the read ones only (unread: unknown, not zero)");
+  Expect(t.kinds[kHostMain] == 1 && t.kinds[kHostDiscord] == 1 && t.kinds[kBrowser] == 1 && t.kinds[kRenderer] == 2 &&
+             t.kinds[kGpuProcess] == 1 && t.kinds[kUtility] == 1,
+         "kinds counted");
+  Expect(std::string(KindName(kGpuProcess)) == "gpu" && KindNameW(kHostDiscord) == L"host-discord" &&
+             std::string(KindName(99)) == "other",
+         "kind names");
+
+  // CPU and page faults between two samples, of the processes in both.
+  std::vector<Proc> before{P(1, 1, kHostMain, true, 10, 1000000, 100), P(2, 2, kRenderer, true, 10, 0, 0),
+                      P(3, 3, kGpuProcess, true, 10, 500000, 10)};
+  std::vector<Proc> after{P(1, 1, kHostMain, true, 10, 3000000, 300), P(2, 7, kRenderer, true, 10, 9000000, 900),
+                      P(3, 3, kGpuProcess, false), P(4, 4, kUtility, true, 10, 5000000, 50)};
+  Rates r = RatesBetween(before, after, 1000);
+  // Only PID 1 is in both and read both times: 0.2 s of CPU in 1 s, 200 faults.
+  Expect(r.processes == 1 && Near(r.cpuPercent, 20) && Near(r.faultsPerSecond, 200),
+         "rates: a reused PID, an unread one and a new one left out");
+  Expect(RatesBetween(before, before, 0).processes == 0, "no time: no rates");
+  MemUse m;
+  m.Add(TotalOf(before));
+  m.Add(TotalOf(after));
+  m.Add(r);
+  Expect(m.Samples() == 2 && m.processes == 4 && m.unread == 1 && m.kinds[kUtility] == 1 && m.cpuPercent.size() == 1,
+         "memory samples of a phase");
+  Expect(Near(SpreadOf(m.wsMB).median, 30), "working set in MB");
+
+  // The capture's counts, a second.
+  CaptureUse c;
+  c.arrived = 90;
+  c.copied = 30;
+  c.ms = 3000;
+  Expect(Near(c.PerSecond(c.arrived), 30) && Near(c.PerSecond(c.copied), 10) && CaptureUse{}.PerSecond(5) == 0,
+         "per second");
+
+  // The card: the working set of all of Float's processes, when measured.
+  shown.mem.Add(TotalOf(before));
+  Expect(Summary(shown, hidden) == L"ゲームの GPU +0.50 ms・合成 +0.25 ms・VRAM 210 MB・メモリ 30 MB", "summary with memory");
+
   std::printf("%d failed\n", failures);
   return failures ? 1 : 0;
 }

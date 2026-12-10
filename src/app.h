@@ -191,7 +191,7 @@ void OpenDiscord();                     // the Discord window: started, or broug
 bool BringToFront(HWND w);              // another Float window (restored if minimized)
 
 // gpustats.cpp: GPU use of Float's processes (G-0; pdh.dll loaded only then)
-namespace vrbench { struct GpuUse; }
+namespace vrbench { struct GpuUse; struct Proc; struct Phase; }
 bool GpuStatsOpen();
 void GpuStatsClose();
 bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out);  // since the last one
@@ -202,6 +202,8 @@ const int kGpuBelowNormal = 1, kGpuNormal = 2;
 bool GpuSetPriority(DWORD pid, int priorityClass, long* error = nullptr);
 int GpuPriority(DWORD pid, long* error = nullptr);
 std::vector<DWORD> FloatProcesses();  // browser.cpp: Float and its browser's processes
+// #13 P0: both Float windows' processes (the shared browser's once); with counters, their memory and CPU.
+std::vector<vrbench::Proc> FloatProcessSet(bool counters);
 DWORD BrowserGpuProcess();            // browser.cpp: the browser's GPU process, or 0
 
 // vr.cpp: the window as a SteamVR overlay
@@ -245,6 +247,11 @@ std::wstring VrTestMenu(int use);
 void VrOnEdit(const std::wstring& m);
 // Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.
 std::wstring VrTestKeyboard(const std::wstring& text);
+// Self-test (#13 P0): the VR load measurement at a quicker pace (0.3 s, then 6 phases of 3 s,
+// 0.8 s to settle), in VR or the capture alone; its phases (shown, away, hidden: 3), the file written.
+bool VrTestBench(std::wstring* error);
+const vrbench::Phase* VrTestBenchPhases();
+std::wstring VrTestBenchFile();
 // Self-test: the VR notification's picture (RGBA, w x h).
 std::vector<uint8_t> VrTestToast(const std::wstring& title, const std::wstring& body, const std::wstring& hint,
                                  int* w, int* h);

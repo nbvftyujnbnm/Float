@@ -1883,6 +1883,24 @@ void Step() {
       std::swprintf(gpu, 256, L"%u processes, 3D %.1f%%, copy %.1f%%, video decode %.1f%%, other %.1f%%, VRAM %.1f MB, shared %.1f MB",
                     (unsigned)pids.size(), u.engine3d, u.copy, u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
       Record(L"gpu_counters", read && pids.size() > 1, std::wstring(read ? L"" : L"not read: ") + gpu, false);
+      // #13 P0: both windows' processes (the main window's runs beside this one), the
+      // shared browser's once, every one read.
+      std::vector<vrbench::Proc> set = FloatProcessSet(true);
+      vrbench::Total t = vrbench::TotalOf(set);
+      bool twice = false;
+      for (size_t i = 0; i < set.size(); ++i)
+        for (size_t j = i + 1; j < set.size(); ++j) twice = twice || set[i].pid == set[j].pid;
+      std::wstring kinds;
+      for (int k = 0; k < vrbench::kKinds; ++k)
+        if (t.kinds[k]) kinds += L" " + vrbench::KindNameW(k) + L"=" + std::to_wstring(t.kinds[k]);
+      wchar_t sum[160];
+      std::swprintf(sum, 160, L"%d processes, %d unread, WS %.1f MB, private WS %.1f MB, commit %.1f MB |", t.processes,
+                    t.unread, t.ws / 1048576.0, t.privateWs / 1048576.0, t.commit / 1048576.0);
+      Record(L"processes_both_windows",
+             !twice && t.unread == 0 && t.kinds[vrbench::kHostDiscord] == 1 && t.kinds[vrbench::kHostMain] == 1 &&
+                 t.kinds[vrbench::kBrowser] == 1 && t.kinds[vrbench::kRenderer] >= 2,
+             std::wstring(sum) + kinds + (twice ? L" | a PID twice" : L""));
+      if (HWND main = FindWindowW(kMainClass, nullptr)) PostMessageW(main, WM_CLOSE, 0, 0);  // the peer: done
       // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
       Eval(L"String(window.__sci)", [](const std::wstring& r) {
         Record(L"discord_telemetry_blocked", r == L"\"204\"", L"science POST status " + r, g_loaded);
@@ -1958,10 +1976,13 @@ void Report(const std::wstring& webview) {
             L"{\"webview\": " + JsonStr(webview) + L", \"args\": " + JsonStr(BrowserArguments()) + L"}\n");
 }
 
+// It stays (its processes are counted beside the Discord window's) until that
+// window closes it, or 60 s.
 void Start() {
   Report(L"ok");
   g_selftestExit = 0;
-  PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+  SetTimer(g.hwnd, kWatchdogTimer, 60000, nullptr);
+  g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><title>peer</title><body>peer");  // its renderer
 }
 
 }  // namespace peer
@@ -2163,13 +2184,58 @@ void Step() {
       Record(L"vr_edition_max_fps", rate >= 1 && rate <= g.cfg.vrMaxFps + 3,
              std::to_wstring((int)(rate + 0.5)) + L" pictures a second for SteamVR (VrMaxFps " +
                  std::to_wstring(g.cfg.vrMaxFps) + L"), over " + std::to_wstring(s).substr(0, 4) + L" s");
+      // #13 P0: the VR load measurement, quicker, the page still changing every frame.
+      std::wstring err;
+      if (!VrTestBench(&err)) {
+        Record(L"vr_bench_states", false, L"not started: " + err);
+        g_step = 7;  // on to the desktop
+        Animate(false, [] { Next(10); });
+        return;
+      }
+      Next(20000);
+      return;
+    }
+    case 7: {
+      const vrbench::Phase* p = VrTestBenchPhases();
+      std::wstring file = VrTestBenchFile();
+      std::wstring json = file.empty() ? L"" : ReadUtf8(g.selftestDir + L"\\" + file);
+      const wchar_t* names[] = {L"shown", L"away", L"hidden"};
+      bool mem = true;
+      std::wstring d = L"file " + (file.empty() ? std::wstring(L"none") : file);
+      for (int k = 0; k < 3; ++k) {
+        const vrbench::MemUse& m = p[k].mem;
+        const vrbench::CaptureUse& c = p[k].capture;
+        // All of FloatVR's processes, each read: the host, the browser, a renderer, ...
+        mem = mem && m.Samples() >= 2 && !m.cpuPercent.empty() && m.unread == 0 &&
+              m.kinds[vrbench::kHostMain] == 1 && m.kinds[vrbench::kBrowser] == 1 && m.kinds[vrbench::kRenderer] >= 1 &&
+              vrbench::SpreadOf(m.wsMB).median > 1;
+        wchar_t b[512];
+        std::swprintf(b, 512,
+                      L" | %ls: %d samples, %d processes (%d unread), WS %.1f MB, private WS %.1f MB, commit %.1f MB, "
+                      L"CPU %.1f%%, %.0f faults/s; capture %.1f s: %.1f frames/s, %.1f copies/s, first picture",
+                      names[k], m.Samples(), m.processes, m.unread, vrbench::SpreadOf(m.wsMB).median,
+                      vrbench::SpreadOf(m.privateWsMB).median, vrbench::SpreadOf(m.commitMB).median,
+                      vrbench::SpreadOf(m.cpuPercent).median, vrbench::SpreadOf(m.faultsPerSecond).median,
+                      c.ms / 1000.0, c.PerSecond(c.arrived), c.PerSecond(c.copied));
+        d += b;
+        for (long ms : c.firstPictureMs) d += L" " + (ms < 0 ? std::wstring(L"none") : std::to_wstring(ms) + L" ms");
+      }
+      d += L" | kinds:";
+      for (int k = 0; k < vrbench::kKinds; ++k)
+        if (p[0].mem.kinds[k]) d += L" " + vrbench::KindNameW(k) + L"=" + std::to_wstring(p[0].mem.kinds[k]);
+      // Shown: copies. Out of sight (V-4): the page is drawn, nothing copied. Hidden: seen in the log.
+      bool capture = p[0].capture.copied > 0 && p[1].capture.arrived > 0 && p[1].capture.copied == 0;
+      bool written = json.find(L"\"order\": [\"shown\", \"away\", \"hidden\"") != std::wstring::npos &&
+                     json.find(L"\"memory\": {\"samples\"") != std::wstring::npos &&
+                     json.find(L"\"frames\": 0, \"dropped\": null") != std::wstring::npos;  // no SteamVR: not zero
+      Record(L"vr_bench_states", mem && capture && written, d);
       Animate(false, [] {
         OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
         Next(800);
       });
       return;
     }
-    case 7: {
+    case 8: {
       // On the desktop: where it was, all of its pixels (G-2).
       auto same = [](const RECT& r) {
         return r.left == g_start.left && r.top == g_start.top && r.right == g_start.right && r.bottom == g_start.bottom;
@@ -2233,6 +2299,7 @@ bool SelfTestLightHome404() {
 void SelfTestOnNavigation() {
   if (g.selftestDir.empty()) return;
   if (g.memtest) return mt::OnNavigation();
+  if (g.selftestPeer) return;  // it waits for the Discord window
   if (g_step == 0) Next(2500);
 }
 
@@ -2251,6 +2318,10 @@ void SelfTestOnMessage(const std::wstring& msg) {
 void SelfTestTimer(UINT id) {
   if (g.selftestDir.empty() || (id != kStepTimer && id != kWatchdogTimer)) return;
   KillTimer(g.hwnd, id);
+  if (g.selftestPeer) {  // not closed by the Discord window: it reported already
+    PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+    return;
+  }
   if (g.memtest) {
     if (id == kWatchdogTimer) mt::Finish(L"\"watchdog at phase " + std::to_wstring(mt::phase) + L"\"");
     else mt::Step();

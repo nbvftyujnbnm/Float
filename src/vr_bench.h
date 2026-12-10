@@ -44,10 +44,149 @@ struct GpuUse {
   int samples = 0;
 };
 
-// Frames and GPU use while Float was shown, or hidden and stopped.
+// ---- #13 P0: the memory and CPU of all of Float's processes ----
+//
+// Float's two windows (main and Discord) share one WebView2 browser: its
+// browser, GPU and utility processes and both windows' renderers belong to
+// both. The set is the union of the two hosts and the browser's processes,
+// each counted once. A PID alone does not name a process (Windows reuses it):
+// with its creation time it does.
+
+enum Kind { kHostMain, kHostDiscord, kBrowser, kRenderer, kGpuProcess, kUtility, kOther, kKinds };
+
+inline const char* KindName(int k) {
+  static const char* const names[kKinds] = {"host-main", "host-discord", "browser", "renderer",
+                                            "gpu", "utility", "other"};
+  return k >= 0 && k < kKinds ? names[k] : "other";
+}
+
+inline std::wstring KindNameW(int k) {
+  std::wstring w;
+  for (const char* c = KindName(k); *c; ++c) w += (wchar_t)*c;
+  return w;
+}
+
+// One of Float's processes at one moment.
+struct Proc {
+  uint32_t pid = 0;
+  uint64_t born = 0;          // creation time (FILETIME): a reused PID is another process
+  int kind = kOther;
+  bool read = false;          // its counters could be read (else unknown, not zero)
+  uint64_t ws = 0, privateWs = 0, commit = 0;  // bytes: working set, its private part, private commit
+  uint64_t faults = 0;        // page faults since it started
+  uint64_t cpu = 0;           // kernel + user time, 100 ns
+};
+
+inline bool Same(const Proc& a, const Proc& b) { return a.pid == b.pid && a.born == b.born; }
+
+// Adds a process unless it is in already. Found again with a known kind, an
+// "other" takes that kind (the browser's list knows more than the tree walk).
+inline bool AddProc(std::vector<Proc>* set, const Proc& p) {
+  if (!p.pid) return false;
+  for (Proc& o : *set) {
+    if (!Same(o, p)) continue;
+    if (o.kind == kOther) o.kind = p.kind;
+    if (!o.read && p.read) {
+      int kind = o.kind;
+      o = p;
+      o.kind = kind;
+    }
+    return false;
+  }
+  set->push_back(p);
+  return true;
+}
+
+// All of them at one moment: sums of what could be read.
+struct Total {
+  uint64_t ws = 0, privateWs = 0, commit = 0, faults = 0, cpu = 0;
+  int processes = 0, unread = 0;
+  int kinds[kKinds] = {};
+};
+
+inline Total TotalOf(const std::vector<Proc>& set) {
+  Total t;
+  for (const Proc& p : set) {
+    ++t.processes;
+    ++t.kinds[p.kind >= 0 && p.kind < kKinds ? p.kind : kOther];
+    if (!p.read) {
+      ++t.unread;
+      continue;
+    }
+    t.ws += p.ws;
+    t.privateWs += p.privateWs;
+    t.commit += p.commit;
+    t.faults += p.faults;
+    t.cpu += p.cpu;
+  }
+  return t;
+}
+
+// From one sample to the next, `ms` later: CPU in % of one core and page
+// faults a second, of the processes read in both (one that started or ended
+// in between is left out: its share of the time is not known).
+struct Rates {
+  double cpuPercent = 0, faultsPerSecond = 0;
+  int processes = 0;
+};
+
+inline Rates RatesBetween(const std::vector<Proc>& before, const std::vector<Proc>& after, uint64_t ms) {
+  Rates r;
+  if (!ms) return r;
+  uint64_t cpu = 0, faults = 0;
+  for (const Proc& b : after) {
+    if (!b.read) continue;
+    for (const Proc& a : before) {
+      if (!Same(a, b) || !a.read || b.cpu < a.cpu || b.faults < a.faults) continue;
+      cpu += b.cpu - a.cpu;
+      faults += b.faults - a.faults;
+      ++r.processes;
+      break;
+    }
+  }
+  r.cpuPercent = cpu / 10000.0 / (double)ms * 100.0;
+  r.faultsPerSecond = faults * 1000.0 / (double)ms;
+  return r;
+}
+
+// Each second of a phase: what all of Float's processes held and used.
+struct MemUse {
+  std::vector<float> wsMB, privateWsMB, commitMB, cpuPercent, faultsPerSecond;
+  int processes = 0, unread = 0;  // the most seen in one sample
+  int kinds[kKinds] = {};         // ... in the sample with the most processes
+
+  void Add(const Total& t) {
+    const double mb = 1024.0 * 1024.0;
+    wsMB.push_back((float)(t.ws / mb));
+    privateWsMB.push_back((float)(t.privateWs / mb));
+    commitMB.push_back((float)(t.commit / mb));
+    if (t.processes > processes)
+      for (int k = 0; k < kKinds; ++k) kinds[k] = t.kinds[k];
+    processes = std::max(processes, t.processes);
+    unread = std::max(unread, t.unread);
+  }
+  void Add(const Rates& r) {
+    cpuPercent.push_back((float)r.cpuPercent);
+    faultsPerSecond.push_back((float)r.faultsPerSecond);
+  }
+  int Samples() const { return (int)wsMB.size(); }
+};
+
+// What the window capture did in a phase (Windows.Graphics.Capture's frames,
+// the copies of them, the textures given to SteamVR), and for each phase of
+// this kind how long after it began the first new picture came (-1: none).
+struct CaptureUse {
+  uint64_t arrived = 0, copied = 0, sent = 0, ms = 0;
+  std::vector<long> firstPictureMs;
+  double PerSecond(uint64_t n) const { return ms ? n * 1000.0 / (double)ms : 0; }
+};
+
+// Frames and use while Float was shown, out of sight or hidden.
 struct Phase {
   std::vector<Frame> frames;
   GpuUse gpu;
+  MemUse mem;
+  CaptureUse capture;
   void Add(const Frame& f) {
     for (const Frame& o : frames)
       if (o.index == f.index) return;  // timings are read overlapping
@@ -117,7 +256,7 @@ inline void AddEngine(GpuUse* g, const std::wstring& engine, double percent) {
 }
 
 // What Float adds (shown minus hidden), as one line for the VR card:
-// "ゲームの GPU +0.42 ms・合成 +0.11 ms・VRAM 214 MB".
+// "ゲームの GPU +0.42 ms・合成 +0.11 ms・VRAM 214 MB・メモリ 180 MB".
 inline std::wstring Signed(float ms) {
   wchar_t b[32];
   std::swprintf(b, 32, L"%+.2f ms", ms);
@@ -136,7 +275,13 @@ inline std::wstring Summary(const Phase& shown, const Phase& hidden) {
   wchar_t b[48];
   if (u.samples) std::swprintf(b, 48, L"・VRAM %.0f MB", u.dedicatedMB);
   else std::swprintf(b, 48, L"・VRAM 不明");
-  return s + b;
+  s += b;
+  // #13: the working set of all of Float's processes (both windows), shown.
+  if (shown.mem.Samples()) {
+    std::swprintf(b, 48, L"・メモリ %.0f MB", SpreadOf(shown.mem.wsMB).median);
+    s += b;
+  }
+  return s;
 }
 
 }  // namespace vrbench

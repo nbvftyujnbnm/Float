@@ -1,11 +1,13 @@
 // WebView2 setup and events.
 #include "app.h"
 
+#include <psapi.h>
 #include <shlwapi.h>
 #include <tlhelp32.h>
 
 #include <cwchar>
 #include "discord.h"
+#include "vr_bench.h"
 #include "resource.h"
 #include "version.h"
 
@@ -1002,20 +1004,144 @@ void TrimProcessTree() {
   SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
-// Float and the WebView2 processes of its browser (shared with the other Float
-// window): renderers, the GPU process, utilities.
-std::vector<DWORD> FloatProcesses() {
-  std::vector<DWORD> pids{GetCurrentProcessId()};
+namespace {
+
+uint64_t FileTime64(const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+
+uint64_t BornAt(HANDLE h) {
+  FILETIME c{}, e, k, u;
+  return GetProcessTimes(h, &c, &e, &k, &u) ? FileTime64(c) : 0;
+}
+
+std::wstring ImagePath(HANDLE h) {
+  wchar_t b[MAX_PATH * 2];
+  DWORD n = ARRAYSIZE(b);
+  return QueryFullProcessImageNameW(h, 0, b, &n) ? std::wstring(b, n) : L"";
+}
+
+bool IsWebView2Image(const std::wstring& path) {
+  size_t slash = path.find_last_of(L"\\/");
+  return _wcsicmp(path.c_str() + (slash == std::wstring::npos ? 0 : slash + 1), L"msedgewebview2.exe") == 0;
+}
+
+// PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 2004+), spelled out for older SDKs.
+struct PmcEx2 {
+  DWORD cb;
+  DWORD PageFaultCount;
+  SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+      QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage,
+      PrivateUsage, PrivateWorkingSetSize;
+  ULONG64 SharedCommitUsage;
+};
+
+void ReadCounters(HANDLE h, vrbench::Proc* p) {
+  PmcEx2 m{};
+  m.cb = sizeof(m);
+  bool ok = GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof(m));
+  if (ok) {
+    p->privateWs = m.PrivateWorkingSetSize;
+  } else {
+    m.cb = sizeof(PROCESS_MEMORY_COUNTERS_EX);
+    ok = GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), m.cb);
+  }
+  FILETIME c, e, k, u;
+  if (!ok || !GetProcessTimes(h, &c, &e, &k, &u)) return;
+  p->ws = m.WorkingSetSize;
+  p->commit = m.PrivateUsage;
+  p->faults = m.PageFaultCount;
+  p->cpu = FileTime64(k) + FileTime64(u);
+  p->read = true;
+}
+
+int KindOf(COREWEBVIEW2_PROCESS_KIND k) {
+  switch (k) {
+    case COREWEBVIEW2_PROCESS_KIND_BROWSER: return vrbench::kBrowser;
+    case COREWEBVIEW2_PROCESS_KIND_RENDERER: return vrbench::kRenderer;
+    case COREWEBVIEW2_PROCESS_KIND_GPU: return vrbench::kGpuProcess;
+    case COREWEBVIEW2_PROCESS_KIND_UTILITY: return vrbench::kUtility;
+    default: return vrbench::kOther;
+  }
+}
+
+}  // namespace
+
+// #13 P0: all of Float's processes, both windows' (they share one WebView2
+// browser): this window's host, the other window's host (the same exe: the
+// same WebView2 data), the browser's processes (GetProcessInfos), and the
+// WebView2 processes any of them started (the crash handler is in no list).
+// Each once, by PID and creation time. With `counters`, each one's memory
+// and CPU; one Windows does not let Float read stays in the set, unread.
+std::vector<vrbench::Proc> FloatProcessSet(bool counters) {
+  std::vector<vrbench::Proc> set;
+  DWORD self = GetCurrentProcessId();
+  std::wstring exe = ImagePath(GetCurrentProcess());
+  // A process as `kind`. notBefore: its creation time is not before it (a
+  // child is younger than its parent: else the PID was reused). image: the
+  // exe it must run (empty: msedgewebview2.exe).
+  auto look = [&](DWORD pid, int kind, uint64_t notBefore, const std::wstring& image) {
+    vrbench::Proc p;
+    p.pid = pid;
+    p.kind = kind;
+    HANDLE h = pid == self ? GetCurrentProcess() : OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) {
+      // Listed by WebView2 but not open to Float (another session's sandbox?): counted, unread.
+      if (kind != vrbench::kOther && image.empty()) vrbench::AddProc(&set, p);
+      return;
+    }
+    p.born = BornAt(h);
+    std::wstring path = pid == self ? exe : ImagePath(h);
+    bool ours = p.born >= notBefore &&
+                (image.empty() ? IsWebView2Image(path) : _wcsicmp(path.c_str(), image.c_str()) == 0);
+    if (ours && counters) ReadCounters(h, &p);
+    if (pid != self) CloseHandle(h);
+    if (ours) vrbench::AddProc(&set, p);
+  };
+  look(self, g.discord ? vrbench::kHostDiscord : vrbench::kHostMain, 0, exe);
+  DWORD other = 0;
+  if (HWND w = FindWindowW(g.discord ? kMainClass : kDiscordClass, nullptr)) GetWindowThreadProcessId(w, &other);
+  if (other && other != self && !exe.empty())
+    look(other, g.discord ? vrbench::kHostMain : vrbench::kHostDiscord, 0, exe);
   ComPtr<ICoreWebView2ProcessInfoCollection> list;
   auto env8 = g.env.As<ICoreWebView2Environment8>();
   UINT n = 0;
-  if (!env8 || FAILED(env8->GetProcessInfos(list.Put())) || !list || FAILED(list->get_Count(&n))) return pids;
-  for (UINT i = 0; i < n; ++i) {
-    ComPtr<ICoreWebView2ProcessInfo> p;
-    INT32 pid = 0;
-    if (SUCCEEDED(list->GetValueAtIndex(i, p.Put())) && p && SUCCEEDED(p->get_ProcessId(&pid)) && pid > 0)
-      pids.push_back((DWORD)pid);
+  if (env8 && SUCCEEDED(env8->GetProcessInfos(list.Put())) && list && SUCCEEDED(list->get_Count(&n))) {
+    for (UINT i = 0; i < n; ++i) {
+      ComPtr<ICoreWebView2ProcessInfo> info;
+      COREWEBVIEW2_PROCESS_KIND kind = COREWEBVIEW2_PROCESS_KIND_BROWSER;
+      INT32 pid = 0;
+      if (SUCCEEDED(list->GetValueAtIndex(i, info.Put())) && info && SUCCEEDED(info->get_ProcessId(&pid)) &&
+          pid > 0 && SUCCEEDED(info->get_Kind(&kind)))
+        look((DWORD)pid, KindOf(kind), 0, L"");
+    }
   }
+  // The WebView2 processes started by those (the tree, as Windows has it now).
+  struct Entry { DWORD pid, parent; };
+  std::vector<Entry> all;
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+      if (_wcsicmp(pe.szExeFile, L"msedgewebview2.exe") == 0) all.push_back({pe.th32ProcessID, pe.th32ParentProcessID});
+    CloseHandle(snap);
+  }
+  for (size_t i = 0; i < set.size(); ++i) {
+    if (!set[i].born) continue;  // unread: its children cannot be told from a reused PID's
+    for (const Entry& e : all) {
+      if (e.parent != set[i].pid) continue;
+      bool known = false;
+      for (const vrbench::Proc& o : set) known = known || o.pid == e.pid;
+      if (!known) look(e.pid, vrbench::kOther, set[i].born, L"");
+    }
+  }
+  return set;
+}
+
+// Float and the WebView2 processes of its browser (shared with the other Float
+// window): renderers, the GPU process, utilities.
+std::vector<DWORD> FloatProcesses() {
+  std::vector<DWORD> pids;
+  for (const vrbench::Proc& p : FloatProcessSet(false)) pids.push_back(p.pid);
   return pids;
 }
 

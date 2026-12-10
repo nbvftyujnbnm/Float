@@ -1017,7 +1017,7 @@ HMENU BuildMenu() {
     if (VrActive()) {
       add(m, IDM_DESKTOP, L"PC の画面にも出す", !g_parked);
       add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
-      add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
+      add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（1 分）", VrBenching());
     } else {
       add(m, IDM_NONE, L"SteamVR の起動待ち（起動すると VR に出ます）", false, false);
     }
@@ -1073,7 +1073,7 @@ HMENU BuildMenu() {
     add(m, IDM_VR_TOGGLE,
         VrWanted() && !VrActive() ? L"VR（SteamVR）に表示（SteamVR の起動待ち）" : L"VR（SteamVR）に表示", VrWanted());
     if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
-    if (VrActive()) add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
+    if (VrActive()) add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（1 分）", VrBenching());
     sep(m);
     add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
   } else {
