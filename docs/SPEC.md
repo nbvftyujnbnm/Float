@@ -92,10 +92,10 @@ CI が各項目を自動で検証する（7 章）。
 
 | ID | 要件 | 検証 |
 |---|---|---|
-| S-1 | 新しいウィンドウ要求は http / https のときだけ同じ窓で開く | 手動 |
-| S-2 | ダウンロードはすべてキャンセルする | 手動 |
-| S-3 | 許可する権限は自動再生だけ（カメラ・マイク・位置情報・通知・クリップボード読み取りは拒否） | 手動 |
-| S-4 | パスワード保存・自動入力・スワイプによる戻る／進むは無効 | 手動 |
+| S-1 | 新しいウィンドウ要求は、ユーザーの操作による http / https のときだけ同じ窓で開く（それ以外は捨てる） | self（security_new_window_dropped, security_new_window_same） |
+| S-2 | ダウンロードはすべてキャンセルする | self（security_download_cancelled） |
+| S-3 | 許可する権限は自動再生だけ（カメラ・マイク・位置情報・通知・クリップボード読み取りは拒否） | self（security_permissions） |
+| S-4 | パスワード保存・自動入力・スワイプによる戻る／進むは無効 | self（security_settings） |
 | S-5 | ジェスチャー通知は物理キーと窓上のポインターを確認する。フィットと縦横比の通知は現在の文書でホストが開始した操作と照合する | fit（gestures, iframe）, self（aspect_message） |
 | S-6 | レンダラーのサンドボックスとサイト分離を無効にしない（`--single-process`・`--no-sandbox` などを既定で使わない） | spec（5 章の引数） |
 | S-7 | MinGW 版の `WebView2Loader.dll` は exe と同じフォルダーからだけ読み込む | 手動 |

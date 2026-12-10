@@ -220,7 +220,8 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
   さらにホスト側で**物理的なキー／マウスの状態**（Alt、Shift、左ボタン）を確認するので、
   ページのスクリプトだけでは窓を動かしたりメニューを開いたりできない。
 - `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。
-- 新しいウィンドウ要求は http/https のときだけ、同じ窓で開く。
+- 新しいウィンドウ要求は、ユーザーの操作による http/https のときだけ同じ窓で開く。ダウンロードはすべてキャンセルし、
+  権限は自動再生だけ許可する（self-test の `security_*` で確認）。
 - Float 自身の通信は起動時の更新の確認だけ（4.6）。応答からは版の番号（`[0-9A-Za-z.-]` だけ）しか使わず、
   ダウンロードも実行もしない。
 
@@ -279,7 +280,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | テスト | 内容 |
 |---|---|
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
-| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）と、SteamVR の起動待ちへの出入りも確認する。結果 JSON とスクリーンショットを出力 |
+| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）と、SteamVR の起動待ちへの出入りも確認する。セキュリティの設定（新しいウィンドウ・ダウンロード・権限・パスワード保存など）は、ページから実際に要求して確かめる。結果 JSON とスクリーンショットを出力 |
 | `tests/vr/test.cpp` | VR の窓の置き場所の計算（`vr_pose.h`）：つかむ・動かす・ひねる・押す／引く・頭の方へ向け直す・`VrPlace` の読み書き。SteamVR なしで g++ だけで動く（spec ワークフロー） |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 | `tests/memory/run.ps1` / 開発版の `bench.cmd` | 再生中のメモリ計測（CI と実機）。結果は [MEASUREMENTS.md](MEASUREMENTS.md) |

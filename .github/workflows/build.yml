@@ -31,7 +31,7 @@ jobs:
         run: |
           $out = "Float-win-${{ matrix.arch }}".ToLower()
           New-Item -ItemType Directory $out | Out-Null
-          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, README.md $out
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $out
           Get-ChildItem $out | Format-Table Name, Length
       - name: Exe size budget (docs/SPEC.md P-8)
         shell: pwsh
@@ -137,7 +137,7 @@ jobs:
         run: |
           $d = 'float-dev-x64'
           New-Item -ItemType Directory -Force "$d/tests/memory" | Out-Null
-          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, README.md $d
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $d
           Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/long.cmd, tests/memory/dev/README-dev.txt $d
           Copy-Item tests/memory/media.html, tests/memory/mse.html, tests/memory/media*.webm "$d/tests/memory"
           Copy-Item tests/budget.json "$d/tests"

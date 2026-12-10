@@ -77,6 +77,46 @@ void Eval(const wchar_t* js, std::function<void(const std::wstring&)> cb) {
 
 bool Passed(const std::wstring& json) { return json.find(L"\"pass\":true") != std::wstring::npos; }
 
+// A real click at CSS pixels: the browser's input path, so the page gets a
+// trusted click with user activation, as from the mouse.
+void Click(int x, int y) {
+  for (const wchar_t* type : {L"mousePressed", L"mouseReleased"}) {
+    wchar_t json[160];
+    wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
+              type, x, y, type[5] == L'P' ? 1 : 0);
+    g.wv->CallDevToolsProtocolMethod(
+        L"Input.dispatchMouseEvent", json,
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([](HRESULT, LPCWSTR) { return S_OK; }).Get());
+  }
+}
+
+// The security tests' page (https://float.example/selftest, served by Float):
+// four targets, top to bottom, each 200 x 40 CSS px from (10, y).
+const int kSecFile = 10, kSecAsk = 60, kSecDownload = 110, kSecHttps = 160;
+std::wstring SecurityPageJs(const std::wstring& downloadName) {
+  return L"(()=>{const add=(tag,id,top,attrs,text)=>{const e=document.createElement(tag);e.id=id;e.textContent=text;"
+         L"Object.assign(e.style,{position:'fixed',left:'10px',top:top+'px',width:'200px',height:'40px',"
+         L"display:'block',margin:0});for(const k in attrs)e.setAttribute(k,attrs[k]);"
+         L"document.body.appendChild(e);return e};"
+         L"add('a','f'," + std::to_wstring(kSecFile) + L",{href:'file:///C:/Windows/win.ini',target:'_blank'},'file');"
+         L"add('button','p'," + std::to_wstring(kSecAsk) + L",{},'ask').onclick=async()=>{"
+         L"const r={},no=e=>e&&e.name||String(e),md=navigator.mediaDevices;"
+         L"try{await md.getUserMedia({video:true});r.camera='allowed'}catch(e){r.camera=no(e)}"
+         L"try{await md.getUserMedia({audio:true});r.mic='allowed'}catch(e){r.mic=no(e)}"
+         L"try{r.notify=await Notification.requestPermission()}catch(e){r.notify=no(e)}"
+         L"r.geo=await new Promise(res=>{try{navigator.geolocation.getCurrentPosition(()=>res('allowed'),"
+         L"e=>res('error '+e.code),{timeout:4000})}catch(e){res(no(e))}});"
+         L"try{await navigator.clipboard.readText();r.clip='allowed'}catch(e){r.clip=no(e)}"
+         L"r.secure=isSecureContext;window.__s3=r};"
+         L"add('a','d'," + std::to_wstring(kSecDownload) + L",{href:URL.createObjectURL(new Blob(['float'])),"
+         L"download:'" + downloadName + L"'},'download');"
+         L"add('a','h'," + std::to_wstring(kSecHttps) + L",{href:'https://float.example/selftest?popup=1',target:'_blank'},'https');"
+         L"window.__s='first';window.__opened=String(window.open('https://float.example/selftest?script=1'));"
+         L"return location.href})()";
+}
+int g_secDownloads = 0;
+std::wstring g_secDownloadName;
+
 int Dist(COLORREF a, COLORREF b) {
   return std::abs(GetRValue(a) - GetRValue(b)) + std::abs(GetGValue(a) - GetGValue(b)) +
          std::abs(GetBValue(a) - GetBValue(b));
@@ -782,11 +822,73 @@ void Step() {
         Next(500);
       });
       return;
-    case 41:  // the update check, against the real GitHub releases (informational: network)
+    case 41:  // security (S-1 to S-4) on a plain https page Float serves itself
+      g.wv->Navigate(L"https://float.example/selftest");
+      Next(2500);
+      return;
+    case 42:  // S-1: a script's window.open and a clicked file: link open nothing
+      g_secDownloads = SelfTestSecurity().downloads;
+      g_secDownloadName = L"float-selftest-" + std::to_wstring(GetTickCount64()) + L".txt";
+      Eval(SecurityPageJs(g_secDownloadName).c_str(), [](const std::wstring&) {
+        Click(110, kSecFile + 20);
+        Next(1500);
+      });
+      return;
+    case 43:
+      Eval(L"(()=>({pass:window.__s==='first'&&location.search==='',opened:window.__opened,href:location.href}))()",
+           [](const std::wstring& r) {
+             Record(L"security_new_window_dropped", Passed(r), r);
+             Click(110, kSecAsk + 20);  // S-3: the page asks for camera, mic, notifications, location, clipboard
+             Next(7000);
+           });
+      return;
+    case 44:
+      Eval(L"window.__s3||null", [](const std::wstring& r) {
+        const SelfTestSecurityLog& log = SelfTestSecurity();
+        auto has = [&](const wchar_t* s) { return r.find(s) != std::wstring::npos; };
+        bool refused = has(L"\"secure\":true") && !has(L"\"allowed\"") && !has(L"\"granted\"");
+        Record(L"security_permissions", refused && log.allowed.empty(),
+               L"page " + r + L" | host asked " + std::to_wstring(log.asked) + L", allowed other than autoplay: [" +
+                   log.allowed + L"]");
+        Click(110, kSecDownload + 20);  // S-2: a download link
+        Next(2500);
+      });
+      return;
+    case 45: {
+      const SelfTestSecurityLog& log = SelfTestSecurity();
+      bool started = log.downloads == g_secDownloads + 1, onDisk = false;
+      if (!log.downloadPath.empty()) onDisk = GetFileAttributesW(log.downloadPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+      Record(L"security_download_cancelled", started && !onDisk,
+             L"downloads started " + std::to_wstring(log.downloads - g_secDownloads) + L", would be " +
+                 log.downloadPath + (onDisk ? L" (on disk!)" : L" (not on disk)"));
+      // S-4: no password saving, no autofill, no swipe back / forward
+      ComPtr<ICoreWebView2Settings> s;
+      g.wv->get_Settings(s.Put());
+      BOOL pw = TRUE, fill = TRUE, swipe = TRUE;
+      if (auto s4 = s.As<ICoreWebView2Settings4>()) {
+        s4->get_IsPasswordAutosaveEnabled(&pw);
+        s4->get_IsGeneralAutofillEnabled(&fill);
+      }
+      if (auto s6 = s.As<ICoreWebView2Settings6>()) s6->get_IsSwipeNavigationEnabled(&swipe);
+      Record(L"security_settings", !pw && !fill && !swipe,
+             std::wstring(L"password autosave ") + (pw ? L"on" : L"off") + L", autofill " + (fill ? L"on" : L"off") +
+                 L", swipe navigation " + (swipe ? L"on" : L"off"));
+      Click(110, kSecHttps + 20);  // S-1: a clicked https link with target=_blank: in this window
+      Next(2500);
+      return;
+    }
+    case 46:
+      Eval(L"(()=>({pass:location.search==='?popup=1'&&window.__s===undefined,href:location.href}))()",
+           [](const std::wstring& r) {
+             Record(L"security_new_window_same", Passed(r), r);
+             Next(500);
+           });
+      return;
+    case 47:  // the update check, against the real GitHub releases (informational: network)
       UpdateCheckStart(0);
       Next(12000);
       return;
-    case 42: {
+    case 48: {
       const std::wstring& st = UpdateStatus();
       bool answered = st.rfind(L"none", 0) == 0 || st.rfind(L"newer", 0) == 0;
       Record(L"update_check", answered,
@@ -794,7 +896,7 @@ void Step() {
       Next(500);
       return;
     }
-    case 43:
+    case 49:
       Finish();
       return;
   }

@@ -255,7 +255,13 @@ ComPtr<ICoreWebView2WebResourceResponse> PageResponse(const std::wstring& uri) {
 #endif
   bool page = res != 0;
   std::string body;
-  if (page) {
+#ifdef FLOAT_SELFTEST
+  if (IsLocalPage(uri, kPlayerPrefix, L"selftest")) {  // a plain https page: the security tests
+    body = "<!doctype html><meta charset=utf-8><title>Float self-test</title><body>";
+    page = true;
+  }
+#endif
+  if (res) {
     std::wstring html = LoadTextResource(res);
     int n = WideCharToMultiByte(CP_UTF8, 0, html.c_str(), (int)html.size(), nullptr, 0, nullptr, nullptr);
     body.resize(n);
@@ -606,6 +612,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
               a->put_State(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
             else if (k != COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION)
               a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+#ifdef FLOAT_SELFTEST
+            COREWEBVIEW2_PERMISSION_STATE st = COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
+            a->get_State(&st);
+            ++SelfTestSecurity().asked;
+            if (st == COREWEBVIEW2_PERMISSION_STATE_ALLOW && k != COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY)
+              SelfTestSecurity().allowed += std::to_wstring((int)k) + L",";
+#endif
             return S_OK;
           }).Get(), &t);
 
@@ -628,6 +641,11 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             [](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) -> HRESULT {
               a->put_Cancel(TRUE);
               a->put_Handled(TRUE);
+#ifdef FLOAT_SELFTEST
+              ++SelfTestSecurity().downloads;
+              CoStr path;
+              if (SUCCEEDED(a->get_ResultFilePath(path.Put()))) SelfTestSecurity().downloadPath = path.Get();
+#endif
               return S_OK;
             }).Get(), &t);
   }
@@ -711,6 +729,10 @@ void BlockYouTubeWorker(bool on) {
 
 #ifdef FLOAT_SELFTEST
 int SelfTestLightHomeReloads() { return lightHomeReloads; }
+SelfTestSecurityLog& SelfTestSecurity() {
+  static SelfTestSecurityLog log;
+  return log;
+}
 #endif
 
 void BrowserInit() {

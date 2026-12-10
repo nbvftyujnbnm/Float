@@ -38,7 +38,7 @@ jobs:
         run: |
           $d = "Float-${{ inputs.tag }}-win-${{ matrix.arch }}".ToLower() -replace '^float-v', 'Float-'
           New-Item -ItemType Directory $d | Out-Null
-          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, README.md $d
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $d
           Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
           Get-Item "$d.zip" | Format-Table Name, Length
       - uses: actions/upload-artifact@v6
@@ -63,7 +63,7 @@ jobs:
         run: |
           $d = "Float-${{ inputs.tag }}-dev-x64".ToLower() -replace '^float-v', 'Float-'
           New-Item -ItemType Directory -Force "$d/tests/memory" | Out-Null
-          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, README.md $d
+          Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $d
           Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/long.cmd, tests/memory/dev/README-dev.txt $d
           Copy-Item tests/memory/media.html, tests/memory/mse.html, tests/memory/media*.webm "$d/tests/memory"
           Copy-Item tests/budget.json "$d/tests"

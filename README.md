@@ -8,7 +8,7 @@ YouTube を、画面の隅に浮かぶ小さな窓で「ながら見」できま
 > [v1.0.0-beta.1](https://github.com/nbvftyujnbnm/Float/releases/tag/v1.0.0-beta.1)（ブランチ `general-1.x`）です。
 > この版も他のサイトは今まで通り開けます。
 
-- **軽い**：exe 1 本（x64 で約 400 KB）。Windows 10/11 に標準で入っている WebView2（Edge のエンジン）を使うため、
+- **軽い**：exe 1 本（x64 で約 450 KB、VR 表示込み）。Windows 10/11 に標準で入っている WebView2（Edge のエンジン）を使うため、
   Chromium を同梱しません。インストール不要。
 - **省メモリ**：WebView2 の補助プロセスをまとめ、フィット中は隠れたページ部分のメモリを手放し、
   広告・トラッカーの読み込みを止めます。再生中の合計メモリは、軽い動画で約 80 MB、
@@ -153,6 +153,8 @@ GPU のある実機と CI（GPU なし）の比較に使います。`long.cmd` �
 詳しくは同梱の `README-dev.txt`。
 
 ## ライセンスについて
+
+Float は [MIT ライセンス](LICENSE)です（zip に `LICENSE` として同梱）。自由に使用・改変・再配布できます。
 
 配布物には Microsoft WebView2 SDK のローダーが含まれるため、同梱の `WebView2-LICENSE.txt` を一緒に配布してください。
 x64 版は VR 表示に OpenVR SDK のヘッダーを使っているため、`OpenVR-LICENSE.txt`（BSD-3-Clause）も一緒に配布してください。

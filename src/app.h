@@ -233,6 +233,14 @@ void SelfTestStart();
 void SelfTestOnNavigation();
 bool SelfTestLightHome404();
 int SelfTestLightHomeReloads();   // light pages reloaded after a 404 (browser.cpp)
+// What the security tests check (S-2, S-3), recorded by browser.cpp's handlers.
+struct SelfTestSecurityLog {
+  int downloads = 0;          // downloads a page started (each cancelled)
+  std::wstring downloadPath;  // where the last one would have been saved
+  int asked = 0;              // permissions a page asked for
+  std::wstring allowed;       // ... and those allowed other than autoplay ("kind,")
+};
+SelfTestSecurityLog& SelfTestSecurity();
 void SelfTestOnMessage(const std::wstring& msg);
 void SelfTestTimer(UINT id);
 extern int g_selftestExit;
