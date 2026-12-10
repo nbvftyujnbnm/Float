@@ -238,6 +238,9 @@ std::wstring VrTestKanjiResult();
 // Self-test: a laser event (VREvent_Mouse* / ScrollDiscrete, overlay coordinates) as if from SteamVR.
 bool VrTestPointer(UINT type, float x, float y, float scrollY);
 bool VrRightClicked();  // #8: a right click from the VR laser (a long press) just now
+void VrShowMenu();      // #9: Float's menu in VR, where the laser pressed
+// Self-test: the VR menu's items ("|" between, "-" after a greyed one); use >= 0 uses that one first.
+std::wstring VrTestMenu(int use);
 // A text field clicked in the page ("edit:" message from float.js, without the prefix).
 void VrOnEdit(const std::wstring& m);
 // Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.

@@ -749,8 +749,9 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
     w11->add_ContextMenuRequested(
         Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
             [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* a) -> HRESULT {
-              if (VrRightClicked()) {  // #8: no menu on the PC's screen, which VR does not show
+              if (VrRightClicked()) {  // #8: not on the PC's screen, which VR does not show: Float's in VR (#9)
                 a->put_Handled(TRUE);
+                VrShowMenu();
                 return S_OK;
               }
               ComPtr<ICoreWebView2ContextMenuTarget> target;

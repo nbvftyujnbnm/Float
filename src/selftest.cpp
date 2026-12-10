@@ -46,6 +46,9 @@ std::wstring g_ytMsg;  // the player page asked for the watch page (code)
 std::wstring g_ytBefore, g_ytPlayer, g_ytLength, g_ytWatch;  // #10: the pages around the switch
 bool g_ytWatched = false;
 std::wstring g_slopShake, g_slopJerk;  // #7: the page's mouse events for a shaken / a jerked laser click
+std::wstring g_vrMenu, g_vrClose;  // #9: the VR menu's items, and after "close" was pressed once
+bool g_vrMenuOk = false, g_vrMuted = false;
+int g_vrOpacity = 100, g_vrFainter = 100;
 int g_menuAsks = 0;        // #8: Float's menu asked for (WM_APP_MENU) ...
 bool g_menuQuiet = false;  // ... and not shown (it would wait for a click)
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
@@ -1245,9 +1248,42 @@ void Step() {
         g_menuQuiet = false;
         Record(L"vr_long_press_right_click", right && !left && g_menuAsks == 0,
                r + L" | Float's menu asked " + std::to_wstring(g_menuAsks) + L" times");
-        Finish();
+        // #9: Float's menu in VR: what VR needs of the PC's menu; its items act.
+        g_vrMenu = VrTestMenu(-1);
+        g_vrMuted = g.muted;
+        g_vrOpacity = g.cfg.opacity;
+        std::vector<std::wstring> names;
+        for (size_t a = 0, b; a <= g_vrMenu.size(); a = b + 1) {
+          b = g_vrMenu.find(L'|', a);
+          if (b == std::wstring::npos) b = g_vrMenu.size();
+          names.push_back(g_vrMenu.substr(a, b - a));
+        }
+        auto at = [&](const wchar_t* start) {
+          for (size_t i = 0; i < names.size(); ++i)
+            if (names[i].rfind(start, 0) == 0) return (int)i;
+          return -1;
+        };
+        g_vrMenuOk = at(L"進む") >= 0 && at(L"再読み込み") >= 0 && at(L"ホーム") >= 0 && at(L"ミュート") >= 0 &&
+                     at(L"薄く") >= 0 && at(L"濃く") >= 0 && at(L"Discord を開く") >= 0 && at(L"閉じる") >= 0;
+        VrTestMenu(at(L"ミュート"));  // posted, as from the PC's menu
+        VrTestMenu(at(L"薄く"));      // at once: the window's opacity, the overlay's with it
+        g_vrFainter = g.cfg.opacity;
+        g_vrClose = VrTestMenu(at(L"閉じる"));  // once: it asks for a second press, nothing closes
+        Next(500);
       });
       return;
+    case 71: {
+      bool muted = g.muted != g_vrMuted, fainter = g_vrFainter == std::max(20, g_vrOpacity - 10);
+      bool asks = g_vrClose.find(L"もう一度で閉じる") != std::wstring::npos;
+      SetMuted(g_vrMuted);
+      SetOpacity(g_vrOpacity);
+      Record(L"vr_menu", g_vrMenuOk && muted && fainter && asks,
+             L"items: " + g_vrMenu + L" | mute " + (muted ? L"toggled" : L"not toggled") + L", opacity " +
+                 std::to_wstring(g_vrOpacity) + L" -> " + std::to_wstring(g_vrFainter) + L" | after close once: " +
+                 g_vrClose);
+      Finish();
+      return;
+    }
 #endif
   }
 }

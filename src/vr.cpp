@@ -487,8 +487,9 @@ std::wstring RuntimePath() {
 }
 
 // The dashboard tab's toolbar, left to right.
-enum Tool { kToolFront, kToolHand, kToolSmaller, kToolLarger, kToolBack, kToolSearch, kToolEnd, kTools };
-const wchar_t* const kToolNames[kTools] = {L"目の前へ", nullptr, L"小さく", L"大きく", L"戻る", L"検索", L"VR終了"};
+enum Tool { kToolFront, kToolHand, kToolSmaller, kToolLarger, kToolBack, kToolSearch, kToolEnd, kToolMenu, kTools };
+const wchar_t* const kToolNames[kTools] = {L"目の前へ", nullptr, L"小さく", L"大きく", L"戻る", L"検索", L"VR終了",
+                                           L"メニュー"};
 // The hand button: where it goes next (room -> left hand -> right hand -> room).
 const wchar_t* const kHandNames[3] = {L"左手へ", L"右手へ", L"空間へ"};
 // A button's name: the hand button says where it goes; in the Discord window
@@ -540,7 +541,11 @@ struct Vr {
   // open (the laser is out). The trigger on it holds the window to the controller.
   vr::VROverlayHandle_t grab = vr::k_ulOverlayHandleInvalid;
   bool dashOpen = false;
-  int grabDrawn = -1;          // the bar's look as last drawn (DrawGrab)
+  std::wstring grabDrawn;      // the bar's look as last drawn (DrawGrab)
+  // #9: Float's menu in VR: under the window's bar (its rows), and in the tab's toolbar (a page of it).
+  bool menu = false, dashMenu = false;
+  int dashPage = 0;
+  ULONGLONG closeArmed = 0;    // "close" pressed once: a second press within 4 s closes
   int barHover = -2, barPress = -2;  // the part of the bar under the laser / pressed on (kBar*)
   float grabX = 0, grabY = 0;  // where the laser is on the handle, in its texture's pixels
   vrpose::Pose room = vrpose::Identity();  // where the window is in the room (standing space)
@@ -719,7 +724,10 @@ void UnloadRuntime() {
   if (g_vr.overlay && g_vr.grab != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.grab);
   g_vr.handle = g_vr.dash = g_vr.thumb = g_vr.grab = vr::k_ulOverlayHandleInvalid;
   g_vr.dashOpen = false;
-  g_vr.grabDrawn = -1;
+  g_vr.grabDrawn.clear();
+  g_vr.menu = g_vr.dashMenu = false;
+  g_vr.dashPage = 0;
+  g_vr.closeArmed = 0;
   g_vr.barHover = g_vr.barPress = -2;
   g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.dashShown = false;
@@ -1021,21 +1029,97 @@ void LongPress() {
 
 // Out with the laser (the dashboard, or in the game while it points at Float),
 // in the room and on a hand: the handle that moves the window, then buttons.
-const int kBarW = 1024, kBarH = 64, kBarGrabW = 384;  // its picture; the handle's part
-const int kBarTools[] = {kToolFront, kToolHand, kToolBack, kToolSearch};
+const int kBarW = 1024, kBarH = 64, kBarGrabW = 384;  // its picture (a row); the handle's part
+const int kBarTools[] = {kToolFront, kToolHand, kToolBack, kToolSearch, kToolMenu};
 const int kBarButtons = sizeof(kBarTools) / sizeof(kBarTools[0]);
-enum : int { kBarNone = -2, kBarGrab = -1 };  // else a button 0..kBarButtons-1
+// The bar's parts: none, the handle, a button 0..kBarButtons-1, an item of the menu kBarMenu + i.
+enum : int { kBarNone = -2, kBarGrab = -1, kBarMenu = 100 };
 
 const int kMaxCands = 5;
+
+// ---- #9: Float's menu in VR ----
+// What the PC's menu has that VR needs, for the window's bar (rows under it)
+// and the tab's toolbar (a page of it at a time). A command goes to the
+// window (WM_APP_CMD) as from the PC's menu, but the opacity (F-E4: only the
+// overlay's in FloatVR) and "close" (twice: a slip of the laser does not end it).
+enum : int { kMenuFainter = -1, kMenuDeeper = -2, kMenuClose = -3 };
+struct MenuItem {
+  int id;               // IDM_*, or kMenu*
+  std::wstring name;
+  bool enabled = true;
+  bool keep = false;    // the menu stays open after it (pressed again and again)
+};
+const int kMenuCols = 4;
+
+std::vector<MenuItem> MenuItems() {
+  BOOL fwd = FALSE;
+  if (g.wv) g.wv->get_CanGoForward(&fwd);
+  std::vector<MenuItem> m;
+  m.push_back({IDM_FORWARD, L"進む", fwd != FALSE});
+  m.push_back({IDM_RELOAD, L"再読み込み"});
+  m.push_back({IDM_HOME, L"ホーム"});
+  m.push_back({IDM_MUTE, g.muted ? L"ミュート解除" : L"ミュート"});
+  std::wstring now = L"（" + std::to_wstring(g.cfg.opacity) + L"%）";
+  m.push_back({kMenuFainter, L"薄く" + now, g.cfg.opacity > 20, true});
+  m.push_back({kMenuDeeper, L"濃く" + now, g.cfg.opacity < 100, true});
+  if (!g.discord) m.push_back({IDM_FIT, g.fit ? L"フィット解除" : L"動画フィット"});
+  if (ParseYouTube(g.url, nullptr))
+    m.push_back({IDM_YT_SWITCH, IsPlayerUrl(g.url) ? L"視聴ページで開く" : L"プレイヤーで開く"});
+  m.push_back({IDM_DISCORD, g.discord ? L"動画の窓を開く" : L"Discord を開く"});
+  m.push_back({IDM_VR_BENCH, VrBenching() ? L"計測中…" : L"負荷を計測", !VrBenching()});
+  bool armed = g_vr.closeArmed && GetTickCount64() - g_vr.closeArmed < 4000;
+  m.push_back({kMenuClose, armed ? L"もう一度で閉じる" : kVrEdition ? L"終了" : L"閉じる", true, true});
+  return m;
+}
+
+// An item used: false if it was not (greyed). The menu closes after it unless it keeps it.
+bool UseMenuItem(const MenuItem& it) {
+  if (!it.enabled) return false;
+  switch (it.id) {
+    case kMenuFainter:
+    case kMenuDeeper: {
+      int d = it.id == kMenuDeeper ? 10 : -10;
+      if (kVrEdition) g.cfg.opacity = std::max(20, std::min(100, g.cfg.opacity + d));  // the overlay's (ApplyLook)
+      else SetOpacity(g.cfg.opacity + d);  // the window's, the overlay with it
+      break;
+    }
+    case kMenuClose: {
+      ULONGLONG now = GetTickCount64();
+      if (g_vr.closeArmed && now - g_vr.closeArmed < 4000) {
+        g_vr.closeArmed = 0;
+        PostMessageW(g.hwnd, WM_APP_CMD, IDM_EXIT, 0);
+      } else {
+        g_vr.closeArmed = now;
+      }
+      break;
+    }
+    default:
+      PostMessageW(g.hwnd, WM_APP_CMD, (WPARAM)it.id, 0);  // not from inside the timer
+      break;
+  }
+  return true;
+}
+
+// The menu's rows under the bar (none while the Japanese candidates are on it).
+int MenuRows() {
+  if (!g_vr.menu || !g_vr.cands.empty()) return 0;
+  return ((int)MenuItems().size() + kMenuCols - 1) / kMenuCols;
+}
+int BarH() { return kBarH * (1 + MenuRows()); }
 
 // The bar's buttons: its tools, or the Japanese candidates while they are out.
 int BarSlots() { return g_vr.cands.empty() ? kBarButtons : (int)std::min<size_t>(g_vr.cands.size(), kMaxCands); }
 
-// The part of the bar at x (its picture's pixels).
-int BarPart(float x) {
-  if (x < kBarGrabW) return kBarGrab;
-  int n = BarSlots();
-  return std::min(n - 1, (int)((x - kBarGrabW) * n / (kBarW - kBarGrabW)));
+// The part of the bar at x,y (its picture's pixels; the mouse's y, 0 at the bottom).
+int BarPart(float x, float y) {
+  int row = (int)((BarH() - y) / kBarH);
+  if (row <= 0) {
+    if (x < kBarGrabW) return kBarGrab;
+    int n = BarSlots();
+    return std::min(n - 1, std::max(0, (int)((x - kBarGrabW) * n / (kBarW - kBarGrabW))));
+  }
+  int i = (row - 1) * kMenuCols + std::min(kMenuCols - 1, std::max(0, (int)(x * kMenuCols / kBarW)));
+  return i < (int)MenuItems().size() ? kBarMenu + i : kBarNone;
 }
 
 // Out: with the laser (in the game or the dashboard) or Japanese candidates to pick; not with a hidden window.
@@ -1079,14 +1163,19 @@ void DrawGrab() {
   if (g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
   bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
   bool onHand = g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid;
-  int look = (held ? 1 : 0) | (onHand ? 2 : 0) | (g.cfg.vrAttach << 2) | ((g_vr.barHover + 2) << 4) |
-             (g_vr.candsLook << 8);
+  std::vector<MenuItem> items;
+  if (MenuRows()) items = MenuItems();
+  std::wstring look = std::to_wstring((held ? 1 : 0) | (onHand ? 2 : 0) | (g.cfg.vrAttach << 2) |
+                                      (g_vr.menu ? 16 : 0)) +
+                      L"|" + std::to_wstring(g_vr.barHover) + L"|" + std::to_wstring(g_vr.candsLook);
+  for (const MenuItem& it : items) look += L"|" + it.name + (it.enabled ? L"" : L"-");
   if (look == g_vr.grabDrawn) return;
   g_vr.grabDrawn = look;
+  const int barH = kBarH * (1 + ((int)items.size() + kMenuCols - 1) / kMenuCols);
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
   bi.bmiHeader.biWidth = kBarW;
-  bi.bmiHeader.biHeight = -kBarH;  // top-down
+  bi.bmiHeader.biHeight = -barH;  // top-down
   bi.bmiHeader.biPlanes = 1;
   bi.bmiHeader.biBitCount = 32;
   void* bits = nullptr;
@@ -1094,7 +1183,7 @@ void DrawGrab() {
   HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
   if (dc && bmp && bits) {
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    std::memset(bits, 0, (size_t)kBarW * kBarH * 4);
+    std::memset(bits, 0, (size_t)kBarW * barH * 4);
     HFONT big = UiFont(26, FW_SEMIBOLD), little = UiFont(18, FW_NORMAL);
     HGDIOBJ oldFont = SelectObject(dc, big);
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1125,7 +1214,8 @@ void DrawGrab() {
     for (int i = 0; i < n; ++i) {
       RECT r{kBarGrabW + (kBarW - kBarGrabW) * i / n + 4, 4, kBarGrabW + (kBarW - kBarGrabW) * (i + 1) / n - 4, kBarH - 4};
       bool cand = !g_vr.cands.empty();
-      shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : cand && i == 0 ? RGB(44, 72, 120) : RGB(40, 40, 48));
+      bool open = !cand && kBarTools[i] == kToolMenu && g_vr.menu;  // the menu's button while it is open
+      shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : (cand && i == 0) || open ? RGB(44, 72, 120) : RGB(40, 40, 48));
       std::wstring name = cand ? g_vr.cands[i] : ToolName(kBarTools[i]);
       SIZE ext{};
       GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
@@ -1134,9 +1224,26 @@ void DrawGrab() {
       DrawTextW(dc, name.c_str(), (int)name.size(), &r, one | DT_END_ELLIPSIS);
       if (tight) SelectObject(dc, big);
     }
+    // #9: the menu's items, kMenuCols to a row under it; a greyed one dim.
+    for (size_t i = 0; i < items.size(); ++i) {
+      int col = (int)i % kMenuCols, row = 1 + (int)i / kMenuCols;
+      RECT r{kBarW * col / kMenuCols + 4, row * kBarH + 4, kBarW * (col + 1) / kMenuCols - 4, (row + 1) * kBarH - 4};
+      shape(r, kBarMenu + (int)i == g_vr.barHover && items[i].enabled ? RGB(76, 76, 96) : RGB(40, 40, 48));
+      SetTextColor(dc, items[i].enabled ? RGB(236, 236, 242) : RGB(120, 120, 128));
+      const std::wstring& name = items[i].name;
+      SIZE ext{};
+      GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
+      bool tight = ext.cx > r.right - r.left - 8;
+      if (tight) SelectObject(dc, little);
+      DrawTextW(dc, name.c_str(), (int)name.size(), &r, one | DT_END_ELLIPSIS);
+      if (tight) SelectObject(dc, big);
+    }
+    SetTextColor(dc, RGB(236, 236, 242));
     GdiFlush();
-    std::vector<uint8_t> rgba = Rgba(bits, kBarW, kBarH);  // outside the shapes: clear
-    g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kBarW, kBarH, 4);
+    std::vector<uint8_t> rgba = Rgba(bits, kBarW, barH);  // outside the shapes: clear
+    g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kBarW, barH, 4);
+    vr::HmdVector2_t scale{{(float)kBarW, (float)barH}};  // its mouse: the picture's pixels
+    g_vr.overlay->SetOverlayMouseScale(g_vr.grab, &scale);
     SelectObject(dc, oldPen);
     SelectObject(dc, oldFont);
     if (big) DeleteObject(big);
@@ -1153,7 +1260,7 @@ vrpose::Pose GrabUnder(float* width) {
   RECT c = WebViewRect();
   float w = std::max(0.05f, ActiveWidth() / 100.0f);
   float aspect = c.right > c.left && c.bottom > c.top ? (float)(c.bottom - c.top) / (c.right - c.left) : 0.5625f;
-  float bw = std::min(1.2f, std::max(0.36f, w)), bh = bw * kBarH / kBarW;
+  float bw = std::min(1.2f, std::max(0.36f, w)), bh = bw * BarH() / kBarW;  // the menu's rows hang down
   *width = bw;
   return vrpose::At(0, -(w * aspect / 2 + 0.015f + bh / 2), 0);
 }
@@ -1162,6 +1269,7 @@ vrpose::Pose GrabUnder(float* width) {
 void PlaceGrab() {
   if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
   if (!BarShown()) {
+    g_vr.menu = false;  // #9: out of sight, closed
     g_vr.overlay->HideOverlay(g_vr.grab);
     return;
   }
@@ -1180,6 +1288,14 @@ void PlaceGrab() {
   }
   DrawGrab();
   g_vr.overlay->ShowOverlay(g_vr.grab);
+}
+
+// #9: the menu's rows under the bar, open or closed (the bar's picture and its place).
+void SetMenu(bool open) {
+  if (open == g_vr.menu) return;
+  g_vr.menu = open;
+  g_vr.closeArmed = 0;
+  PlaceGrab();
 }
 
 // Held: the window rides on the controller (SteamVR moves it with no lag).
@@ -1234,15 +1350,16 @@ void GrabEvents() {
         g_vr.mouseTick = GetTickCount64();
         g_vr.grabX = e.data.mouse.x;
         g_vr.grabY = e.data.mouse.y;
-        g_vr.barHover = held ? kBarGrab : BarPart(e.data.mouse.x);
+        g_vr.barHover = held ? kBarGrab : BarPart(e.data.mouse.x, e.data.mouse.y);
         DrawGrab();
         break;
       case vr::VREvent_MouseButtonDown: {
         if (e.data.mouse.button != vr::VRMouseButton_Left || held) break;
         g_vr.grabX = e.data.mouse.x;
         g_vr.grabY = e.data.mouse.y;
-        int part = BarPart(e.data.mouse.x);
+        int part = BarPart(e.data.mouse.x, e.data.mouse.y);
         if (part == kBarGrab) {
+          if (g_vr.menu) SetMenu(false);  // the window moves, the menu goes
           Hold(e.trackedDeviceIndex);
         } else {
           g_vr.barPress = part;  // a button acts when the trigger is let go on it
@@ -1253,10 +1370,18 @@ void GrabEvents() {
         if (e.data.mouse.button != vr::VRMouseButton_Left) break;
         if (held) {
           LetGo();
-        } else if (g_vr.barPress >= 0 && BarPart(e.data.mouse.x) == g_vr.barPress) {
+        } else if (g_vr.barPress >= 0 && BarPart(e.data.mouse.x, e.data.mouse.y) == g_vr.barPress) {
           g_vr.pressOn = g_vr.handle;  // the keyboard (search) by the window
-          if (!g_vr.cands.empty()) PickCandidate(g_vr.barPress);
-          else UseTool(kBarTools[g_vr.barPress]);
+          if (g_vr.barPress >= kBarMenu) {
+            std::vector<MenuItem> items = MenuItems();
+            size_t i = (size_t)(g_vr.barPress - kBarMenu);
+            if (i < items.size() && UseMenuItem(items[i]) && !items[i].keep) SetMenu(false);
+            else DrawGrab();  // its name (the opacity, "close" once more)
+          } else if (!g_vr.cands.empty()) {
+            PickCandidate(g_vr.barPress);
+          } else {
+            UseTool(kBarTools[g_vr.barPress]);
+          }
         }
         g_vr.barPress = kBarNone;
         break;
@@ -1273,9 +1398,9 @@ void GrabEvents() {
           // holds, so the laser stays on the handle.
           float bw = 0;
           vrpose::Pose under = GrabUnder(&bw);
-          float bh = bw * kBarH / kBarW;
+          float bh = bw * BarH() / kBarW;
           vrpose::Pose spot = vrpose::Mul(vrpose::Mul(g_vr.held, under),
-                                          vrpose::At((g_vr.grabX / kBarW - 0.5f) * bw, (g_vr.grabY / kBarH - 0.5f) * bh, 0));
+                                          vrpose::At((g_vr.grabX / kBarW - 0.5f) * bw, (g_vr.grabY / BarH() - 0.5f) * bh, 0));
           vrpose::Pose moved = spot;
           vrpose::Reach(&moved, std::pow(1.15f, steps), 0.3f, 10.0f);
           for (int i = 0; i < 3; ++i) g_vr.held.m[i][3] += moved.m[i][3] - spot.m[i][3];
@@ -1314,7 +1439,11 @@ void SetLaser(bool on) {
 void DashboardOpen(bool open) {
   g_vr.dashOpen = open;
   if (open) SetLaser(false);  // the dashboard's own laser
-  if (!open) LetGo();
+  if (!open) {
+    LetGo();
+    g_vr.dashMenu = false;  // #9: the tab's menu, closed with it
+    g_vr.dashPage = 0;
+  }
   PlaceGrab();
 }
 
@@ -1413,7 +1542,7 @@ bool PointedAt(float margin) {
     }
     p = vrpose::Mul(p, g_vr.tip[i]);
     if (vrpose::Hit(win, w, h, p, margin, 10) ||
-        (handle && vrpose::Hit(grab, bw, bw * kBarH / kBarW, p, margin, 10))) {
+        (handle && vrpose::Hit(grab, bw, bw * BarH() / kBarW, p, margin, 10))) {
       g_vr.aimDev = d;
       return true;
     }
@@ -1794,6 +1923,25 @@ void AimLaser() {
 
 // ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
 
+// #9: a slot of the tab's toolbar: a tool, or with the menu open an item of its
+// page, "next" (more than a page) or, last as ever, the menu's button (lit: it
+// closes it). enabled: not greyed; on: lit.
+const int kDashItems = kTools - 2;  // the menu's items on a page
+std::wstring DashSlotName(int i, const std::vector<MenuItem>& items, bool* enabled, bool* on) {
+  *enabled = true;
+  *on = false;
+  if (!g_vr.dashMenu) return ToolName(i);
+  if (i == kToolMenu) {
+    *on = true;
+    return ToolName(kToolMenu);
+  }
+  if (i == kTools - 2) return (int)items.size() > kDashItems ? L"次へ" : L"";
+  size_t k = (size_t)(g_vr.dashPage * kDashItems + i);
+  if (k >= items.size()) return L"";
+  *enabled = items[k].enabled;
+  return items[k].name;
+}
+
 // The toolbar, drawn with GDI into the tab's texture under the page.
 void DrawBar() {
   ID3D11DeviceContext* ctx = g_vr.capture.Context();
@@ -1818,6 +1966,9 @@ void DrawBar() {
     lf.lfWeight = FW_SEMIBOLD;
     lf.lfQuality = ANTIALIASED_QUALITY;  // not ClearType: the picture is not seen on this screen
     HFONT font = CreateFontIndirectW(&lf);
+    lf.lfHeight = lf.lfHeight * 7 / 10;  // for a name too long for its button (the menu's)
+    lf.lfWeight = FW_NORMAL;
+    HFONT small = CreateFontIndirectW(&lf);
     HGDIOBJ oldFont = SelectObject(dc, font);
     RECT all{0, 0, w, h};
     HBRUSH bg = CreateSolidBrush(RGB(24, 24, 28));
@@ -1825,13 +1976,26 @@ void DrawBar() {
     FillRect(dc, &all, bg);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(236, 236, 242));
+    HBRUSH lit = CreateSolidBrush(RGB(44, 72, 120));
+    std::vector<MenuItem> items;
+    if (g_vr.dashMenu) items = MenuItems();
     for (int i = 0; i < kTools; ++i) {
       RECT r{w * i / kTools, 0, w * (i + 1) / kTools, h};
       RECT f{r.left + 2, 2, r.right - 2, h - 2};
-      if (i == g_vr.hover) FillRect(dc, &f, hi);
-      const wchar_t* name = ToolName(i);
-      DrawTextW(dc, name, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      bool enabled = true, on = false;
+      std::wstring name = DashSlotName(i, items, &enabled, &on);
+      if (i == g_vr.hover && enabled && !name.empty()) FillRect(dc, &f, hi);
+      else if (on) FillRect(dc, &f, lit);
+      SetTextColor(dc, enabled ? RGB(236, 236, 242) : RGB(120, 120, 128));
+      SIZE ext{};
+      GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
+      bool tight = ext.cx > r.right - r.left - 4;
+      if (tight) SelectObject(dc, small);
+      DrawTextW(dc, name.c_str(), (int)name.size(), &r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+      if (tight) SelectObject(dc, font);
     }
+    DeleteObject(lit);
     GdiFlush();
     uint8_t* p = static_cast<uint8_t*>(bits);
     for (LONG i = 0; i < w * h; ++i) p[i * 4 + 3] = 255;  // GDI leaves alpha 0
@@ -1841,6 +2005,7 @@ void DrawBar() {
     DeleteObject(bg);
     SelectObject(dc, oldFont);
     if (font) DeleteObject(font);
+    if (small) DeleteObject(small);
     SelectObject(dc, oldBmp);
   }
   if (bmp) DeleteObject(bmp);
@@ -2115,7 +2280,35 @@ void UseTool(int i) {
     case kToolEnd:  // not from inside the timer
       PostMessageW(g.hwnd, WM_APP_CMD, kVrEdition ? IDM_EXIT : IDM_VR_TOGGLE, 0);
       break;
+    case kToolMenu:  // #9: in the tab, its toolbar turns into the menu; under the window, rows open under the bar
+      if (g_vr.pressOn != vr::k_ulOverlayHandleInvalid && g_vr.pressOn == g_vr.dash) {
+        g_vr.dashMenu = !g_vr.dashMenu;
+        g_vr.dashPage = 0;
+        g_vr.closeArmed = 0;
+        DrawBar();
+        SetDashTexture();
+      } else {
+        SetMenu(!g_vr.menu);
+      }
+      break;
   }
+}
+
+// #9: a slot of the tab's toolbar used while the menu is in it.
+void DashMenuSlot(int i) {
+  std::vector<MenuItem> items = MenuItems();
+  int pages = ((int)items.size() + kDashItems - 1) / kDashItems;
+  if (i == kToolMenu) {
+    g_vr.dashMenu = false;
+  } else if (i == kTools - 2) {
+    if (pages > 1) g_vr.dashPage = (g_vr.dashPage + 1) % pages;
+  } else {
+    size_t k = (size_t)(g_vr.dashPage * kDashItems + i);
+    if (k < items.size() && UseMenuItem(items[k]) && !items[k].keep) g_vr.dashMenu = false;
+  }
+  if (!g_vr.dashMenu) g_vr.dashPage = 0;
+  DrawBar();
+  SetDashTexture();
 }
 
 // The laser on the toolbar: a button acts when the trigger is let go on it.
@@ -2128,7 +2321,8 @@ void ToolbarEvent(uint32_t type, float x, uint32_t button) {
   } else if (type == vr::VREvent_MouseButtonUp) {
     if (i >= 0 && i == g_vr.barDown) {
       g_vr.pressOn = g_vr.dash;
-      UseTool(i);
+      if (g_vr.dashMenu) DashMenuSlot(i);
+      else UseTool(i);
     }
     g_vr.barDown = -1;
   }
@@ -2555,6 +2749,32 @@ std::wstring VrTestKanjiResult() {
 
 bool VrRightClicked() { return g_vr.rightTick && GetTickCount64() - g_vr.rightTick < 1000; }
 
+// #8 / #9: a long press the page has no menu of its own for: Float's menu in
+// VR, where the trigger was pulled (the tab's toolbar, or under the window).
+void VrShowMenu() {
+  if (!g_vr.overlay) return;
+  if (g_vr.pressOn != vr::k_ulOverlayHandleInvalid && g_vr.pressOn == g_vr.dash) {
+    if (g_vr.dashMenu) return;
+    g_vr.dashMenu = true;
+    g_vr.dashPage = 0;
+    DrawBar();
+    SetDashTexture();
+  } else {
+    SetMenu(true);
+  }
+}
+
+std::wstring VrTestMenu(int use) {
+  std::vector<MenuItem> items = MenuItems();
+  if (use >= 0 && use < (int)items.size()) {
+    UseMenuItem(items[use]);
+    items = MenuItems();  // as it is after
+  }
+  std::wstring list;
+  for (const MenuItem& it : items) list += (list.empty() ? L"" : L"|") + it.name + (it.enabled ? L"" : L"-");
+  return list;
+}
+
 bool VrTestPointer(UINT type, float x, float y, float scrollY) {
   LongPress();  // as the VR timer would have, before this event
   if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
@@ -2630,6 +2850,8 @@ void VrTestKanjiStart(const std::wstring&) {}
 std::wstring VrTestKanjiResult() { return L"{\"status\":\"not built with FLOAT_VR\"}"; }
 bool VrTestPointer(UINT, float, float, float) { return false; }
 bool VrRightClicked() { return false; }
+void VrShowMenu() {}
+std::wstring VrTestMenu(int) { return L""; }
 void VrOnEdit(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }
 std::vector<uint8_t> VrTestToast(const std::wstring&, const std::wstring&, const std::wstring&, int* w, int* h) {
