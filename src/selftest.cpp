@@ -1814,9 +1814,13 @@ void Step() {
              L"settings " + g_configIni + L" | data " + g_configData);
       wchar_t title[256] = L"";
       GetWindowTextW(g.hwnd, title, 256);
-      Record(L"vr_edition_waiting",
-             VrWanted() && !VrActive() && !WindowParked() && OnScreen() && wcsstr(title, L"SteamVR の起動待ち"),
-             std::wstring(L"title ") + title + L" | " + Where());
+      // The local runtime can connect before this step; CI takes the waiting path.
+      const bool connected = VrActive();
+      const bool startup = connected
+          ? WindowParked() && !OnScreen() && WindowOffTaskbar() && Owned() && IsWindowVisible(g.hwnd)
+          : !WindowParked() && OnScreen() && wcsstr(title, L"SteamVR の起動待ち");
+      Record(L"vr_edition_waiting", VrWanted() && startup,
+             std::wstring(connected ? L"connected | title " : L"waiting | title ") + title + L" | " + Where());
       Record(L"vr_edition_tray", WindowTrayIcon(), WindowTrayIcon() ? L"added" : L"Shell_NotifyIcon failed", false);
       // The menu (the tray's too): no PiP window's items.
       std::vector<UINT> ids;
