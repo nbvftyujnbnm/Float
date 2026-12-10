@@ -28,6 +28,7 @@ bool g_lightHome404 = false;
 float g_vrDpr = 1;           // the VR test page's devicePixelRatio
 std::wstring g_vrKeyboard;   // what SteamVR's keyboard was asked for
 std::wstring g_vrSeen, g_vrAway;  // V-4: the capture before and while out of sight
+RECT g_vrOnScreen{};  // where the window was before the off-screen capture test
 std::wstring g_swPage, g_swBefore, g_swCleared, g_swAfter;  // YouTube's service worker registrations
 int g_swReloads = 0;         // light-page reloads after a 404, before the navigation under test
 // The service worker registrations of the page's origin, into window.__swr (read in the next step).
@@ -1002,7 +1003,50 @@ void Step() {
       Next(100);
       return;
     }
-    case 55:
+    case 55: {  // G-1: FloatVR keeps its window off the screens while in VR; the capture must still get its frames
+      std::wstring err;
+      if (!VrCaptureTestStart(&err)) {
+        Record(L"vr_capture_offscreen", false, err.empty() ? L"not built with FLOAT_VR" : err, false);
+        g_step = 58;
+        Next(100);
+        return;
+      }
+      GetWindowRect(g.hwnd, &g_vrOnScreen);
+      int right = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+      SetWindowPos(g.hwnd, nullptr, right + 500, g_vrOnScreen.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+      Next(1500);
+      return;
+    }
+    case 56:
+      g_vrSeen = VrCaptureTestResult();
+      // The page turns green while the window is off the screens.
+      Eval(L"(()=>{const d=document.createElement('div');d.id='__vrGreen';"
+           L"d.style.cssText='position:fixed;inset:0;background:#00c800;z-index:2147483647';"
+           L"document.documentElement.appendChild(d);return 1})()",
+           [](const std::wstring&) { Next(1500); });
+      return;
+    case 57: {
+      std::wstring after = VrCaptureTestResult();
+      RECT r{};
+      GetWindowRect(g.hwnd, &r);
+      bool off = !MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
+      VrStop();
+      SetWindowPos(g.hwnd, nullptr, g_vrOnScreen.left, g_vrOnScreen.top, 0, 0,
+                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+      auto frames = [](const std::wstring& x) {
+        size_t i = x.find(L"\"frames\":");
+        return i == std::wstring::npos ? -1L : (long)wcstoul(x.c_str() + i + 9, nullptr, 10);
+      };
+      bool green = after.find(L"\"center\":\"ff00c800\"") != std::wstring::npos;
+      Record(L"vr_capture_offscreen", off && frames(after) > frames(g_vrSeen) && green,
+             std::wstring(off ? L"off the screens" : L"on a screen (moved back?)") + L" at x " +
+                 std::to_wstring(r.left) + L" | before " + g_vrSeen + L" | green " + after,
+             false);
+      Eval(L"(()=>{const d=document.getElementById('__vrGreen');if(d)d.remove()})()",
+           [](const std::wstring&) { Next(300); });
+      return;
+    }
+    case 58:
       Finish();
       return;
   }
