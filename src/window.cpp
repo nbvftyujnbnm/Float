@@ -100,9 +100,11 @@ RECT DefaultRect() {
   int b = Scale(g.cfg.frame), m = Scale(24);
   int W = Scale(480) + 2 * b, H = Scale(270) + 2 * b;
   RECT r{wa.right - m - W, wa.bottom - m - H, 0, 0};
-  if (g.discord) {  // text: tall, at the right edge from the top
-    W = Scale(400) + 2 * b;
-    H = std::min(Scale(640) + 2 * b, (int)(wa.bottom - wa.top) - 2 * m);
+  // Discord: its server and channel lists do not get narrower (~310 px between
+  // them), so wide enough for the messages beside them; at the right, from the top.
+  if (g.discord) {
+    W = Scale(720) + 2 * b;
+    H = std::min(Scale(600) + 2 * b, (int)(wa.bottom - wa.top) - 2 * m);
     r = RECT{wa.right - m - W, wa.top + m, 0, 0};
   }
   r.right = r.left + W;

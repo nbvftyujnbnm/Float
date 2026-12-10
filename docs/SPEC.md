@@ -96,6 +96,7 @@ Discord 公式のウェブ版（discord.com）を、Float の 2 つ目の窓で�
 | F-D4 | `BlockAds=1` なら、Discord の利用状況の計測（`/api/v*/science`）・クライアントの計測値（`/api/v*/metrics`）・エラー報告（`/error-reporting-proxy/`）を Float が空の応答（204）で返す。ページには「動きを減らす」（`prefers-reduced-motion: reduce`）を伝える（Discord は既定でこれに従ってアニメーションを減らす） | self（discord_telemetry_blocked：discord.com を開けたときだけ必須、discord_reduced_motion） |
 | F-D5 | VR では、Discord の窓は別のオーバーレイ（キー `float.discord.*`、ダッシュボードのタブ「Discord」）として出し、既定で左手に付ける（`[Discord] VrAttach=1`、幅 26 cm、手首を見ると出る：F-V8）。メッセージ欄（編集できる `role=textbox`）をレーザーでクリックすると SteamVR のキーボードが開き、確定すると Enter で送る（日本語入力 F-V9 も使える）。操作バーの「検索」は「移動」になり、Discord のクイックスイッチャー（Ctrl+K）にキーボードの文字を入れてチャンネル・DM・サーバーへ移る | self（discord_chat_enter）＋手動（SteamVR の実機） |
 | F-D6 | Discord の窓では、Discord のショートカット Ctrl+F（検索）・Ctrl+M・F11 をページへ渡す（動画フィットとミュートのショートカットにしない）。更新の確認は動画の窓だけがする | 手動 |
+| F-D7 | Discord の窓は、`https://discord.com` の通知を最初から許可しておく（Discord が許可を求める帯を出さない）。ほかの Discord のページ（F-D2）が求めたときも通知だけは許可する。VR で表示中は、ページの通知（DM・メンション）を Windows の通知の代わりに VR の中に出す：頭に付いた小さなカード（幅 30 cm、目の前 65 cm の少し下、他のオーバーレイより手前）に、通知の題（送った人とチャンネル）と本文を 1 行ずつ、手に付けて手首を見ると出す窓（F-V8）なら「手首を見ると開きます」も。7 秒で消える。出ている間に手首を見て窓が出たら、その通知をクリックしたのと同じにする（Discord がその会話を開く）。空間に置いた窓・手首を見なくても出る窓では、窓が視界に入ったら消すだけ。届いたときに Discord の窓が既に視界にあれば出さない（窓に未読の印が出る）。新しい通知は前のものと入れ替える。VR で表示していないときは Windows の通知のまま | self（discord_notify_allowed・discord_notification、VR の通知の絵：discord_vr_toast）＋手動（SteamVR の実機） |
 
 ### 2.7 更新の確認
 
@@ -111,7 +112,7 @@ Discord 公式のウェブ版（discord.com）を、Float の 2 つ目の窓で�
 |---|---|---|
 | S-1 | 新しいウィンドウ要求は、ユーザーの操作による http / https のときだけ同じ窓で開く（それ以外は捨てる） | self（security_new_window_dropped, security_new_window_same） |
 | S-2 | ダウンロードはすべてキャンセルする | self（security_download_cancelled） |
-| S-3 | 許可する権限は自動再生だけ（カメラ・マイク・位置情報・通知・クリップボード読み取りは拒否） | self（security_permissions） |
+| S-3 | 許可する権限は自動再生だけ（カメラ・マイク・位置情報・通知・クリップボード読み取りは拒否）。例外は Discord の窓の Discord のページからの通知だけ（F-D7） | self（security_permissions、discord_notify_allowed） |
 | S-4 | パスワード保存・自動入力・スワイプによる戻る／進むは無効 | self（security_settings） |
 | S-5 | ジェスチャー通知は物理キーと窓上のポインターを確認する。フィットと縦横比の通知は現在の文書でホストが開始した操作と照合する | fit（gestures, iframe）, self（aspect_message） |
 | S-6 | レンダラーのサンドボックスとサイト分離を無効にしない（`--single-process`・`--no-sandbox` などを既定で使わない） | spec（5 章の引数） |

@@ -261,6 +261,10 @@ ComPtr<ICoreWebView2WebResourceResponse> PageResponse(const std::wstring& uri) {
     body = SelfTestSecurityPage();
     page = true;
   }
+  if (g.discord && IsLocalPage(uri, discord::kTestPage, L"")) {  // the Discord window's tests (D-2)
+    body = "<!doctype html><meta charset=utf-8><title>Float Discord test</title><body style=background:#313338>";
+    page = true;
+  }
 #endif
   if (res) {
     std::wstring html = LoadTextResource(res);
@@ -458,6 +462,20 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
     g.wv->CallDevToolsProtocolMethod(L"Emulation.setEmulatedMedia",
                                      L"{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}",
                                      nullptr);
+    // D-2: its DMs and mentions as notifications, allowed before it asks (no banner
+    // asking for them); in VR they are shown there (NotificationReceived below).
+    if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
+      ComPtr<ICoreWebView2Profile> p;
+      if (SUCCEEDED(w13->get_Profile(p.Put())) && p)
+        if (auto p4 = p.As<ICoreWebView2Profile4>())
+          p4->SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, discord::kOrigin,
+                                 COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                 Callback<ICoreWebView2SetPermissionStateCompletedHandler>(
+                                     [](HRESULT) -> HRESULT { return S_OK; }).Get());
+    }
+#ifdef FLOAT_SELFTEST
+    AddRequestFilter((std::wstring(discord::kTestPage) + L"*").c_str());  // its tests, on Discord's origin
+#endif
   } else {
     // The player page is served from the exe; nothing for its path goes out.
     // Blocked ad / tracking requests (BlockAds) are answered here too.
@@ -472,8 +490,11 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             ComPtr<ICoreWebView2WebResourceRequest> req;
             CoStr uri;
             if (FAILED(a->get_Request(req.Put())) || !req || FAILED(req->get_Uri(uri.Put()))) return S_OK;
-            auto resp = IsPlayerUrl(uri.Get()) || IsLightUrl(uri.Get()) ? PageResponse(uri.Get())
-                                                                         : EmptyResponse();
+            bool page = IsPlayerUrl(uri.Get()) || IsLightUrl(uri.Get());
+#ifdef FLOAT_SELFTEST
+            page = page || (g.discord && IsLocalPage(uri.Get(), discord::kTestPage, L""));
+#endif
+            auto resp = page ? PageResponse(uri.Get()) : EmptyResponse();
             if (resp) a->put_Response(resp.Get());
             return S_OK;
           }).Get(), &t);
@@ -637,12 +658,17 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
           }).Get(), &t);
 
   // A player never needs camera, mic, location, notifications...
+  // The Discord window: notifications from Discord's own pages (D-2), nothing else.
   g.wv->add_PermissionRequested(
       Callback<ICoreWebView2PermissionRequestedEventHandler>(
           [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* a) -> HRESULT {
             COREWEBVIEW2_PERMISSION_KIND k = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
             a->get_PermissionKind(&k);
+            CoStr asker;
             if (k == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY)
+              a->put_State(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            else if (g.discord && k == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS &&
+                     SUCCEEDED(a->get_Uri(asker.Put())) && discord::IsDiscordPage(asker.Get()))
               a->put_State(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
             else if (k != COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION)
               a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
@@ -655,6 +681,24 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
 #endif
             return S_OK;
           }).Get(), &t);
+
+  // D-2: the Discord page's notifications. In VR: under the eyes there (VrNotify),
+  // not on the desktop; otherwise Windows shows them as usual.
+  if (auto w24 = g.discord ? g.wv.As<ICoreWebView2_24>() : ComPtr<ICoreWebView2_24>())
+    w24->add_NotificationReceived(
+        Callback<ICoreWebView2NotificationReceivedEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2NotificationReceivedEventArgs* a) -> HRESULT {
+              ComPtr<ICoreWebView2Notification> n;
+              if (FAILED(a->get_Notification(n.Put())) || !n) return S_OK;
+              CoStr title, body;
+              n->get_Title(title.Put());
+              n->get_Body(body.Put());
+#ifdef FLOAT_SELFTEST
+              SelfTestOnMessage(std::wstring(L"notify:") + title.Get() + L"|" + body.Get());
+#endif
+              if (VrNotify(n.Get(), title.Get(), body.Get())) a->put_Handled(TRUE);
+              return S_OK;
+            }).Get(), &t);
 
   g.wv->add_ProcessFailed(
       Callback<ICoreWebView2ProcessFailedEventHandler>(

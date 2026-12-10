@@ -42,6 +42,7 @@ std::wstring g_results;
 std::wstring g_aspectMsg;
 std::wstring g_ytMsg;  // the player page asked for the watch page (code)
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
+std::wstring g_notifyMsg;  // the Discord page's notification (browser.cpp: notify:title|body)
 COLORREF g_px100 = 0, g_px50 = 0;
 bool g_shot100 = false;
 
@@ -184,6 +185,38 @@ bool ScreenShot(const wchar_t* name, COLORREF* center) {
   DeleteDC(mem);
   ReleaseDC(nullptr, scr);
   return ok && bits;
+}
+
+// A picture made for SteamVR (RGBA) into <dir>\<name>.bmp, on grey (its clear parts seen).
+bool SavePicture(const wchar_t* name, const std::vector<uint8_t>& rgba, int w, int h) {
+  if (w <= 0 || h <= 0 || rgba.size() < (size_t)w * h * 4) return false;
+  std::vector<uint8_t> bgra((size_t)w * h * 4);
+  for (int i = 0; i < w * h; ++i) {
+    bool clear = rgba[i * 4 + 3] == 0;
+    bgra[i * 4 + 0] = clear ? 128 : rgba[i * 4 + 2];
+    bgra[i * 4 + 1] = clear ? 128 : rgba[i * 4 + 1];
+    bgra[i * 4 + 2] = clear ? 128 : rgba[i * 4 + 0];
+    bgra[i * 4 + 3] = 255;
+  }
+  std::wstring path = g.selftestDir + L"\\" + name + L".bmp";
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  BITMAPINFOHEADER ih{};
+  ih.biSize = sizeof(ih);
+  ih.biWidth = w;
+  ih.biHeight = -h;  // top-down
+  ih.biPlanes = 1;
+  ih.biBitCount = 32;
+  ih.biCompression = BI_RGB;
+  BITMAPFILEHEADER fh{};
+  fh.bfType = 0x4D42;
+  fh.bfOffBits = sizeof(fh) + sizeof(ih);
+  fh.bfSize = fh.bfOffBits + (DWORD)bgra.size();
+  DWORD n = 0;
+  bool ok = WriteFile(f, &fh, sizeof(fh), &n, nullptr) && WriteFile(f, &ih, sizeof(ih), &n, nullptr) &&
+            WriteFile(f, bgra.data(), (DWORD)bgra.size(), &n, nullptr);
+  CloseHandle(f);
+  return ok;
 }
 
 // WebView2's own rendering of the page into <dir>\<name>.png.
@@ -1429,10 +1462,10 @@ bool g_loaded = false;  // discord.com loaded (CI may not reach it)
 
 void Start() {
   int b = FrameWidth();
-  SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(420) + 2 * b, Scale(640) + 2 * b, SWP_SHOWWINDOW);
+  SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(720) + 2 * b, Scale(600) + 2 * b, SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
   SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
-  g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><title>Float Discord self-test</title><body>");
+  g.wv->Navigate(discord::kTestPage);  // on Discord's origin, served by Float (no network)
 }
 
 void Step() {
@@ -1450,9 +1483,12 @@ void Step() {
       Eval(L"(()=>{const d=document.createElement('div');d.contentEditable='true';d.setAttribute('role','textbox');"
            L"d.style.cssText='position:fixed;left:10px;top:10px;width:300px;height:60px;background:#333;color:#fff';"
            L"d.textContent='hi';document.body.appendChild(d);"
-           L"return matchMedia('(prefers-reduced-motion: reduce)').matches})()",
+           L"return matchMedia('(prefers-reduced-motion: reduce)').matches+' '+Notification.permission})()",
            [](const std::wstring& r) {
-             Record(L"discord_reduced_motion", r == L"true", L"prefers-reduced-motion: reduce matches: " + r);
+             Record(L"discord_reduced_motion", r.find(L"true") == 1, L"prefers-reduced-motion: reduce matches: " + r);
+             // D-2: allowed before Discord asks (no banner asking for them).
+             Record(L"discord_notify_allowed", r.find(L"granted") != std::wstring::npos,
+                    L"Notification.permission: " + r);
              Click(60, 40);
              Next(800);
            });
@@ -1480,10 +1516,24 @@ void Step() {
     case 4:
       Record(L"discord_handoff", g.testHandOff == kHandOffUrl && g.url.find(L"example.com") == std::wstring::npos,
              L"handed off " + g.testHandOff + L" | here " + g.url);
+      // D-2: a notification as Discord shows one (a DM): to Float (NotificationReceived).
+      Eval(L"(()=>{new Notification('Float test (#general)',{body:'hello\\nworld'});return 1})()",
+           [](const std::wstring&) { Next(1500); });
+      return;
+    case 5: {
+      Record(L"discord_notification", g_notifyMsg == L"notify:Float test (#general)|hello\nworld",
+             L"received " + g_notifyMsg);
+      // Its picture in VR (x64 builds), seen in the log.
+      int w = 0, h = 0;
+      std::vector<uint8_t> px = VrTestToast(L"たろう (#雑談, Float)", L"今夜いっしょにワールド行く？ 21時に集合で\nよろしく",
+                                            L"手首を見ると開きます", &w, &h);
+      Record(L"discord_vr_toast", SavePicture(L"discord-toast", px, w, h),
+             L"picture " + std::to_wstring(w) + L"x" + std::to_wstring(h), false);
       g.wv->Navigate(discord::kHome);  // Discord: its login (CI is not logged in)
       Next(9000);
       return;
-    case 5:
+    }
+    case 6:
       Eval(L"(()=>{window.__sci=null;fetch('/api/v9/science',{method:'POST',headers:{'Content-Type':'application/json'},"
            L"body:'{\"events\":[]}'}).then(r=>window.__sci=r.status,e=>window.__sci=String(e));"
            L"return {href:location.href,title:document.title,app:!!document.getElementById('app-mount')}})()",
@@ -1496,7 +1546,7 @@ void Step() {
              Next(2000);
            });
       return;
-    case 6:
+    case 7:
       // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
       Eval(L"String(window.__sci)", [](const std::wstring& r) {
         Record(L"discord_telemetry_blocked", r == L"\"204\"", L"science POST status " + r, g_loaded);
@@ -1575,6 +1625,7 @@ void SelfTestOnMessage(const std::wstring& msg) {
   if (msg.compare(0, 7, L"aspect:") == 0) g_aspectMsg = msg;
   if (msg.compare(0, 8, L"yt:watch") == 0) g_ytMsg = msg;
   if (msg.compare(0, 5, L"edit:") == 0) g_editMsg = msg;
+  if (msg.compare(0, 7, L"notify:") == 0) g_notifyMsg = msg;
 }
 
 void SelfTestTimer(UINT id) {

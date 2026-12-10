@@ -1,6 +1,7 @@
 // Shared state and module interfaces of Float.
 #pragma once
 #include <windows.h>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -165,6 +166,9 @@ bool VrWanted();  // active, or waiting for SteamVR to start
 void VrWait();    // VR on without starting SteamVR: shown once it runs
 bool VrTimer(UINT id);  // true if it was the VR timer
 void VrFrame();         // WM_APP_VRFRAME
+// D-2: a notification from the Discord page. In VR: shown there (true: handled,
+// not on the desktop too); otherwise false (Windows shows it).
+bool VrNotify(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body);
 bool VrCaptureTestStart(std::wstring* error);
 
 // update.cpp: once per start, is there a newer release?
@@ -185,6 +189,9 @@ bool VrTestPointer(UINT type, float x, float y, float scrollY);
 void VrOnEdit(const std::wstring& m);
 // Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.
 std::wstring VrTestKeyboard(const std::wstring& text);
+// Self-test: the VR notification's picture (RGBA, w x h).
+std::vector<uint8_t> VrTestToast(const std::wstring& title, const std::wstring& body, const std::wstring& hint,
+                                 int* w, int* h);
 void SetTopmost(bool on);
 void SetOpacity(int percent);
 void SetClickThrough(bool on);

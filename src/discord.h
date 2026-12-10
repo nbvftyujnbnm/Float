@@ -11,6 +11,10 @@
 namespace discord {
 
 const wchar_t kHome[] = L"https://discord.com/channels/@me";
+// Where its notifications are allowed from (D-2).
+const wchar_t kOrigin[] = L"https://discord.com";
+// The self-test's page on Discord's origin, served by Float (never fetched).
+const wchar_t kTestPage[] = L"https://discord.com/_float/test";
 
 // Requests answered with an empty 204 by Float (BlockAds): the app's usage
 // analytics, its client metrics and its error reports. Same-origin requests,

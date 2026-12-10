@@ -199,12 +199,13 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | 部分 | 内容 |
 |---|---|
 | 別のプロセス | 窓ごとにプロセスを分ける（Float は 1 つの窓に 1 つの WebView2 という作り。動画の窓のコードを変えずに済む）。窓のクラス名を分け（`FloatPiPWindow` / `FloatDiscordWindow`）、`--discord` が 2 回目なら最初の窓を前に出して終わる。メニューの「Discord を開く」「動画の窓を開く」は、相手の窓があれば前に出し、なければ `Float.exe`（`--discord`）を起動する |
-| 設定 | 同じ Float.ini の `[Discord]` に、窓ごとのもの（位置・大きさ・最前面・不透明度・縦横比・最後のページ・VR の表示・置き場所・幅）だけを書く。軽さや VR の振る舞いの設定は `[Float]` を共有する。既定は縦長の窓（400×640、画面の右上）・縦横比の固定なし・VR では左手（幅 26 cm、手首を見ると出る） |
+| 設定 | 同じ Float.ini の `[Discord]` に、窓ごとのもの（位置・大きさ・最前面・不透明度・縦横比・最後のページ・VR の表示・置き場所・幅）だけを書く。軽さや VR の振る舞いの設定は `[Float]` を共有する。既定は 720×600 の窓（画面の右上。Discord のサーバー一覧とチャンネル一覧は合わせて約 310 px より細くならないので、その横にメッセージが読める幅）・縦横比の固定なし・VR では左手（幅 26 cm、手首を見ると出る） |
 | WebView2 | 同じデータフォルダーで、プロフィールだけ「Discord」に分ける（`CreateCoreWebView2ControllerWithOptions`）。ログイン・Cookie・保存データは動画の窓と別、ブラウザー・GPU・ネットワークのプロセスは共有（2 つ目の窓の増分はレンダラーとホストだけ）。同じデータフォルダーの WebView2 は起動引数が同じでないと作れない（`ERROR_INVALID_STATE`）：違うのは VR の引数（5 章）だけなので、失敗したら VR の引数を逆にして 1 回だけ作り直し、相手のブラウザーを共有する。追跡防止は「バランス」（ログインの hCaptcha などを止めないため。Discord が読み込む第三者のものはもともと少ない） |
 | Discord だけ | トップレベルの移動（`NavigationStarting`）と新しい窓（`NewWindowRequested`、ユーザーの操作のときだけ）で、Discord 以外（`discord.h` の `IsDiscordPage`：ホスト名の完全一致、`@` やバックスラッシュでの偽装を除く）は取り消して動画の窓へ送る。送るのは WebView2 のハンドラーの外（`WM_APP_CMD`）で、`WM_COPYDATA`（`SendMessageTimeout` 3 秒）。動画の窓は http(s) の URL だけを受け、`Navigate` する（YouTube なら軽いプレイヤーになる）。動画の窓がなければ `Float.exe "<URL>"` を起動する（`"` と `\` は % エンコードして 1 つの引数にする） |
 | 軽くする | `BlockAds` の仕組みで、利用状況の計測（`/api/v*/science`）・計測値（`/api/v*/metrics`）・エラー報告（`/error-reporting-proxy/`）に Float が 204 を返す（同じオリジンなので、アプリは成功と見て再送しない）。`Emulation.setEmulatedMedia` で `prefers-reduced-motion: reduce`：Discord の「動きを減らす」は既定で OS の設定に従うので、アニメーションが減る。GIF の自動再生・アニメーション絵文字は Discord の設定（アクセシビリティ）でユーザーが切る（Float はアカウントの設定を操作しない）。フォーカスがない 15 秒後のメモリの目標「低」（`TrimInBackground`）は動画の窓と同じで、VR で使う間（窓にフォーカスがない）はずっと「低」になる。YouTube 用の処理（プレイヤー・軽いホーム・Service Worker の掃除・`YouTubeClean`）はしない |
 | 入力 | float.js は Discord の窓では、メッセージ欄（編集できる `role=textbox` の div）を 1 行の欄として知らせる：SteamVR のキーボードで確定すると Enter で送られる（日本語の候補は選んだときに Enter）。空の欄の文字（ゼロ幅の文字と末尾の改行）はキーボードに渡さない。VR の操作バーの「検索」は「移動」：Ctrl+K（DevTools プロトコルのキー入力）でクイックスイッチャーを開き、キーボードの文字を入れて Enter |
-| VR | オーバーレイのキーを `float.discord.window` / `.grab` / `.dashboard` に分け、ダッシュボードのタブ名は「Discord」。動画の窓と同時に VR に出せる（それぞれが SteamVR のオーバーレイのアプリ）。視野の外・手首を見ていない間は取り込みのコピーをしない（V-4・V-3e）ので、手を下ろしている間の Discord の窓の VR の負荷はほぼない |
+| 通知 | `ICoreWebView2Profile4::SetPermissionState` で `https://discord.com` の通知を最初から許可（Discord が許可を求める帯を出さない）。`PermissionRequested` でも Discord のページからの通知だけは許可する（S-3 の例外）。`ICoreWebView2_24::NotificationReceived` で受け、VR で表示中なら `Handled` にして VR の中に出す（Windows の通知を出さない）。VR の通知は頭に付けたオーバーレイ（`float.discord.toast`、幅 30 cm、目の前 65 cm の 14 cm 下、並び順 10）に、GDI で描いた 1 枚のカード（題と本文を 1 行ずつ、手首で出す窓なら「手首を見ると開きます」）を `SetOverlayRaw` で渡す。7 秒、または Discord の窓が視界に入ったら消す。手首を見て窓が出たときは `ReportClicked`（Discord のページがその会話を開く）、どちらも最後に `ReportClosed`。届いたときに窓が既に見えていれば出さない（`InSight`）。描くのは届いたときだけで、出ている間の負荷は VR のタイマーで時刻と視界を見るだけ |
+| VR | オーバーレイのキーを `float.discord.window` / `.grab` / `.dashboard`（と `.toast`）に分け、ダッシュボードのタブ名は「Discord」。動画の窓と同時に VR に出せる（それぞれが SteamVR のオーバーレイのアプリ）。視野の外・手首を見ていない間は取り込みのコピーをしない（V-4・V-3e）ので、手を下ろしている間の Discord の窓の VR の負荷はほぼない |
 
 ### 4.7 更新の確認
 
@@ -308,7 +309,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
 | `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）と、SteamVR の起動待ちへの出入りも確認する。セキュリティの設定（新しいウィンドウ・ダウンロード・権限・パスワード保存など）は、ページから実際に要求して確かめる。結果 JSON とスクリーンショットを出力 |
 | `tests/discord/test.cpp` | Discord の窓に残すページ（`discord.h`）：Discord のホスト、リンク・添付ファイル・ヘルプ、似せたホスト名（`discord.com.evil.example`・`evildiscord.com`・`discord.com@evil.example`・バックスラッシュ）。spec ワークフローで実行 |
-| `Float.exe --discord --selftest <dir>` | Discord の窓を Windows 上で：プロフィール「Discord」、`prefers-reduced-motion`、メッセージ欄が 1 行扱い、Discord 以外のページ・新しい窓が動画の窓へ送られること（ここまでネット不要で必須）。そのあと discord.com のログイン画面を開き、計測の送信に Float が 204 を返すこと（開けたときだけ必須） |
+| `Float.exe --discord --selftest <dir>` | Discord の窓を Windows 上で：プロフィール「Discord」、`prefers-reduced-motion`、メッセージ欄が 1 行扱い、Discord 以外のページ・新しい窓が動画の窓へ送られること、通知が最初から許可され `new Notification` が Float に届くこと（ここまでネット不要で必須。ページは Float が返す `https://discord.com/_float/test`）。VR の通知の絵を `discord-toast` に保存。そのあと discord.com のログイン画面を開き、計測の送信に Float が 204 を返すこと（開けたときだけ必須） |
 | `tests/kana/test.cpp` | 日本語入力のローマ字→ひらがな（`kana.h`）：拗音・促音・「ん」の規則、ローマ字でないもの（英語・URL・大文字）をそのままにすること。spec ワークフロー |
 | `tests/vr/test.cpp` | VR の窓の置き場所の計算（`vr_pose.h`）：つかむ・動かす・ひねる・押す／引く・頭の方へ向け直す・`VrPlace` の読み書き、レーザーの当たりと出し入れ、視野の判定。SteamVR なしで g++ だけで動く（spec ワークフロー） |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |

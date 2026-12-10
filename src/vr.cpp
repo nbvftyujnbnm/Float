@@ -574,6 +574,10 @@ struct Vr {
   UINT tickMs = 0;
   unsigned tick = 0, posesAt = ~0u;
   Poses poses{};
+  // D-2 (the Discord window): a notification, under the eyes for a few seconds.
+  vr::VROverlayHandle_t toast = vr::k_ulOverlayHandleInvalid;
+  ComPtr<ICoreWebView2Notification> toastOf;  // told it was closed (or clicked) when it goes
+  ULONGLONG toastUntil = 0;                   // 0: none shown
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -621,7 +625,12 @@ bool LoadRuntime(std::wstring* error) {
   return true;
 }
 
+void CloseToast(bool open);
+
 void UnloadRuntime() {
+  CloseToast(false);
+  if (g_vr.overlay && g_vr.toast != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.toast);
+  g_vr.toast = vr::k_ulOverlayHandleInvalid;
   if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.handle);
   if (g_vr.overlay && g_vr.dash != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.dash);
   if (g_vr.overlay && g_vr.grab != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.grab);
@@ -904,6 +913,32 @@ void SetDashTexture();
 
 // Drawn with GDI, sent as raw pixels, only when its look changes: the handle
 // (held / under the laser), the button under the laser, the hand button's name.
+// The user's UI font (it has their language's glyphs), smoothed.
+HFONT UiFont(int px, int weight) {
+  NONCLIENTMETRICSW nm{};
+  nm.cbSize = sizeof(nm);
+  SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0);
+  LOGFONTW lf = nm.lfMessageFont;
+  lf.lfWeight = weight;
+  lf.lfQuality = ANTIALIASED_QUALITY;
+  lf.lfHeight = -px;
+  return CreateFontIndirectW(&lf);
+}
+
+// A GDI picture (32-bit, top-down) for SetOverlayRaw: BGRA -> RGBA, and what
+// was not drawn on (still 0) clear.
+std::vector<uint8_t> Rgba(const void* bits, int w, int h) {
+  std::vector<uint8_t> rgba((size_t)w * h * 4);
+  const uint8_t* q = static_cast<const uint8_t*>(bits);
+  for (int i = 0; i < w * h; ++i) {
+    rgba[i * 4 + 0] = q[i * 4 + 2];
+    rgba[i * 4 + 1] = q[i * 4 + 1];
+    rgba[i * 4 + 2] = q[i * 4 + 0];
+    rgba[i * 4 + 3] = (q[i * 4] | q[i * 4 + 1] | q[i * 4 + 2]) ? 255 : 0;
+  }
+  return rgba;
+}
+
 void DrawGrab() {
   if (g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
   bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
@@ -924,17 +959,7 @@ void DrawGrab() {
   if (dc && bmp && bits) {
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
     std::memset(bits, 0, (size_t)kBarW * kBarH * 4);
-    NONCLIENTMETRICSW nm{};
-    nm.cbSize = sizeof(nm);
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0);
-    LOGFONTW lf = nm.lfMessageFont;  // the user's UI font: it has their language's glyphs
-    lf.lfWeight = FW_SEMIBOLD;
-    lf.lfQuality = ANTIALIASED_QUALITY;
-    lf.lfHeight = -26;
-    HFONT big = CreateFontIndirectW(&lf);
-    lf.lfHeight = -18;
-    lf.lfWeight = FW_NORMAL;
-    HFONT little = CreateFontIndirectW(&lf);
+    HFONT big = UiFont(26, FW_SEMIBOLD), little = UiFont(18, FW_NORMAL);
     HGDIOBJ oldFont = SelectObject(dc, big);
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     SetBkMode(dc, TRANSPARENT);
@@ -974,14 +999,7 @@ void DrawGrab() {
       if (tight) SelectObject(dc, big);
     }
     GdiFlush();
-    std::vector<uint8_t> rgba((size_t)kBarW * kBarH * 4);
-    const uint8_t* q = static_cast<const uint8_t*>(bits);
-    for (int i = 0; i < kBarW * kBarH; ++i) {  // BGRA -> RGBA; outside the shapes (still 0) clear
-      rgba[i * 4 + 0] = q[i * 4 + 2];
-      rgba[i * 4 + 1] = q[i * 4 + 1];
-      rgba[i * 4 + 2] = q[i * 4 + 0];
-      rgba[i * 4 + 3] = (q[i * 4] | q[i * 4 + 1] | q[i * 4 + 2]) ? 255 : 0;
-    }
+    std::vector<uint8_t> rgba = Rgba(bits, kBarW, kBarH);  // outside the shapes: clear
     g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kBarW, kBarH, 4);
     SelectObject(dc, oldPen);
     SelectObject(dc, oldFont);
@@ -1270,6 +1288,120 @@ bool InSight() {
   float w, h;
   if (!PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) || !WindowNow(poses, &win, &w, &h)) return true;
   return vrpose::InView(head, win, w, h, g_vr.viewCone);
+}
+
+// ---- D-2: the Discord window's notifications in VR ----
+
+const int kToastW = 640;
+const float kToastWidthM = 0.30f;
+const ULONGLONG kToastMs = 7000;
+
+// On a hand, shown when the wrist is looked at (V-3e).
+bool GlancingHand() {
+  return g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid && g.cfg.vrGlance && !g_vr.dashOpen;
+}
+
+// One line of the page's text: its line breaks and tabs as spaces.
+std::wstring OneLine(std::wstring s) {
+  for (wchar_t& c : s)
+    if (c < L' ') c = L' ';
+  return s;
+}
+
+// The notification's picture (RGBA, kToastW wide, *height high): who and where
+// (its title), the message (its body), what to do (hint), on a dark card.
+std::vector<uint8_t> ToastPixels(const std::wstring& title, const std::wstring& body, const std::wstring& hint,
+                                 int* height) {
+  const int w = kToastW, h = hint.empty() ? 112 : 150;
+  *height = h;
+  std::vector<uint8_t> rgba;
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;  // top-down
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (dc && bmp && bits) {
+    HGDIOBJ oldBmp = SelectObject(dc, bmp);
+    std::memset(bits, 0, (size_t)w * h * 4);
+    HFONT big = UiFont(30, FW_SEMIBOLD), mid = UiFont(24, FW_NORMAL), little = UiFont(20, FW_NORMAL);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    auto shape = [&](int l, int t, int r, int b, int round, COLORREF c) {
+      HBRUSH br = CreateSolidBrush(c);
+      HGDIOBJ old = SelectObject(dc, br);
+      RoundRect(dc, l, t, r + 1, b + 1, round, round);
+      SelectObject(dc, old);
+      DeleteObject(br);
+    };
+    shape(0, 0, w, h, 40, RGB(30, 31, 36));
+    shape(16, 18, 24, h - 18, 8, RGB(88, 101, 242));  // a mark: Discord's
+    SetBkMode(dc, TRANSPARENT);
+    const UINT line = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+    auto text = [&](const std::wstring& t, HFONT f, COLORREF c, int top, int bottom) {
+      HGDIOBJ old = SelectObject(dc, f);
+      SetTextColor(dc, c);
+      RECT r{44, top, w - 24, bottom};
+      DrawTextW(dc, t.c_str(), (int)t.size(), &r, line);
+      SelectObject(dc, old);
+    };
+    text(title.empty() ? std::wstring(L"Discord") : OneLine(title), big, RGB(242, 243, 245), 12, 56);
+    text(OneLine(body), mid, RGB(200, 202, 208), 56, 98);
+    if (!hint.empty()) text(hint, little, RGB(150, 160, 250), 104, 140);
+    GdiFlush();
+    rgba = Rgba(bits, w, h);  // round corners: clear
+    SelectObject(dc, oldPen);
+    for (HFONT f : {big, mid, little})
+      if (f) DeleteObject(f);
+    SelectObject(dc, oldBmp);
+  }
+  if (bmp) DeleteObject(bmp);
+  if (dc) DeleteDC(dc);
+  return rgba;
+}
+
+// It goes: its time is up, the Discord window was seen, or a newer one came.
+// Opened (the wrist looked at): Discord shows that conversation, as when a
+// notification is clicked on the desktop.
+void CloseToast(bool open) {
+  if (!g_vr.toastUntil) return;
+  g_vr.toastUntil = 0;
+  if (g_vr.overlay && g_vr.toast != vr::k_ulOverlayHandleInvalid) g_vr.overlay->HideOverlay(g_vr.toast);
+  if (g_vr.toastOf) {
+    if (open) g_vr.toastOf->ReportClicked();
+    g_vr.toastOf->ReportClosed();
+    g_vr.toastOf.Reset();
+  }
+}
+
+// Each tick while one is shown. The window in sight: on a hand that is shown by
+// a glance, the wrist was turned up for it (open); otherwise just seen (gone).
+void ToastStep() {
+  if (!g_vr.toastUntil) return;
+  if (GetTickCount64() >= g_vr.toastUntil) CloseToast(false);
+  else if (InSight()) CloseToast(GlancingHand());
+}
+
+bool ShowToast(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body) {
+  if (!g_vr.overlay || g_vr.toast == vr::k_ulOverlayHandleInvalid) return false;
+  CloseToast(false);  // a newer one in its place
+  if (InSight()) return true;  // the window is in sight: its own unread marks say it
+  int h = 0;
+  std::vector<uint8_t> rgba = ToastPixels(title, body, GlancingHand() ? L"手首を見ると開きます" : L"", &h);
+  if (rgba.empty()) return false;
+  g_vr.overlay->SetOverlayRaw(g_vr.toast, rgba.data(), kToastW, h, 4);
+  // Under the eyes, a little low: read without turning, the game still seen.
+  vr::HmdMatrix34_t t = H(vrpose::At(0, -0.14f, -0.65f));
+  g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.toast, vr::k_unTrackedDeviceIndex_Hmd, &t);
+  g_vr.overlay->ShowOverlay(g_vr.toast);
+  if (n) {
+    g_vr.toastOf = ComPtr<ICoreWebView2Notification>::Ref(n);
+    n->ReportShown();
+  }
+  g_vr.toastUntil = GetTickCount64() + kToastMs;
+  return true;
 }
 
 // V-3e: on a hand (VrGlance), the window shows as a watch does: once the wrist
@@ -1755,6 +1887,14 @@ bool Connect(std::wstring* error) {
   } else {
     g_vr.grab = vr::k_ulOverlayHandleInvalid;
   }
+  // D-2: the Discord window's notifications (optional), over the other overlays.
+  if (g.discord && g_vr.overlay->CreateOverlay(keyOf("toast").c_str(), (std::string(name) + ": notification").c_str(),
+                                               &g_vr.toast) == vr::VROverlayError_None) {
+    g_vr.overlay->SetOverlayWidthInMeters(g_vr.toast, kToastWidthM);
+    g_vr.overlay->SetOverlaySortOrder(g_vr.toast, 10);
+  } else {
+    g_vr.toast = vr::k_ulOverlayHandleInvalid;
+  }
   ApplyLook();
   Place();
   g_vr.overlay->ShowOverlay(g_vr.handle);
@@ -1806,6 +1946,10 @@ void Watch() {
 }  // namespace
 
 bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
+
+bool VrNotify(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body) {
+  return ShowToast(n, title, body);
+}
 bool VrWanted() { return g_vr.wanted || VrActive(); }
 
 void VrStop() {
@@ -1904,6 +2048,7 @@ bool VrTimer(UINT id) {
   GrabEvents();
   JapaneseStep();
   GlanceHand();
+  ToastStep();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
@@ -1993,6 +2138,13 @@ std::wstring VrTestKeyboard(const std::wstring& text) {
   return was;
 }
 
+// Self-test: the notification's picture (D-2), as SteamVR would get it.
+std::vector<uint8_t> VrTestToast(const std::wstring& title, const std::wstring& body, const std::wstring& hint,
+                                 int* w, int* h) {
+  *w = kToastW;
+  return ToastPixels(title, body, hint, h);
+}
+
 std::wstring VrCaptureTestResult() {
   SIZE s = g_vr.capture.TextureSize();
   RECT r{};
@@ -2012,6 +2164,7 @@ std::wstring VrCaptureTestResult() {
 
 bool VrActive() { return false; }
 bool VrWanted() { return false; }
+bool VrNotify(ICoreWebView2Notification*, const std::wstring&, const std::wstring&) { return false; }
 void VrWait() {}
 bool VrStart(std::wstring* error) {
   if (error) *error = L"この版は VR に対応していません（x64 版を使ってください）";
@@ -2032,5 +2185,9 @@ std::wstring VrTestKanjiResult() { return L"{\"status\":\"not built with FLOAT_V
 bool VrTestPointer(UINT, float, float, float) { return false; }
 void VrOnEdit(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }
+std::vector<uint8_t> VrTestToast(const std::wstring&, const std::wstring&, const std::wstring&, int* w, int* h) {
+  *w = *h = 0;
+  return {};
+}
 
 #endif
