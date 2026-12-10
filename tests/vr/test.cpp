@@ -179,6 +179,23 @@ int main() {
   Expect(from(4.2) == 0.625, "picture: larger at once");
   Expect(vrpose::PictureScale(0.8, 1.5, 0, 0, 0, 1, 1280, 0.625, 0.25) == 0.625, "picture: no headset: as now");
 
+  // #7: the laser's click slop. Discord on a hand (26 cm, 728 CSS px): 1 cm, 28 px;
+  // a window 80 cm wide 1.5 m away (480 px): 1 degree, 2.6 cm, 15.7 px.
+  Expect(Near((float)vrpose::ClickSlop(0.26, 0.4, 728), 28.0f, 0.01f), "slop: on a hand, 1 cm");
+  Expect(Near((float)vrpose::ClickSlop(0.8, 1.5, 480), 15.71f, 0.01f), "slop: in the room, 1 degree");
+  Expect(vrpose::ClickSlop(0, 1, 480) == 0 && vrpose::ClickSlop(0.8, 1, 0) == 0, "slop: no window");
+  {
+    vrpose::Press p;
+    Expect(p.Moved(10, 10, 0), "press: moves go to the page with the trigger up");
+    p.Start(100, 100, 1000, 20);
+    Expect(!p.Moved(160, 100, 1100), "press: a jerk in the first 150 ms is not a drag");
+    Expect(!p.Moved(112, 110, 1300), "press: within the slop, still a click");
+    Expect(p.Moved(125, 100, 1400) && p.drag, "press: past the slop, a drag");
+    Expect(p.Moved(101, 100, 1500), "press: ... which goes on back inside it");
+    p.End();
+    Expect(!p.down && !p.drag, "press: let go");
+  }
+
   // V-3e: the window on a hand, looked at like a watch.
   float eye[3] = {0, 1.6f, 0};
   Pose wristUp = vrpose::Facing(vrpose::At(0.1f, 1.25f, -0.35f), eye[0], eye[1], eye[2]);  // raised, turned to the eyes

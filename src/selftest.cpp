@@ -45,6 +45,7 @@ std::wstring g_aspectMsg;
 std::wstring g_ytMsg;  // the player page asked for the watch page (code)
 std::wstring g_ytBefore, g_ytPlayer, g_ytLength, g_ytWatch;  // #10: the pages around the switch
 bool g_ytWatched = false;
+std::wstring g_slopShake, g_slopJerk;  // #7: the page's mouse events for a shaken / a jerked laser click
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
 std::wstring g_notifyMsg;  // the Discord page's notification (browser.cpp: notify:title|body)
 COLORREF g_px100 = 0, g_px50 = 0;
@@ -82,6 +83,15 @@ void Eval(const wchar_t* js, std::function<void(const std::wstring&)> cb) {
               }).Get());
   if (FAILED(hr)) cb(L"null");
 }
+
+#ifdef FLOAT_VR
+// The laser at x,y (CSS px) of the page: the overlay's mouse coordinates are
+// the page's pixels with 0,0 at the bottom left.
+void Laser(UINT type, float x, float y) {
+  RECT c = WebViewRect();
+  VrTestPointer(type, x * g_vrDpr, (float)(c.bottom - c.top) - y * g_vrDpr, 0);
+}
+#endif
 
 bool Passed(const std::wstring& json) { return json.find(L"\"pass\":true") != std::wstring::npos; }
 
@@ -1150,9 +1160,72 @@ void Step() {
       bool back = g.url == g_ytBefore;
       Record(L"youtube_watch_replaces_player", g_ytWatched && back,
              g_ytPlayer + L" -> " + g_ytWatch + L" -> back: " + g.url + (back ? L"" : L" (expected " + g_ytBefore + L")"));
+#ifdef FLOAT_VR
+      // #7: the laser's trigger pulled on a box: a shaking hand still clicks, a real move drags.
+      g.wv->NavigateToString(
+          L"<!doctype html><meta charset=utf-8><body style='margin:0;height:600px'>"
+          L"<div id=b style='position:absolute;left:100px;top:80px;width:120px;height:60px;background:#888'></div>"
+          L"<script>window.__ev=[];for(const t of ['mousedown','mouseup','click','mousemove'])"
+          L"addEventListener(t,e=>{if(t==='mousemove'&&!e.buttons)return;"
+          L"__ev.push(t+'@'+e.clientX+','+e.clientY+(e.target.id?'#'+e.target.id:''))},true)</script>");
+      Next(1500);
+#else
+      Record(L"vr_click_slop", false, L"not built with FLOAT_VR", false);
       Finish();
+#endif
       return;
     }
+#ifdef FLOAT_VR
+    case 63:
+      Eval(L"devicePixelRatio", [](const std::wstring& r) {
+        g_vrDpr = (float)wcstod(r.c_str(), nullptr);
+        Laser(300, 160, 110);
+        Laser(301, 160, 110);  // the trigger pulled ...
+        Next(300);
+      });
+      return;
+    case 64:
+      Laser(300, 166, 113);  // ... the hand shakes 7 px, past the first 150 ms ...
+      Laser(302, 166, 113);  // ... and lets go: a click where it was pulled
+      Next(400);
+      return;
+    case 65:
+      Eval(L"(()=>{const l=__ev.join(' ');__ev=[];return l})()", [](const std::wstring& r) {
+        g_slopShake = r;
+        Laser(301, 160, 110);  // pulling the trigger jerks the hand 70 px at once: still a click
+        Laser(300, 230, 110);
+        Laser(302, 230, 110);
+        Next(400);
+      });
+      return;
+    case 66:
+      Eval(L"(()=>{const l=__ev.join(' ');__ev=[];return l})()", [](const std::wstring& r) {
+        g_slopJerk = r;
+        Laser(300, 160, 110);
+        Laser(301, 160, 110);
+        Next(300);
+      });
+      return;
+    case 67:
+      Laser(300, 230, 110);  // moved 70 px after the first 150 ms: a drag from where it was pulled
+      Laser(300, 240, 110);
+      Laser(302, 240, 110);
+      Next(400);
+      return;
+    case 68:
+      Eval(L"(()=>{const l=__ev.join(' ');__ev=[];return l})()", [](const std::wstring& r) {
+        auto has = [](const std::wstring& l, const wchar_t* x) { return l.find(x) != std::wstring::npos; };
+        auto click = [&](const std::wstring& l) {
+          return has(l, L"mousedown@160,110#b mouseup@160,110#b click@160,110#b") && !has(l, L"mousemove");
+        };
+        bool drag = has(r, L"mousedown@160,110#b") && has(r, L"mousemove@230,110") &&
+                    has(r, L"mouseup@240,110") && !has(r, L"click@240,110#b");
+        Record(L"vr_click_slop", click(g_slopShake) && click(g_slopJerk) && drag,
+               L"shaken: " + g_slopShake + L" | jerked: " + g_slopJerk + L" | dragged: " + r);
+        Finish();
+      });
+      return;
+#endif
   }
 }
 

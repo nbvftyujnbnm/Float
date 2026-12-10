@@ -168,6 +168,40 @@ inline double PictureScale(double w, double d, double rw, double l, double r, do
   return k;
 }
 
+// #7: a laser click on the page stays a click although the hands shake. With
+// the trigger held, the press is kept where it was pulled until it is known
+// what it is: a click (let go within slop CSS px of there) or a drag (moved
+// further, once the first `still` ms are over: pulling the trigger jerks the
+// hand). ClickSlop: about 1 degree as seen from distM metres away, at least
+// 1 cm on a window widthM metres wide that shows pageCss CSS px across.
+inline double ClickSlop(double widthM, double distM, double pageCss) {
+  if (!(widthM > 0 && pageCss > 0)) return 0;
+  return std::fmax(0.01, distM * 0.017455) / widthM * pageCss;
+}
+
+struct Press {
+  bool down = false, drag = false;
+  float x = 0, y = 0;             // where the trigger was pulled (CSS px)
+  unsigned long long at = 0;      // ... and when (ms)
+  double slop = 0;
+  void Start(float px, float py, unsigned long long now, double s) {
+    down = true;
+    drag = false;
+    x = px;
+    y = py;
+    at = now;
+    slop = s;
+  }
+  // The laser moved to px,py: true if the move goes to the page (it starts the
+  // drag, or the drag is on); false while it is still a click.
+  bool Moved(float px, float py, unsigned long long now, unsigned still = 150) {
+    if (!down) return true;
+    if (!drag && now - at >= still && std::hypot(px - x, py - y) > slop) drag = true;
+    return drag;
+  }
+  void End() { down = drag = false; }
+};
+
 // V-3c: whether SteamVR's laser is out for Float while the dashboard is closed
 // (the game gets no controller input while it is). On once a controller has
 // pointed at the window for dwell ms (not as a hand sweeps past), kept while it

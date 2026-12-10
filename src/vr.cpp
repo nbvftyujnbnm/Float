@@ -517,7 +517,7 @@ struct Vr {
   bool captureOnly = false;  // self-test: the capture without SteamVR
   int alphaOpacity = -1;     // the window opacity the overlay's alpha was set from
   SIZE mouseScale{};         // the page's size in pixels, the overlays' mouse coordinates
-  bool pressed = false;      // the laser's trigger is held (a drag, e.g. on the seek bar)
+  vrpose::Press press;       // the laser's trigger held on the page: a click or a drag (#7)
   float lastX = 0, lastY = 0;  // where the laser last pointed, in CSS pixels
   vr::VROverlayHandle_t pressOn = vr::k_ulOverlayHandleInvalid;  // where the trigger was last pulled
   vr::TrackedDeviceIndex_t onHand = vr::k_unTrackedDeviceIndexInvalid;  // the controller it is on
@@ -606,6 +606,9 @@ struct Vr {
 } g_vr;
 
 const UINT kVrTimer = 10;
+// The dashboard tab: its width (SteamVR scales the dashboard), and about how far
+// from the user it is (for the laser's click slop, #7: an estimate).
+const double kDashWidthM = 2.0, kDashEyeM = 2.0;
 const UINT kVrWatchTimer = 11;  // while VR is on: is SteamVR there, gone, restarted?
 const UINT kVrWatchMs = 3000;
 // kVrTimer: ~90 Hz while the laser or the dashboard is on Float (its pointer, its
@@ -720,7 +723,7 @@ void UnloadRuntime() {
   g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.dashShown = false;
   g_vr.mouseScale = SIZE{};
-  g_vr.pressed = false;
+  g_vr.press.End();
   Release(g_vr.dashTex);
   g_vr.dashTexSize = SIZE{};
   g_vr.hover = g_vr.barDown = -1;
@@ -930,26 +933,60 @@ void PointAt(float x, float y) {
   g_vr.lastY = (float)((c.bottom - c.top - y) * css);
 }
 
-// A laser event on an overlay -> the page, at the point PointAt last set.
+// A button of the mouse pressed or let go at x,y (CSS px) on the page.
+void MouseButton(bool down, int x, int y) {
+  wchar_t json[192];
+  wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
+            down ? L"mousePressed" : L"mouseReleased", x, y, down ? 1 : 0);
+  Cdp(L"Input.dispatchMouseEvent", json);
+}
+
+double WindowDistance();
+
+// #7: how far the laser may wander from where the trigger was pulled, in CSS px,
+// and the press still be a click (vrpose::ClickSlop), on the overlay pulled on.
+double ClickSlop() {
+  RECT c = WebViewRect();
+  double page = (c.right - c.left) * CssPerPixel();
+  if (g_vr.pressOn != vr::k_ulOverlayHandleInvalid && g_vr.pressOn == g_vr.dash)
+    return vrpose::ClickSlop(kDashWidthM, kDashEyeM, page);
+  return vrpose::ClickSlop(std::max(0.05, ActiveWidth() / 100.0), WindowDistance(), page);
+}
+
+// A laser event on an overlay -> the page, at the point PointAt last set. With
+// the trigger held, the page gets the press once it is a click (let go) or a
+// drag (moved past the slop): a shaking hand does not drag or select (#7).
 bool Pointer(uint32_t type, uint32_t button, float scrollY) {
   if (!g.wv) return false;
   int px = (int)std::lround(g_vr.lastX), py = (int)std::lround(g_vr.lastY);
   wchar_t json[192];
+  vrpose::Press& p = g_vr.press;
   switch (type) {
-    case vr::VREvent_MouseMove:
+    case vr::VREvent_MouseMove: {
+      bool was = p.drag;
+      if (!p.Moved(g_vr.lastX, g_vr.lastY, GetTickCount64())) return true;  // still a click
+      if (p.down && !was) MouseButton(true, (int)std::lround(p.x), (int)std::lround(p.y));  // the drag starts there
       wsprintfW(json, L"{\"type\":\"mouseMoved\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d}", px, py,
-                g_vr.pressed ? L"left" : L"none", g_vr.pressed ? 1 : 0);
-      break;
-    case vr::VREvent_MouseButtonDown:
-    case vr::VREvent_MouseButtonUp: {
-      if (button != vr::VRMouseButton_Left) return false;  // the trigger; other buttons stay with SteamVR
-      bool down = type == vr::VREvent_MouseButtonDown;
-      g_vr.pressed = down;
-      g_vr.pressTick = GetTickCount64();
-      wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
-                down ? L"mousePressed" : L"mouseReleased", px, py, down ? 1 : 0);
+                p.down ? L"left" : L"none", p.down ? 1 : 0);
       break;
     }
+    case vr::VREvent_MouseButtonDown:
+      if (button != vr::VRMouseButton_Left) return false;  // the trigger; other buttons stay with SteamVR
+      g_vr.pressTick = GetTickCount64();
+      p.Start(g_vr.lastX, g_vr.lastY, g_vr.pressTick, ClickSlop());
+      return true;
+    case vr::VREvent_MouseButtonUp:
+      if (button != vr::VRMouseButton_Left) return false;
+      if (!p.down) return true;
+      if (p.drag) {
+        MouseButton(false, px, py);
+      } else {  // a click, where the trigger was pulled
+        int x = (int)std::lround(p.x), y = (int)std::lround(p.y);
+        MouseButton(true, x, y);
+        MouseButton(false, x, y);
+      }
+      p.End();
+      return true;
     case vr::VREvent_ScrollDiscrete:  // one step of the stick = one notch of a wheel (100 CSS px)
       wsprintfW(json, L"{\"type\":\"mouseWheel\",\"x\":%d,\"y\":%d,\"deltaX\":0,\"deltaY\":%d}", px, py,
                 (int)std::lround(-scrollY * 100));
@@ -959,6 +996,13 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
   }
   Cdp(L"Input.dispatchMouseEvent", json);
   return true;
+}
+
+// The laser left the page with the trigger held (or went away): a drag is let
+// go where it last was; a press not yet a click or a drag is dropped.
+void PointerLetGo() {
+  if (g_vr.press.drag) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+  g_vr.press.End();
 }
 
 // ---- V-2 / V-3d: the bar under the window ----
@@ -1247,7 +1291,7 @@ void SetLaser(bool on) {
   if (!on) {
     g_vr.mouseTick = 0;
     if (!g_vr.dashOpen) {  // in the game: a drag ends, a held window is let go
-      if (g_vr.pressed) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+      PointerLetGo();
       LetGo();
     }
   }
@@ -1310,6 +1354,24 @@ bool WindowNow(const Poses& poses, vrpose::Pose* win, float* w, float* h) {
   *w = std::max(0.05f, ActiveWidth() / 100.0f);
   *h = c.right > c.left && c.bottom > c.top ? *w * (c.bottom - c.top) / (c.right - c.left) : *w * 0.5625f;
   return true;
+}
+
+const double kHandEyeM = 0.4;
+
+// How far the window is from the head: on a hand, about where a watch is
+// looked at; in the room, as it is now (VrDistance without a headset).
+double WindowDistance() {
+  if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) return kHandEyeM;
+  double d = g.cfg.vrDistance / 100.0;
+  if (!g_vr.system) return d;
+  const Poses& poses = AllPoses();
+  vrpose::Pose head, win;
+  float w = 0, h = 0;
+  if (PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) && WindowNow(poses, &win, &w, &h)) {
+    double x = win.m[0][3] - head.m[0][3], y = win.m[1][3] - head.m[1][3], z = win.m[2][3] - head.m[2][3];
+    d = std::sqrt(x * x + y * y + z * z);
+  }
+  return d;
 }
 
 // A controller points at the window (or at its handle, while that is out): the
@@ -1692,7 +1754,7 @@ void GlanceHand() {
       on = !g_vr.hidden;  // not tracked for a moment: as it is
     } else {
       vrpose::Pose win = vrpose::Mul(hand, HandOffset());
-      bool busy = g_vr.laser || g_vr.pressed || g_vr.keyboardUp || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
+      bool busy = g_vr.laser || g_vr.press.down || g_vr.keyboardUp || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
       on = g_vr.glance.Update(true, vrpose::WristLook(head, win, 45, 30, 0.8f),
                               vrpose::WristLook(head, win, 65, 50, 1.0f) || busy, now);
     }
@@ -1713,7 +1775,7 @@ void AimLaser() {
   ULONGLONG now = GetTickCount64();
   bool can = g.cfg.vrInGame && !g_vr.dashOpen && !g_vr.hidden;
   bool pointed = can && PointedAt(g_vr.laser ? 0.10f : 0.02f);
-  bool busy = (g_vr.mouseTick && now - g_vr.mouseTick < 1500) || g_vr.pressed ||
+  bool busy = (g_vr.mouseTick && now - g_vr.mouseTick < 1500) || g_vr.press.down ||
               g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || g_vr.keyboardUp;
   SetLaser(g_vr.aim.Update(can, pointed, busy, now));
 }
@@ -2070,7 +2132,7 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
       case vr::VREvent_MouseButtonUp: {
         float x = e.data.mouse.x, y = e.data.mouse.y;
         if (h == g_vr.dash) {
-          if (!g_vr.pressed && y < g_vr.barHeight) {  // the toolbar (0,0 is the bottom left)
+          if (!g_vr.press.down && y < g_vr.barHeight) {  // the toolbar (0,0 is the bottom left)
             ToolbarEvent(e.eventType, x, e.data.mouse.button);
             break;
           }
@@ -2092,7 +2154,7 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
           SetHover(-1);
           g_vr.barDown = -1;
         }
-        if (g_vr.pressed) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+        PointerLetGo();
         break;
       case vr::VREvent_KeyboardDone:
         KeyboardDone(e);
@@ -2193,7 +2255,7 @@ bool Connect(std::wstring* error) {
                                           &g_vr.thumb) ==
       vr::VROverlayError_None) {
     TakeInput(g_vr.dash);
-    g_vr.overlay->SetOverlayWidthInMeters(g_vr.dash, 2.0f);
+    g_vr.overlay->SetOverlayWidthInMeters(g_vr.dash, (float)kDashWidthM);
     if (g_vr.thumb != vr::k_ulOverlayHandleInvalid) SetThumbnail(g_vr.thumb);
   } else {
     g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
@@ -2371,7 +2433,7 @@ bool VrTimer(UINT id) {
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
   // The pace: fast while the laser, the dashboard, the keyboard or a hold is on Float.
   ULONGLONG now = GetTickCount64();
-  bool busy = !g_vr.capture.Signaled() || g_vr.dashOpen || g_vr.laser || g_vr.pressed || g_vr.keyboardUp ||
+  bool busy = !g_vr.capture.Signaled() || g_vr.dashOpen || g_vr.laser || g_vr.press.down || g_vr.keyboardUp ||
               g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
   Pace(busy ? kFastMs : kSlowMs);
   return true;
@@ -2404,8 +2466,7 @@ static bool CopyDue() {
 // G-2, FloatVR off the screens: the page drawn with as many pixels as the
 // headset shows of it (VrPixelDensity: their share of the game's own density),
 // worked out once a second from how big the window looks: its width over its
-// distance from the head (on a hand: about where a watch is looked at).
-const double kHandEyeM = 0.4;
+// distance from the head (WindowDistance).
 static void FitPicture() {
   if (!kVrEdition || !g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
   ULONGLONG now = GetTickCount64();
@@ -2418,18 +2479,8 @@ static void FitPicture() {
     g_vr.system->GetRecommendedRenderTargetSize(&rw, &rh);
     float l = 0, r = 0, t = 0, b = 0;
     g_vr.system->GetProjectionRaw(vr::Eye_Left, &l, &r, &t, &b);
-    double d = g.cfg.vrDistance / 100.0;
-    const Poses& poses = AllPoses();
-    vrpose::Pose head, win;
-    float w = 0, h = 0;
-    if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
-      d = kHandEyeM;
-    } else if (PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) && WindowNow(poses, &win, &w, &h)) {
-      double x = win.m[0][3] - head.m[0][3], y = win.m[1][3] - head.m[1][3], z = win.m[2][3] - head.m[2][3];
-      d = std::sqrt(x * x + y * y + z * z);
-    }
-    k = vrpose::PictureScale(std::max(0.05, ActiveWidth() / 100.0), d, rw, l, r, g.cfg.vrPixelDensity / 100.0,
-                             pageW, g_vr.picture, 320.0 / pageW);
+    k = vrpose::PictureScale(std::max(0.05, ActiveWidth() / 100.0), WindowDistance(), rw, l, r,
+                             g.cfg.vrPixelDensity / 100.0, pageW, g_vr.picture, 320.0 / pageW);
   }
   if (k != g_vr.picture) {
     g_vr.picture = k;
