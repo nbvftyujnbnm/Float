@@ -107,6 +107,42 @@ int main() {
   Expect(!vrpose::FromText(L"1 0 0 30 0 1 0 0 0 0 1 0", &back), "ini: 30 m away");
   Expect(!vrpose::FromText(L"1 0 0 nan 0 1 0 0 0 0 1 0", &back), "ini: nan");
 
+  // V-3c: a controller's laser on the window (0.8 x 0.45 m, 1.5 m in front, facing the user).
+  const float w = 0.8f, h = 0.45f;
+  float hx = 9, hy = 9;
+  Expect(vrpose::Hit(window, w, h, vrpose::At(0, 1.5f, 0), 0.02f, 10, &hx, &hy) && Near(hx, 0) && Near(hy, 0),
+         "laser: straight at the middle");
+  Expect(vrpose::Hit(window, w, h, vrpose::At(0.3f, 1.6f, 0), 0.02f, 10, &hx, &hy) && Near(hx, 0.3f) && Near(hy, 0.1f),
+         "laser: where on it");
+  Expect(!vrpose::Hit(window, w, h, Yaw(180, 0, 1.5f, 0), 0.02f, 10), "laser: pointing away");
+  Expect(!vrpose::Hit(window, w, h, vrpose::At(0.45f, 1.5f, 0), 0.02f, 10), "laser: past the edge");
+  Expect(vrpose::Hit(window, w, h, vrpose::At(0.45f, 1.5f, 0), 0.10f, 10), "... within a wider margin");
+  Expect(!vrpose::Hit(window, w, h, vrpose::At(0, 1.5f, 0), 0.02f, 1.0f), "laser: too far");
+  Expect(!vrpose::Hit(window, w, h, vrpose::At(0, 1.5f, -2), 0.02f, 10), "laser: from behind, pointing away");
+  Expect(vrpose::Hit(window, w, h, Yaw(180, 0, 1.5f, -3), 0.02f, 10), "laser: on its back");
+  Expect(!vrpose::Hit(window, w, h, Yaw(30, 0.2f, 1.5f, 0), 0.02f, 10), "laser: turned 30 degrees, off it");
+  Expect(vrpose::Hit(window, w, h, Yaw(10, 0.2f, 1.5f, 0), 0.02f, 10, &hx) && Near(hx, 0.2f - std::tan(0.17453f) * 1.5f, 1e-3f),
+         "laser: turned 10 degrees, on it");
+  Expect(!vrpose::Hit(window, w, h, Yaw(90, 0, 1.5f, -1.5f), 0.02f, 10), "laser: along its face");
+  Pose side = Yaw(90, 1.5f, 1.5f, 0);  // to the right, turned
+  Expect(vrpose::Hit(side, w, h, Yaw(-90, 0, 1.5f, 0), 0.02f, 10, &hx) && Near(hx, 0), "laser: a window to the side");
+
+  // V-3c: the laser out for Float in the game.
+  vrpose::Aim aim;
+  Expect(!aim.Update(true, true, false, 1000), "aim: not at the first moment");
+  Expect(!aim.Update(true, true, false, 1100), "aim: not before 150 ms");
+  Expect(aim.Update(true, true, false, 1150), "aim: on after pointing 150 ms");
+  Expect(aim.Update(true, false, false, 1400), "aim: kept a moment after");
+  Expect(!aim.Update(true, false, false, 1550), "aim: off 400 ms after");
+  Expect(!aim.Update(true, true, false, 2000) && !aim.Update(true, false, false, 2100) &&
+             !aim.Update(true, true, false, 2200),
+         "aim: a hand sweeping past does not");
+  aim.Update(true, true, false, 2350);
+  Expect(aim.on, "aim: on again");
+  Expect(aim.Update(true, false, true, 3000), "aim: kept while busy (the trigger held)");
+  Expect(!aim.Update(false, true, true, 3010), "aim: off at once with the dashboard open");
+  Expect(!aim.Update(true, false, true, 3020), "aim: busy alone does not turn it on");
+
   std::printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
   return failures ? 1 : 0;
 }

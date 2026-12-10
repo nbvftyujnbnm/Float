@@ -77,6 +77,58 @@ inline void Reach(Pose* p, float factor, float lo, float hi) {
   for (int i = 0; i < 3; ++i) p->m[i][3] *= to / d;
 }
 
+// Where a laser meets an overlay: the ray from a pose's origin along its -Z (a
+// controller's tip), the overlay a w x h metre rectangle centred on its pose, in
+// its XY plane (either side). True if it meets it within margin metres of its
+// edge and maxDist metres of the tip; *x, *y: where, in metres from its middle
+// (+X right, +Y up).
+inline bool Hit(const Pose& rect, float w, float h, const Pose& ray, float margin, float maxDist,
+                float* x = nullptr, float* y = nullptr) {
+  float dn = 0, cn = 0;
+  for (int i = 0; i < 3; ++i) {
+    dn += -ray.m[i][2] * rect.m[i][2];
+    cn += (rect.m[i][3] - ray.m[i][3]) * rect.m[i][2];
+  }
+  if (std::fabs(dn) < 1e-4f) return false;  // along it
+  float t = cn / dn;
+  if (t <= 0 || t > maxDist) return false;  // behind the tip, or too far
+  float lx = 0, ly = 0;
+  for (int i = 0; i < 3; ++i) {
+    float p = ray.m[i][3] - ray.m[i][2] * t - rect.m[i][3];
+    lx += p * rect.m[i][0];
+    ly += p * rect.m[i][1];
+  }
+  if (x) *x = lx;
+  if (y) *y = ly;
+  return std::fabs(lx) <= w / 2 + margin && std::fabs(ly) <= h / 2 + margin;
+}
+
+// V-3c: whether SteamVR's laser is out for Float while the dashboard is closed
+// (the game gets no controller input while it is). On once a controller has
+// pointed at the window for dwell ms (not as a hand sweeps past), kept while it
+// points or the laser is busy with it (on it, the trigger held, the window held,
+// the keyboard open), off linger ms after that. Off at once when it can't be
+// (the dashboard open, or turned off).
+struct Aim {
+  bool on = false;
+  unsigned long long from = 0, last = 0;  // pointing since; last pointed or busy
+  bool Update(bool can, bool pointed, bool busy, unsigned long long now, unsigned dwell = 150,
+              unsigned linger = 400) {
+    if (!pointed) from = 0;
+    else if (!from) from = now;
+    if (!can) {
+      on = false;
+    } else if (on) {
+      if (pointed || busy) last = now;
+      on = now - last < linger;
+    } else if (pointed && now - from >= dwell) {
+      on = true;
+      last = now;
+    }
+    return on;
+  }
+};
+
 // For the ini (VrPlace): the 12 numbers, row by row.
 inline std::wstring ToText(const Pose& p) {
   std::wstring s;

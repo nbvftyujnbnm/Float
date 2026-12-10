@@ -119,6 +119,7 @@ void ConfigInit() {
   c.vrAttach = Clamp(ReadInt(L"VrAttach", c.vrAttach), 0, 2);
   c.vrHandWidth = Clamp(ReadInt(L"VrHandWidth", c.vrHandWidth), 5, 100);
   c.vrPlace = Trim(ReadStr(L"VrPlace", L""));
+  c.vrInGame = ReadInt(L"VrInGame", c.vrInGame) != 0;
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
@@ -165,6 +166,8 @@ void ConfigInit() {
     WriteInt(L"VrDistance", c.vrDistance);
   if (GetPrivateProfileIntW(kSec, L"VrHandWidth", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrHandWidth", c.vrHandWidth);
+  if (GetPrivateProfileIntW(kSec, L"VrInGame", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrInGame", c.vrInGame);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)

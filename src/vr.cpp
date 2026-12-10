@@ -449,6 +449,16 @@ struct Vr {
   vrpose::Pose room = vrpose::Identity();  // where the window is in the room (standing space)
   vr::TrackedDeviceIndex_t holder = vr::k_unTrackedDeviceIndexInvalid;  // the controller holding it
   vrpose::Pose held = vrpose::Identity();  // ... and the window in that controller's frame
+  // V-3c: the laser in the game (the dashboard closed), out while a controller points at the window.
+  vr::IVRRenderModels* models = nullptr;  // for the controllers' tips (optional)
+  vrpose::Aim aim;
+  bool laser = false;          // MakeOverlaysInteractiveIfVisible is set on the window
+  ULONGLONG mouseTick = 0;     // SteamVR's laser last moved on the window or the handle (0: it left)
+  bool keyboardUp = false;     // SteamVR's keyboard is open for Float
+  vr::TrackedDeviceIndex_t aimDev = vr::k_unTrackedDeviceIndexInvalid;  // the controller pointing at it
+  vr::TrackedDeviceIndex_t tipDev[2] = {vr::k_unTrackedDeviceIndexInvalid, vr::k_unTrackedDeviceIndexInvalid};
+  vrpose::Pose tip[2] = {vrpose::Identity(), vrpose::Identity()};  // left, right: the tip in the controller
+  ULONGLONG tipRetry[2] = {0, 0};  // the tip was not known: ask again then
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -488,6 +498,7 @@ bool LoadRuntime(std::wstring* error) {
   g_vr.system = static_cast<vr::IVRSystem*>(g_vr.core->GetGenericInterface(vr::IVRSystem_Version, &e));
   g_vr.overlay = static_cast<vr::IVROverlay*>(g_vr.core->GetGenericInterface(vr::IVROverlay_Version, &e));
   if (!g_vr.system || !g_vr.overlay) return *error = L"この SteamVR はオーバーレイに対応していません", false;
+  g_vr.models = static_cast<vr::IVRRenderModels*>(g_vr.core->GetGenericInterface(vr::IVRRenderModels_Version, &e));
   return true;
 }
 
@@ -508,6 +519,11 @@ void UnloadRuntime() {
   g_vr.pressOn = vr::k_ulOverlayHandleInvalid;
   g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.keyboard = kKeyNone;
+  g_vr.models = nullptr;
+  g_vr.aim = vrpose::Aim{};
+  g_vr.laser = g_vr.keyboardUp = false;
+  g_vr.mouseTick = 0;
+  g_vr.aimDev = g_vr.tipDev[0] = g_vr.tipDev[1] = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -580,15 +596,16 @@ void PlaceInFront() {
 
 // On a hand (VrAttach): above the controller, tilted toward the eyes like a
 // watch. Controller axes: -Z where it points, +Y up, +Z toward the wrist.
+vrpose::Pose HandOffset() {
+  const float c = 0.643f, s = 0.766f;  // 50 degrees about X: facing up and back
+  return vrpose::Pose{{{1, 0, 0, 0}, {0, c, s, 0.08f}, {0, -s, c, 0.05f}}};
+}
+
 bool AttachToHand() {
   vr::TrackedDeviceIndex_t dev = g_vr.system->GetTrackedDeviceIndexForControllerRole(
       g.cfg.vrAttach == 1 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
   if (dev == vr::k_unTrackedDeviceIndexInvalid) return false;
-  const float c = 0.643f, s = 0.766f;  // 50 degrees about X: facing up and back
-  vr::HmdMatrix34_t t{};
-  t.m[0][0] = 1; t.m[0][1] = 0;  t.m[0][2] = 0; t.m[0][3] = 0;
-  t.m[1][0] = 0; t.m[1][1] = c;  t.m[1][2] = s; t.m[1][3] = 0.08f;
-  t.m[2][0] = 0; t.m[2][1] = -s; t.m[2][2] = c; t.m[2][3] = 0.05f;
+  vr::HmdMatrix34_t t = H(HandOffset());
   if (g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.handle, dev, &t) != vr::VROverlayError_None)
     return false;
   g_vr.onHand = dev;
@@ -800,10 +817,11 @@ vrpose::Pose GrabUnder(float* width) {
   return vrpose::At(0, -(w * aspect / 2 + 0.02f + bh / 2), 0);
 }
 
-// Shown only in the room and while the laser is out; it goes where the window goes.
+// Shown only in the room and while the laser is out (the dashboard, or in the
+// game while it points at the window); it goes where the window goes.
 void PlaceGrab() {
   if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
-  if (!g_vr.dashOpen || g.cfg.vrAttach) {
+  if ((!g_vr.dashOpen && !g_vr.laser) || g.cfg.vrAttach) {
     g_vr.overlay->HideOverlay(g_vr.grab);
     return;
   }
@@ -831,6 +849,7 @@ void SetHeld() {
 void Hold(vr::TrackedDeviceIndex_t fromEvent) {
   vr::TrackedDeviceIndex_t dev = g_vr.overlay->GetPrimaryDashboardDevice();
   if (dev >= vr::k_unMaxTrackedDeviceCount) dev = fromEvent;
+  if (dev >= vr::k_unMaxTrackedDeviceCount) dev = g_vr.aimDev;  // in the game: the one pointing
   vrpose::Pose at;
   if (!DevicePose(dev, &at)) return;
   g_vr.holder = dev;
@@ -858,6 +877,7 @@ void GrabEvents() {
     bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
     switch (e.eventType) {
       case vr::VREvent_MouseMove:
+        g_vr.mouseTick = GetTickCount64();
         g_vr.grabHover = true;
         g_vr.grabX = e.data.mouse.x;
         g_vr.grabY = e.data.mouse.y;
@@ -873,6 +893,7 @@ void GrabEvents() {
         if (e.data.mouse.button == vr::VRMouseButton_Left) LetGo();
         break;
       case vr::VREvent_MouseLeave:  // held, the laser stays on it; if not, let go where it is
+        g_vr.mouseTick = 0;
         g_vr.grabHover = false;
         if (held) {
           LetGo();
@@ -905,11 +926,105 @@ void GrabEvents() {
   }
 }
 
+// ---- V-3c: the laser in the game ----
+
+// SteamVR's laser out for Float with the dashboard closed (the game gets no
+// controller input meanwhile), or back in.
+void SetLaser(bool on) {
+  if (on == g_vr.laser || !g_vr.overlay) return;
+  g_vr.laser = on;
+  g_vr.overlay->SetOverlayFlag(g_vr.handle, vr::VROverlayFlags_MakeOverlaysInteractiveIfVisible, on);
+  if (!on) {
+    g_vr.mouseTick = 0;
+    if (!g_vr.dashOpen) {  // in the game: a drag ends, a held window is let go
+      if (g_vr.pressed) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+      LetGo();
+    }
+  }
+  PlaceGrab();  // the handle: out with the laser
+}
+
 // The dashboard (and with it the laser) opened or closed.
 void DashboardOpen(bool open) {
   g_vr.dashOpen = open;
+  if (open) SetLaser(false);  // the dashboard's own laser
   if (!open) LetGo();
   PlaceGrab();
+}
+
+// A controller's tip in its own frame, where SteamVR's laser starts (its render
+// model's "tip"); false if that is not known (yet).
+bool TipOf(vr::TrackedDeviceIndex_t dev, vrpose::Pose* out) {
+  char model[256] = "";
+  vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
+  vr::VRControllerState_t cs{};
+  vr::RenderModel_ControllerMode_State_t ms{};
+  vr::RenderModel_ComponentState_t st{};
+  if (!g_vr.models ||
+      !g_vr.system->GetStringTrackedDeviceProperty(dev, vr::Prop_RenderModelName_String, model, sizeof model, &pe) ||
+      !model[0] || !g_vr.models->GetComponentState(model, vr::k_pch_Controller_Component_Tip, &cs, &ms, &st))
+    return false;
+  *out = P(st.mTrackingToComponentLocal);
+  return true;
+}
+
+// A controller points at the window (or at its handle, while that is out): the
+// ray from its tip meets it within margin metres. Not the hand the window is on.
+bool PointedAt(float margin) {
+  vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, vr::k_unMaxTrackedDeviceCount);
+  auto at = [&](vr::TrackedDeviceIndex_t d, vrpose::Pose* p) {
+    if (d >= vr::k_unMaxTrackedDeviceCount || !poses[d].bPoseIsValid) return false;
+    *p = P(poses[d].mDeviceToAbsoluteTracking);
+    return true;
+  };
+  vrpose::Pose win = g_vr.room, dev;  // where the window is now
+  if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {
+    if (!at(g_vr.holder, &dev)) return false;
+    win = vrpose::Mul(dev, g_vr.held);
+  } else if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
+    if (!at(g_vr.onHand, &dev)) return false;
+    win = vrpose::Mul(dev, HandOffset());
+  }
+  RECT c = WebViewRect();
+  float w = std::max(0.05f, ActiveWidth() / 100.0f);
+  float h = c.right > c.left && c.bottom > c.top ? w * (c.bottom - c.top) / (c.right - c.left) : w * 0.5625f;
+  bool handle = g_vr.laser && !g.cfg.vrAttach && g_vr.grab != vr::k_ulOverlayHandleInvalid;
+  float bw = 0;
+  vrpose::Pose grab = handle ? vrpose::Mul(win, GrabUnder(&bw)) : win;
+  ULONGLONG now = GetTickCount64();
+  for (int i = 0; i < 2; ++i) {
+    vr::TrackedDeviceIndex_t d = g_vr.system->GetTrackedDeviceIndexForControllerRole(
+        i ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand);
+    vrpose::Pose p;
+    if (d == g_vr.onHand || !at(d, &p)) continue;
+    if (g_vr.tipDev[i] != d && now >= g_vr.tipRetry[i]) {  // a new controller: its tip, once
+      if (TipOf(d, &g_vr.tip[i])) {
+        g_vr.tipDev[i] = d;
+      } else {  // its model not known yet: the controller's own axes meanwhile
+        g_vr.tip[i] = vrpose::Identity();
+        g_vr.tipRetry[i] = now + 2000;
+      }
+    }
+    p = vrpose::Mul(p, g_vr.tip[i]);
+    if (vrpose::Hit(win, w, h, p, margin, 10) ||
+        (handle && vrpose::Hit(grab, bw, bw * kGrabH / kGrabW, p, margin, 10))) {
+      g_vr.aimDev = d;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Each frame: the laser out while a controller points at Float, back in when not.
+void AimLaser() {
+  if (!g_vr.overlay || !g_vr.system || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  ULONGLONG now = GetTickCount64();
+  bool can = g.cfg.vrInGame && !g_vr.dashOpen;
+  bool pointed = can && PointedAt(g_vr.laser ? 0.10f : 0.02f);
+  bool busy = (g_vr.mouseTick && now - g_vr.mouseTick < 1500) || g_vr.pressed ||
+              g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || g_vr.keyboardUp;
+  SetLaser(g_vr.aim.Update(can, pointed, busy, now));
 }
 
 // ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
@@ -1154,6 +1269,7 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
           y = std::max(0.0f, y - g_vr.barHeight);
         }
         if (e.eventType == vr::VREvent_MouseButtonDown) g_vr.pressOn = h;
+        if (h == g_vr.handle) g_vr.mouseTick = GetTickCount64();
         PointAt(x, y);
         Pointer(e.eventType, e.data.mouse.button, 0);
         break;
@@ -1162,6 +1278,7 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
         if (h != g_vr.dash || g_vr.hover < 0) Pointer(e.eventType, 0, e.data.scroll.ydelta);
         break;
       case vr::VREvent_MouseLeave:  // a held trigger lets go where the laser left
+        if (h == g_vr.handle) g_vr.mouseTick = 0;
         if (h == g_vr.dash) {
           SetHover(-1);
           g_vr.barDown = -1;
@@ -1343,6 +1460,11 @@ bool VrTimer(UINT id) {
         PlaceInFront();  // its controller is gone: in front until it is back
       }
       if (e.eventType == vr::VREvent_TrackedDeviceDeactivated && e.trackedDeviceIndex == g_vr.holder) LetGo();
+      if (e.eventType == vr::VREvent_TrackedDeviceActivated || e.eventType == vr::VREvent_TrackedDeviceRoleChanged)
+        g_vr.tipDev[0] = g_vr.tipDev[1] = vr::k_unTrackedDeviceIndexInvalid;  // the tips again
+      if (e.eventType == vr::VREvent_KeyboardOpened_Global)
+        g_vr.keyboardUp = e.data.keyboard.overlayHandle == g_vr.handle || e.data.keyboard.overlayHandle == g_vr.dash;
+      if (e.eventType == vr::VREvent_KeyboardClosed_Global) g_vr.keyboardUp = false;
       if (e.eventType == vr::VREvent_DashboardActivated || e.eventType == vr::VREvent_DashboardDeactivated)
         DashboardOpen(e.eventType == vr::VREvent_DashboardActivated);
       if (e.eventType == vr::VREvent_Quit) {  // SteamVR is closing: let it go, keep Float
@@ -1360,6 +1482,7 @@ bool VrTimer(UINT id) {
   OverlayEvents(g_vr.handle);
   OverlayEvents(g_vr.dash);
   GrabEvents();
+  AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   if (ID3D11Texture2D* tex = g_vr.capture.Next()) {
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
