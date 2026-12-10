@@ -192,7 +192,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | 部分 | 内容 |
 |---|---|
 | 通信 | `winhttp.dll` をこのときだけ読み込み（`LoadLibraryEx`、System32 からだけ）、`GET api.github.com/repos/nbvftyujnbnm/Float/releases?per_page=30`。プロキシは Windows の設定に従う。タイムアウト 10〜15 秒 |
-| 版の系統 | メジャー番号で分ける：**2.x = YouTube 版（このブランチ）、1.x = 汎用版（`general-1.x`）**。他の系統のリリースは出さない |
+| 版の系統 | メジャー番号で分ける：**2.x = この版（このブランチ）、1.x = 汎用版（`general-1.x`、v1.0.0-beta.3 で保守を終了）**。他の系統のリリースは出さない |
 | この exe の版 | リリースのビルドはリリースのタグ（`-DFLOAT_RELEASE_TAG`、release ワークフローが渡す。`project(VERSION)` と食い違うと CMake が止める）。それ以外（CI・手元）は `git describe --match "v2.*"` で履歴の中の最新タグを取り、それより新しいリリースだけを出す（タグが無ければ 2.x のリリースはすべて新しい）。`version.h` の `FLOAT_BASE_TAG` / `FLOAT_VER_LABEL` |
 | 判定 | `update_rules.h`：GitHub の応答 JSON から最上位の `tag_name`・`draft`・`prerelease` だけを読み、SemVer 2.0 の順序で比べる。下書きと、正式版の exe ではプレリリースを除く。Windows に依存しないので Linux の CI で検証する（`tests/update/test.cpp`） |
 | 知らせ方 | そのリリースで初めてなら、ページ下部に 8 秒の通知（`__float.notice`、クリックを妨げない）。その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」。選ぶと既定のブラウザーでリリースのページを開く（Float はダウンロードをすべて止めるので、取得はブラウザーに任せる） |
@@ -237,6 +237,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | `AspectLock` | 1 | 縦横比を固定 |
 | `FrameWidth` | 4 | リサイズ用の枠の太さ（0〜16、DIP） |
 | `RestoreLastUrl` | 1 | 前回のページを開いて起動 |
+| `StartPage` | youtube | スタートページ：`youtube` は YouTube の軽量ページ、`sites` は `[Sites]` のサイト一覧（汎用版 1.x と同じ）。メニューの「サイト」→「サイト一覧をホームにする」でも切り替わる |
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | URL でない入力の検索先（`%s` が語句） |
 | `FullscreenToMonitor` | 0 | サイトの全画面をモニター全体にする |

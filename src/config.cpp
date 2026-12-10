@@ -106,6 +106,7 @@ void ConfigInit() {
   c.trimAfterLoad = ReadInt(L"TrimAfterLoad", c.trimAfterLoad) != 0;
   c.youtubePlayer = ReadInt(L"YouTubePlayer", c.youtubePlayer) != 0;
   c.youtubeHome = ReadInt(L"YouTubeHome", c.youtubeHome) != 0;
+  c.homeSites = lstrcmpiW(Trim(ReadStr(L"StartPage", L"youtube")).c_str(), L"sites") == 0;
   c.youtubeClean = ReadInt(L"YouTubeClean", c.youtubeClean) != 0;
   c.blockAds = ReadInt(L"BlockAds", c.blockAds) != 0;
   c.hwDecodeOnly = ReadInt(L"HardwareDecodeOnly", c.hwDecodeOnly) != 0;
@@ -188,6 +189,7 @@ void ConfigSave() {
   WriteInt(L"Opacity", c.opacity);
   WriteInt(L"AspectLock", c.aspectLock);
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
+  WriteStr(L"StartPage", c.homeSites ? L"sites" : L"youtube");  // the menu's "sites as home"
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
   WriteInt(L"VrOverlay", c.vrOverlay);
   WriteInt(L"VrWidth", c.vrWidth);  // the VR toolbar's smaller / larger

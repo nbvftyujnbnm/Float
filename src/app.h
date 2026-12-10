@@ -44,6 +44,7 @@ struct Config {
   bool memorySaver = true;          // fold WebView2 helper processes together (see browser.cpp)
   bool youtubePlayer = true;        // YouTube videos in Float's player-only page (player.html)
   bool youtubeHome = true;          // YouTube home / search in Float's light page (ythome.html)
+  bool homeSites = false;           // StartPage=sites: the [Sites] list is the start page, not the light page
   bool youtubeClean = true;         // YouTube pages: no ads/promos/Shorts shelves, no hover previews
   bool blockAds = true;             // ad and tracking requests answered locally (browser.cpp)
   bool updateCheck = true;          // ask GitHub for a newer release once per start (update.cpp)

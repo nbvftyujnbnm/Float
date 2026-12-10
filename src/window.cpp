@@ -662,7 +662,9 @@ void ShowMenuAt(POINT pt) {
   HMENU sites = CreatePopupMenu();
   for (size_t i = 0; i < g.cfg.sites.size(); ++i)
     add(sites, IDM_SITE_0 + (UINT)i, g.cfg.sites[i].first.c_str());
-  AppendMenuW(m, MF_POPUP | (g.cfg.sites.empty() ? MF_GRAYED : 0u), (UINT_PTR)sites, L"サイト");
+  if (!g.cfg.sites.empty()) sep(sites);
+  add(sites, IDM_HOME_SITES, L"サイト一覧をホームにする", g.cfg.homeSites || !g.cfg.youtubeHome, g.cfg.youtubeHome);
+  AppendMenuW(m, MF_POPUP, (UINT_PTR)sites, L"サイト");
   add(m, IDM_HOME, L"ホーム\tAlt+Home");
   add(m, IDM_BACK, L"戻る\tAlt+←", false, canBack);
   add(m, IDM_FORWARD, L"進む\tAlt+→", false, canFwd);
@@ -769,6 +771,10 @@ void OnCommand(UINT id) {
     case IDM_OPENURL: ShowUrlBar(true); return;
     case IDM_PASTEURL: OpenClipboardUrl(); return;
     case IDM_HOME: NavigateHome(); return;
+    case IDM_HOME_SITES:  // and show the new start page
+      g.cfg.homeSites = !g.cfg.homeSites;
+      NavigateHome();
+      return;
     case IDM_YT_SWITCH: SwitchYouTubePage(); return;
     case IDM_NAV_PENDING: NavigatePending(); return;
     case IDM_VR_WAIT:

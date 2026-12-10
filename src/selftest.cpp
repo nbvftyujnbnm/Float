@@ -610,9 +610,9 @@ void Step() {
                                   KeyToCommand(VK_F5, false) == IDM_RELOAD &&
                                   KeyToCommand(VK_F11, true) == IDM_NONE,
              L"");
-      g.cfg.youtubeHome = false;  // the built-in start page; the light page is tested below
+      g.cfg.homeSites = true;  // StartPage=sites: the built-in start page; the light page is tested below
       NavigateHome();
-      g.cfg.youtubeHome = true;
+      g.cfg.homeSites = false;
       Next(1500);
       return;
     }

@@ -828,8 +828,8 @@ void NavigateHome() {
   if (!g.wv) return;
   SetFit(false);  // the start page has no video
   if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
-  else if (g.cfg.youtubeHome) g.wv->Navigate((std::wstring(kLightPrefix) + L"home").c_str());
-  else g.wv->NavigateToString(HomeHtml().c_str());
+  else if (g.cfg.youtubeHome && !g.cfg.homeSites) g.wv->Navigate((std::wstring(kLightPrefix) + L"home").c_str());
+  else g.wv->NavigateToString(HomeHtml().c_str());  // StartPage=sites, or YouTubeHome=0
 }
 
 void GoBack() { if (g.wv) g.wv->GoBack(); }

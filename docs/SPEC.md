@@ -11,7 +11,7 @@ CI が各項目を自動で検証する（7 章）。
 
 | 項目 | 内容 |
 |---|---|
-| 目的 | YouTube を画面の隅の小窓（PiP）で見るための、**最も軽い**再生専用ブラウザ（2026-12-09 に YouTube 特化へ転換。どのサイトでも動く汎用版はブランチ `general-1.x`） |
+| 目的 | YouTube を画面の隅の小窓（PiP）で見るための、**最も軽い**再生専用ブラウザ（2026-12-09 に YouTube 特化へ転換）。どのサイトでも使え、`StartPage=sites` でスタートページをサイト一覧にすれば汎用版と同じ使い方になる（汎用版 1.x は 2026-12-10 にこの版へ統合し、v1.0.0-beta.3 で保守を終えた） |
 | 対応 OS | Windows 10 / 11（x64・ARM64） |
 | エンジン | OS 同梱の Microsoft Edge WebView2 Runtime（Evergreen）。Chromium は同梱しない |
 | 想定機 | 一般的なノート PC（4〜8 コア、8〜16 GB、内蔵 GPU、バッテリー駆動あり） |
@@ -56,7 +56,7 @@ CI が各項目を自動で検証する（7 章）。
 |---|---|---|
 | F-N1 | Ctrl+L / Alt+D / F6 で URL バー。URL でない入力は `SearchUrl` で検索する | self（normalize_input） |
 | F-N2 | Ctrl+Shift+V でクリップボードの URL を開く | 手動 |
-| F-N3 | スタートページに `[Sites]` のサイトを並べる | self（home_page） |
+| F-N3 | `StartPage=sites`（メニューの「サイト」→「サイト一覧をホームにする」）か `YouTubeHome=0` なら、スタートページに `[Sites]` のサイトを並べる。スタートページは、起動時に開くページがないとき（初回・`RestoreLastUrl=0`）とホーム（Alt+Home）で開く。`HomeUrl` があればそちらを開く | self（home_page：`StartPage=sites`） |
 | F-N4 | 右クリックで Float のメニュー（テキスト入力中と選択中は標準メニュー） | 手動 |
 
 ### 2.4 YouTube
@@ -67,7 +67,7 @@ CI が各項目を自動で検証する（7 章）。
 | F-Y2 | YouTube の中で動画を開いたとき（ページを読み込まない遷移）も、その履歴項目をプレイヤーページに置き換える。戻る／進むでは置き換えない | 手動 |
 | F-Y4 | `YouTubeClean` が有効なら、YouTube のページ（プレイヤー以外）で広告枠・宣伝・Shorts の棚を表示せず、サムネイルにマウスを置いても動画のプレビューを始めない。クリックと `:hover` の見た目はそのまま。他のサイトには何もしない | fit（youtube clean） |
 | F-Y5 | `BlockAds` が有効なら、広告の配信・計測と追跡用の通信（`browser.cpp` の `kBlocked` の宛先だけ）に、外へ出さずに空の応答を返す。再生・履歴・ログインの通信は止めない | mem（yt-home / yt-search） |
-| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL と起動時の開始ページは、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く。YouTube の Service Worker は使わない：起動時に www.youtube.com の Service Worker とそのキャッシュを消し（Cookie は残すのでログインは保たれる）、YouTube のページに登録させない（YouTube の 404 が軽量ページの代わりに出る原因になるため）。それでも軽量ページが 404 で終わったら、キャッシュを使わずに 1 回だけ読み直す | self（youtube_urls, youtube_light_page, youtube_no_worker）、fit（light） |
+| F-Y6 | `YouTubeHome` が有効なら、YouTube のホーム・検索結果・登録チャンネル・チャンネル（`/@…`・`/channel/UC…`・`/c/…`・`/user/…` と、その動画・ライブ・再生リストのタブ）の URL と、`StartPage=youtube`（既定）のときのスタートページは、Float の軽量ページ `https://www.youtube.com/_float/home`（`?q=` 検索、`?ch=` チャンネル、`?tab=` 一覧）で開く。exe 内から返し、一覧は YouTube の API（`youtubei/v1`）から取る。ログイン中はホーム・登録チャンネル・最近見た、未ログインでは最近見た（Float で開いた動画、この PC のみ）を表示する。広告と Shorts は並べない。動画は F-Y1 のプレイヤーページで開く。`float=off` の付いた URL（ページ下の「YouTube のページで開く」）は YouTube 自身のページを開く。YouTube の Service Worker は使わない：起動時に www.youtube.com の Service Worker とそのキャッシュを消し（Cookie は残すのでログインは保たれる）、YouTube のページに登録させない（YouTube の 404 が軽量ページの代わりに出る原因になるため）。それでも軽量ページが 404 で終わったら、キャッシュを使わずに 1 回だけ読み直す | self（youtube_urls, youtube_light_page, youtube_no_worker）、fit（light） |
 | F-Y3 | 埋め込みを拒否された動画（エラー 101 / 150 / 152 / 153）は、自動で YouTube の視聴ページを開く。メニューでプレイヤーページと視聴ページを切り替えられる | 手動 |
 
 ### 2.5 VR（SteamVR オーバーレイ、x64 のみ）
@@ -85,7 +85,7 @@ CI が各項目を自動で検証する（7 章）。
 | ID | 要件 | 検証 |
 |---|---|---|
 | F-U1 | `UpdateCheck` が有効なら、起動するたびに 1 回だけ（起動から 5 秒後、別スレッドで）GitHub の API（`api.github.com/repos/nbvftyujnbnm/Float/releases`）に公開済みのリリースを問い合わせる。定期的な確認・再試行はしない。送るのは `User-Agent: Float/<版>` と決まったヘッダーだけ | self（update_check） |
-| F-U2 | 新しい版とするのは、この exe と同じメジャー番号（2.x = YouTube 版、1.x = 汎用版）で、この exe の元になったリリースより SemVer で新しいもの（正式版の exe にはプレリリースを出さない）。あれば、そのリリースごとに 1 回だけページ下部に 8 秒の通知を出し、その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」を出す。選ぶと既定のブラウザーでリリースのページを開く。Float はダウンロードも実行もしない | spec（tests/update） |
+| F-U2 | 新しい版とするのは、この exe と同じメジャー番号（2.x = この版、1.x = 汎用版）で、この exe の元になったリリースより SemVer で新しいもの（正式版の exe にはプレリリースを出さない）。あれば、そのリリースごとに 1 回だけページ下部に 8 秒の通知を出し、その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」を出す。選ぶと既定のブラウザーでリリースのページを開く。Float はダウンロードも実行もしない | spec（tests/update） |
 | F-U3 | `UpdateCheck=0`、self-test・メモリ計測の実行中は問い合わせない。確認をしない間は `winhttp.dll` を読み込まない | 手動 |
 
 ### 2.7 再生専用の制限とセキュリティ
@@ -166,6 +166,7 @@ CI が各項目を自動で検証する（7 章）。
 | `VrAttach` | 0 | VR の置き場所：0 空間（目の前）、1 左手、2 右手。VR の操作バーで切り替えると終了時に保存される |
 | `VrHandWidth` | 24 | 手に付けたときの幅（cm、5〜100）。操作バーの「小さく」「大きく」でも変わる |
 | `VrPlace` | （空） | 空間で、つまみで動かした置き場所（SteamVR の立った姿勢の空間での 3×4 行列、12 個の数）。空なら目の前に置く。つまみで動かすと終了時に保存され、「目の前へ」で空に戻る。行列が回転でない・部屋の中心から 20 m より遠いときは使わない（F-V5） |
+| `StartPage` | youtube | スタートページ：`youtube` は YouTube の軽量ページ（F-Y6）、`sites` は `[Sites]` のサイト一覧（F-N3）。メニューの「サイト」→「サイト一覧をホームにする」でも切り替わり、終了時に保存される |
 | `HomeUrl` | （空） | 空ならスタートページ |
 | `SearchUrl` | YouTube 検索 | `%s` が検索語 |
 | `BrowserArguments` | （空） | 追加の Chromium 引数。`--enable-features` / `--disable-features` は既定と合成し、同じ機能は後の指定が優先 |
