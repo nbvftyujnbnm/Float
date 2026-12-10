@@ -779,8 +779,11 @@ std::wstring MediaBufferArgs() {
 }
 
 std::wstring BrowserArguments() {
-  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"",
-                           g.cfg.vrOverlay || g.startVr || g.testVrCapture ? kVrArgs : L"", MediaBufferArgs(),
+  bool vr = g.cfg.vrOverlay || g.startVr;
+#ifdef FLOAT_SELFTEST
+  vr = vr || g.testVrCapture;  // --memtest --vr-capture: as with VR on
+#endif
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", vr ? kVrArgs : L"", MediaBufferArgs(),
                            g.cfg.browserArgs});
 }
 
