@@ -166,6 +166,7 @@ const UINT kSettleTimer = 9;  // WM_TIMER id: a page finished loading a while ag
 void ConfigInit();            // resolves paths and loads Float.ini
 void ConfigSave();
 int ConfigSaves();  // how many times ConfigSave ran (the self-test)
+void EnsureUnicodeIni(const std::wstring& path);  // a new or empty settings file gets the BOM
 
 // ---- window.cpp ----
 bool WindowCreate(int nCmdShow);

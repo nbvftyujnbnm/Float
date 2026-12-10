@@ -626,6 +626,56 @@ bool FindSteamVr(DWORD* pid) {
   return true;
 }
 
+// What SteamVR's start-up error means for the user, and what to do (#12); its
+// own English text and number follow, for a search or a report.
+std::wstring InitErrorText(vr::EVRInitError e, const char* why) {
+  const wchar_t* text;
+  switch (e) {
+    case vr::VRInitError_Init_HmdNotFound:
+    case vr::VRInitError_Init_HmdNotFoundPresenceFailed:
+    case vr::VRInitError_Init_HmdDriverIdIsNone:
+    case vr::VRInitError_Driver_HmdUnknown:
+    case vr::VRInitError_Driver_HmdDisplayNotFound:
+    case vr::VRInitError_Driver_HmdDisplayNotFoundLaptop:
+      text = L"ヘッドセットが見つかりません。ヘッドセットをつないでから（Quest は Steam Link か Air Link を始めてから）、"
+             L"もう一度選んでください";
+      break;
+    case vr::VRInitError_Init_InstallationNotFound:
+    case vr::VRInitError_Init_InstallationCorrupt:
+    case vr::VRInitError_Init_PathRegistryNotFound:
+    case vr::VRInitError_Steam_SteamInstallationNotFound:
+      text = L"SteamVR が見つからないか、壊れています。Steam で SteamVR をインストールし直してください";
+      break;
+    case vr::VRInitError_Init_InitCanceledByUser:
+      text = L"SteamVR の起動が取り消されました";
+      break;
+    case vr::VRInitError_Init_AnotherAppLaunching:
+    case vr::VRInitError_Init_ShuttingDown:
+    case vr::VRInitError_Init_RebootingBusy:
+    case vr::VRInitError_Init_FirmwareUpdateBusy:
+      text = L"SteamVR が起動・終了・更新の途中です。少し待ってから、もう一度選んでください";
+      break;
+    case vr::VRInitError_Driver_RuntimeOutOfDate:
+      text = L"SteamVR が古いため使えません。Steam で SteamVR を更新してください";
+      break;
+    case vr::VRInitError_IPC_ServerInitFailed:
+    case vr::VRInitError_IPC_ConnectFailed:
+    case vr::VRInitError_IPC_CompositorConnectFailed:
+    case vr::VRInitError_IPC_CompositorInvalidConnectResponse:
+    case vr::VRInitError_IPC_ConnectFailedAfterMultipleAttempts:
+    case vr::VRInitError_IPC_ConnectFailedAfterTargetExited:
+    case vr::VRInitError_Init_VRServiceStartupFailed:
+    case vr::VRInitError_Init_VRMonitorStartupFailed:
+    case vr::VRInitError_Init_VRDashboardStartupFailed:
+      text = L"SteamVR を起動できませんでした。SteamVR を起動し直してから、もう一度選んでください";
+      break;
+    default:
+      text = L"SteamVR に接続できません";
+      break;
+  }
+  return std::wstring(text) + L"（" + Utf8ToWide(why ? why : "?") + L"、" + std::to_wstring((int)e) + L"）";
+}
+
 bool LoadRuntime(std::wstring* error) {
   std::wstring runtime = RuntimePath();
   if (runtime.empty()) return *error = L"SteamVR が見つかりません（openvrpaths.vrpath がありません）", false;
@@ -640,8 +690,9 @@ bool LoadRuntime(std::wstring* error) {
   vr::EVRInitError e = g_vr.core->Init(vr::VRApplication_Overlay, nullptr);
   if (e != vr::VRInitError_None) {
     const char* why = g_vr.core->GetEnglishStringForHmdError(e);
+    *error = InitErrorText(e, why);
     g_vr.core = nullptr;  // Init failed: nothing to clean up
-    return *error = L"SteamVR に接続できません: " + Utf8ToWide(why ? why : "?"), false;
+    return false;
   }
   g_vr.system = static_cast<vr::IVRSystem*>(g_vr.core->GetGenericInterface(vr::IVRSystem_Version, &e));
   g_vr.overlay = static_cast<vr::IVROverlay*>(g_vr.core->GetGenericInterface(vr::IVROverlay_Version, &e));

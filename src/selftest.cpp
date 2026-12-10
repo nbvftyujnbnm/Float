@@ -1057,6 +1057,69 @@ void Step() {
       int ended = ConfigSaves() - before - cancelled;
       Record(L"config_saved_at_session_end", cancelled == 0 && ended == 1,
              L"saves: " + std::to_wstring(cancelled) + L" when called off, " + std::to_wstring(ended) + L" when ending");
+      {  // #12: in the bottom-right corner, at the start-up gap; dragging a side keeps it there
+        bool lock = g.cfg.aspectLock;
+        g.cfg.aspectLock = true;
+        MoveToCorner(3);
+        RECT before{};
+        GetWindowRect(g.hwnd, &before);
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+        int gap = MulDiv(16, (int)g.dpi, 96);
+        bool corner = before.right == mi.rcWork.right - gap && before.bottom == mi.rcWork.bottom - gap;
+        SendMessageW(g.hwnd, WM_ENTERSIZEMOVE, 0, 0);
+        RECT left = before, top = before;
+        left.left -= 80;  // the left side dragged out
+        SendMessageW(g.hwnd, WM_SIZING, WMSZ_LEFT, reinterpret_cast<LPARAM>(&left));
+        top.top -= 45;  // the top side dragged up
+        SendMessageW(g.hwnd, WM_SIZING, WMSZ_TOP, reinterpret_cast<LPARAM>(&top));
+        SendMessageW(g.hwnd, WM_EXITSIZEMOVE, 0, 0);
+        g.cfg.aspectLock = lock;
+        bool kept = left.bottom == before.bottom && left.top < before.top &&
+                    top.right == before.right && top.left < before.left;
+        auto rect = [](const RECT& r) {
+          return std::to_wstring(r.left) + L"," + std::to_wstring(r.top) + L"-" +
+                 std::to_wstring(r.right) + L"," + std::to_wstring(r.bottom);
+        };
+        Record(L"aspect_sizing_keeps_corner", corner && kept,
+               L"window " + rect(before) + L" in work area " + rect(mi.rcWork) + L" (gap " + std::to_wstring(gap) +
+                   L") | left side dragged: " + rect(left) + L" | top side dragged: " + rect(top));
+      }
+      {  // #12: an empty Float.ini made by hand gets the BOM; one with settings is left as it is
+        wchar_t dir[MAX_PATH];
+        DWORD n = GetTempPathW(MAX_PATH, dir);
+        std::wstring base(dir, n > 0 && n < MAX_PATH ? n : 0);
+        std::wstring empty = base + L"float-selftest-empty.ini", full = base + L"float-selftest-full.ini";
+        auto put = [](const std::wstring& p, const std::string& bytes) {
+          HANDLE f = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+          if (f == INVALID_HANDLE_VALUE) return;
+          DWORD w = 0;
+          if (!bytes.empty()) WriteFile(f, bytes.data(), (DWORD)bytes.size(), &w, nullptr);
+          CloseHandle(f);
+        };
+        auto get = [](const std::wstring& p) {
+          std::string out(64, '\0');
+          HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+          DWORD r = 0;
+          if (f != INVALID_HANDLE_VALUE) {
+            ReadFile(f, &out[0], (DWORD)out.size(), &r, nullptr);
+            CloseHandle(f);
+          }
+          out.resize(r);
+          return out;
+        };
+        put(empty, "");
+        put(full, "[Float]\r\n");
+        EnsureUnicodeIni(empty);
+        EnsureUnicodeIni(full);
+        std::string e = get(empty), f = get(full);
+        DeleteFileW(empty.c_str());
+        DeleteFileW(full.c_str());
+        Record(L"ini_bom_for_empty_file", e == "\xFF\xFE" && f == "[Float]\r\n",
+               L"empty file -> " + std::to_wstring(e.size()) + L" bytes" +
+                   (e.size() >= 2 && (unsigned char)e[0] == 0xFF && (unsigned char)e[1] == 0xFE ? L" (BOM)" : L"") +
+                   L", file with settings -> " + std::to_wstring(f.size()) + L" bytes");
+      }
       NavigateHome();  // #10: start page -> player page, which then asks for the watch page
       Next(2500);
       return;

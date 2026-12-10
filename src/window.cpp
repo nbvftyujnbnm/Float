@@ -18,6 +18,7 @@ namespace {
 const wchar_t* Class() { return g.discord ? kDiscordClass : kMainClass; }
 const int kHotkeyId = 1;
 const int kMinW = 160, kMinH = 90;  // minimum video area (DIPs)
+const int kEdgeGap = 16;           // the window's gap from the screen's edges at start and in the corners (DIPs)
 
 // Not in older SDK headers.
 const DWORD kDwmUseDarkMode = 20;       // DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -99,6 +100,13 @@ void ApplyLayered() {
 
 // Resizes the window so that the video area becomes cw x ch, keeping the
 // corner closest to the screen corner in place, and stays on screen.
+// Which half of the work area the window is in, across and down: the window
+// keeps the sides nearer the screen's edges when it changes size.
+void ScreenHalf(const RECT& wr, const RECT& wa, bool* right, bool* bottom) {
+  *right = (wr.left + wr.right) / 2 > (wa.left + wa.right) / 2;
+  *bottom = (wr.top + wr.bottom) / 2 > (wa.top + wa.bottom) / 2;
+}
+
 void ApplyContentSize(int cw, int ch) {
   if (g.fullscreen || IsIconic(g.hwnd)) return;
   RECT wr;
@@ -121,8 +129,8 @@ void ApplyContentSize(int cw, int ch) {
     SetWindowPos(g.hwnd, nullptr, 0, 0, W, H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     return;
   }
-  bool right = (wr.left + wr.right) / 2 > (wa.left + wa.right) / 2;
-  bool bottom = (wr.top + wr.bottom) / 2 > (wa.top + wa.bottom) / 2;
+  bool right, bottom;
+  ScreenHalf(wr, wa, &right, &bottom);
   int x = right ? wr.right - W : wr.left;
   int y = bottom ? wr.bottom - H : wr.top;
   x = std::max<int>(wa.left, std::min<int>(x, wa.right - W));
@@ -133,7 +141,7 @@ void ApplyContentSize(int cw, int ch) {
 RECT DefaultRect() {
   RECT wa{};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  int b = Scale(g.cfg.frame), m = Scale(24);
+  int b = Scale(g.cfg.frame), m = Scale(kEdgeGap);
   int W = Scale(480) + 2 * b, H = Scale(270) + 2 * b;
   RECT r{wa.right - m - W, wa.bottom - m - H, 0, 0};
   // Discord: its server and channel lists do not get narrower (~310 px between
@@ -388,7 +396,12 @@ LRESULT HitTest(LPARAM lp) {
   return HTCAPTION;  // visible only before the page is up: drag anywhere
 }
 
-// Keeps the video area at g.aspect while the user drags the frame.
+// Keeps the video area at g.aspect while the user drags the frame. Dragging a
+// side changes the other dimension too: of the two sides across it, the one
+// nearer the screen's edge stays put (#12), as with Alt+wheel (F-W2), so a
+// window in a corner stays in it.
+bool g_sizeRight = false, g_sizeBottom = false;  // the window's half of the screen when the drag began
+
 void OnSizing(WPARAM edge, RECT* r) {
   if (!g.cfg.aspectLock || g.fullscreen) return;
   int b = FrameWidth(), extraW = 2 * b, extraH = 2 * b + UrlBarHeight();
@@ -397,13 +410,19 @@ void OnSizing(WPARAM edge, RECT* r) {
   const double a = g.aspect;
   switch (edge) {
     case WMSZ_LEFT:
-    case WMSZ_RIGHT:
-      r->bottom = r->top + (LONG)std::lround(cw / a) + extraH;
+    case WMSZ_RIGHT: {
+      LONG h = (LONG)std::lround(cw / a) + extraH;
+      if (g_sizeBottom) r->top = r->bottom - h;
+      else r->bottom = r->top + h;
       return;
+    }
     case WMSZ_TOP:
-    case WMSZ_BOTTOM:
-      r->right = r->left + (LONG)std::lround(ch * a) + extraW;
+    case WMSZ_BOTTOM: {
+      LONG w = (LONG)std::lround(ch * a) + extraW;
+      if (g_sizeRight) r->left = r->right - w;
+      else r->right = r->left + w;
       return;
+    }
     default:
       break;
   }
@@ -454,6 +473,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       mm->ptMinTrackSize.x = (int)(Scale(kMinW) * g_picture) + 2 * b;  // G-2: smaller off the screens
       mm->ptMinTrackSize.y = (int)(Scale(kMinH) / 2 * g_picture) + 2 * b + UrlBarHeight();
       return 0;
+    }
+    case WM_ENTERSIZEMOVE: {
+      RECT wr;
+      GetWindowRect(hwnd, &wr);
+      ScreenHalf(wr, WorkArea(), &g_sizeRight, &g_sizeBottom);
+      break;
     }
     case WM_SIZING:
       OnSizing(wp, reinterpret_cast<RECT*>(lp));
@@ -931,7 +956,7 @@ void MoveToCorner(int corner) {
   if (g.fullscreen) ToggleFullscreen(false);
   RECT wr, wa = WorkArea();
   GetWindowRect(g.hwnd, &wr);
-  int W = wr.right - wr.left, H = wr.bottom - wr.top, m = Scale(16);
+  int W = wr.right - wr.left, H = wr.bottom - wr.top, m = Scale(kEdgeGap);
   int x = (corner & 1) ? wa.right - m - W : wa.left + m;
   int y = (corner & 2) ? wa.bottom - m - H : wa.top + m;
   SetWindowPos(g.hwnd, nullptr, x, y, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);

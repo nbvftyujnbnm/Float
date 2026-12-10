@@ -16,13 +16,18 @@ static bool FileExists(const std::wstring& p) {
   return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static void CreateUnicodeIni(const std::wstring& path) {
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+// A new or empty settings file gets the UTF-16LE BOM (an empty Float.ini made
+// by hand for the portable mode too, #12); without it the profile APIs write ANSI.
+void EnsureUnicodeIni(const std::wstring& path) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
   if (f == INVALID_HANDLE_VALUE) return;
-  const unsigned char bom[2] = {0xFF, 0xFE};
-  DWORD w = 0;
-  WriteFile(f, bom, 2, &w, nullptr);
+  LARGE_INTEGER size{};
+  if (GetFileSizeEx(f, &size) && size.QuadPart == 0) {
+    const unsigned char bom[2] = {0xFF, 0xFE};
+    DWORD w = 0;
+    WriteFile(f, bom, 2, &w, nullptr);
+  }
   CloseHandle(f);
 }
 
@@ -85,7 +90,7 @@ void ConfigInit() {
     g.iniPath = base + L"\\" + name + L".ini";
     g.dataDir = base + L"\\WebView2";
   }
-  if (!FileExists(g.iniPath)) CreateUnicodeIni(g.iniPath);
+  EnsureUnicodeIni(g.iniPath);
 
   Config& c = g.cfg;
   if (g.discord) {  // its own defaults: a tall window, not locked to 16:9, on the left hand in VR
