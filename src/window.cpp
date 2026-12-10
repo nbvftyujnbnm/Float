@@ -156,10 +156,16 @@ POINT ParkAt() {
                GetSystemMetrics(SM_YVIRTUALSCREEN)};
 }
 
-// Out of the taskbar, or back: the taskbar is told about its button. The
-// window keeps its styles and stays shown: hidden, even for a moment, or with
-// WS_EX_TOOLWINDOW, Windows.Graphics.Capture got no frames of it (CI).
-void SetTaskbarButton(bool on) {
+// Out of the taskbar and Alt+Tab, or back. The window stays shown and keeps
+// its styles: hidden, even for a moment, or a tool window (WS_EX_TOOLWINDOW),
+// Windows.Graphics.Capture got no more frames of it, even once it was not one
+// again (CI). Owned by another window (never shown), it is left out of Alt+Tab
+// and the taskbar, and its frames keep coming; the taskbar is told as well.
+void SetSwitchable(bool on) {
+  static HWND owner = nullptr;  // never destroyed: an owner takes the windows it owns with it
+  if (!on && !owner)
+    owner = CreateWindowExW(0, L"STATIC", nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g.inst, nullptr);
+  if (owner) SetWindowLongPtrW(g.hwnd, GWLP_HWNDPARENT, on ? 0 : (LONG_PTR)owner);
   ComPtr<ITaskbarList> bar;
   HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList),
                                 reinterpret_cast<void**>(bar.Put()));
@@ -206,12 +212,12 @@ void Park(bool off, bool activate) {
     g_parked = true;
     POINT p = ParkAt();
     SetWindowPos(g.hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    SetTaskbarButton(false);
+    SetSwitchable(false);
     ApplyPicture();
     if (!IsWindowVisible(g.hwnd)) ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
     return;
   }
-  SetTaskbarButton(true);
+  SetSwitchable(true);
   g_parked = false;
   ApplyPicture();  // all of its pixels again
   RECT r;
