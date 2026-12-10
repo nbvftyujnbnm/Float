@@ -1,0 +1,117 @@
+// Rigid poses for the VR overlay (vr.cpp): rotation columns, then the position,
+// laid out as OpenVR's HmdMatrix34_t (metres, SteamVR's standing space).
+// Header-only and without OpenVR, so tests/vr/test.cpp checks it anywhere:
+//   g++ -std=c++17 -Wall -Wextra -o vr-test tests/vr/test.cpp && ./vr-test
+#pragma once
+
+#include <cmath>
+#include <cwchar>
+#include <string>
+
+namespace vrpose {
+
+struct Pose {
+  float m[3][4];
+};
+
+inline Pose Identity() {
+  return Pose{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+}
+
+inline Pose At(float x, float y, float z) {
+  Pose p = Identity();
+  p.m[0][3] = x;
+  p.m[1][3] = y;
+  p.m[2][3] = z;
+  return p;
+}
+
+// a then b: b's frame given in a's (a controller's pose, then the window in it).
+inline Pose Mul(const Pose& a, const Pose& b) {
+  Pose r{};
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 4; ++j)
+      r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + (j == 3 ? a.m[i][3] : 0);
+  return r;
+}
+
+// Of a rigid pose: the rotation transposed, the position turned back.
+inline Pose Inverse(const Pose& a) {
+  Pose r{};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) r.m[i][j] = a.m[j][i];
+    r.m[i][3] = -(a.m[0][i] * a.m[0][3] + a.m[1][i] * a.m[1][3] + a.m[2][i] * a.m[2][3]);
+  }
+  return r;
+}
+
+// Turned to face a point (the head): +Z toward it (an overlay's front), +X level,
+// so no roll. Unchanged where that has no answer: the point on it, or straight
+// above or below it.
+inline Pose Facing(const Pose& p, float hx, float hy, float hz) {
+  float z[3] = {hx - p.m[0][3], hy - p.m[1][3], hz - p.m[2][3]};
+  float zl = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+  if (zl < 1e-3f) return p;
+  for (float& v : z) v /= zl;
+  float x[3] = {z[2], 0, -z[0]};  // up x z
+  float xl = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+  if (xl < 1e-3f) return p;
+  x[0] /= xl;
+  x[2] /= xl;
+  float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};  // z x x
+  Pose r = p;
+  for (int i = 0; i < 3; ++i) {
+    r.m[i][0] = x[i];
+    r.m[i][1] = y[i];
+    r.m[i][2] = z[i];
+  }
+  return r;
+}
+
+// Pushed away from (factor > 1) or pulled toward (< 1) the frame's origin, the
+// distance kept within lo..hi metres: the window held at the end of the laser.
+inline void Reach(Pose* p, float factor, float lo, float hi) {
+  float d = std::sqrt(p->m[0][3] * p->m[0][3] + p->m[1][3] * p->m[1][3] + p->m[2][3] * p->m[2][3]);
+  if (d < 1e-3f) return;
+  float to = std::fmin(hi, std::fmax(lo, d * factor));
+  for (int i = 0; i < 3; ++i) p->m[i][3] *= to / d;
+}
+
+// For the ini (VrPlace): the 12 numbers, row by row.
+inline std::wstring ToText(const Pose& p) {
+  std::wstring s;
+  wchar_t b[32];
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 4; ++j) {
+      std::swprintf(b, 32, L"%s%.4f", s.empty() ? L"" : L" ", (double)p.m[i][j]);
+      s += b;
+    }
+  return s;
+}
+
+// From the ini: false unless 12 numbers, a rotation (unit columns at right angles)
+// and within 20 m of the room's middle.
+inline bool FromText(const std::wstring& s, Pose* out) {
+  Pose p{};
+  const wchar_t* c = s.c_str();
+  for (int k = 0; k < 12; ++k) {
+    wchar_t* end = nullptr;
+    float v = std::wcstof(c, &end);
+    if (end == c || !std::isfinite(v)) return false;
+    p.m[k / 4][k % 4] = v;
+    c = end;
+  }
+  while (*c == L' ' || *c == L'\t') ++c;
+  if (*c) return false;
+  for (int a = 0; a < 3; ++a)
+    for (int b = a; b < 3; ++b) {
+      float dot = p.m[0][a] * p.m[0][b] + p.m[1][a] * p.m[1][b] + p.m[2][a] * p.m[2][b];
+      if (std::fabs(dot - (a == b ? 1.0f : 0.0f)) > 0.01f) return false;
+    }
+  float d2 = p.m[0][3] * p.m[0][3] + p.m[1][3] * p.m[1][3] + p.m[2][3] * p.m[2][3];
+  if (d2 > 20.0f * 20.0f) return false;
+  *out = p;
+  return true;
+}
+
+}  // namespace vrpose

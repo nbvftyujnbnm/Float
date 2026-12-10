@@ -1,0 +1,112 @@
+// Checks src/vr_pose.h: moving the VR window with the laser (grab, push, drop, save).
+//   g++ -std=c++17 -Wall -Wextra -o vr-test tests/vr/test.cpp && ./vr-test
+#include <cmath>
+#include <cstdio>
+
+#include "../../src/vr_pose.h"
+
+using vrpose::Pose;
+
+static int failures = 0;
+
+static void Expect(bool ok, const char* what) {
+  std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+  if (!ok) ++failures;
+}
+
+static bool Near(const Pose& a, const Pose& b, float tol = 1e-4f) {
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 4; ++j)
+      if (std::fabs(a.m[i][j] - b.m[i][j]) > tol) return false;
+  return true;
+}
+
+static bool Near(float a, float b, float tol = 1e-4f) { return std::fabs(a - b) <= tol; }
+
+// About Y (a turn of the head or the hand to the left for positive degrees), at a point.
+static Pose Yaw(float deg, float x, float y, float z) {
+  float r = deg * 3.14159265f / 180, c = std::cos(r), s = std::sin(r);
+  return Pose{{{c, 0, s, x}, {0, 1, 0, y}, {-s, 0, c, z}}};
+}
+
+// About X (pitch), at the origin.
+static Pose Pitch(float deg) {
+  float r = deg * 3.14159265f / 180, c = std::cos(r), s = std::sin(r);
+  return Pose{{{1, 0, 0, 0}, {0, c, -s, 0}, {0, s, c, 0}}};
+}
+
+static bool Rotation(const Pose& p) {
+  for (int a = 0; a < 3; ++a)
+    for (int b = 0; b < 3; ++b) {
+      float dot = p.m[0][a] * p.m[0][b] + p.m[1][a] * p.m[1][b] + p.m[2][a] * p.m[2][b];
+      if (!Near(dot, a == b ? 1.0f : 0.0f, 1e-4f)) return false;
+    }
+  return true;
+}
+
+int main() {
+  // A controller, turned and tilted somewhere in the room; the window in front.
+  Pose hand = vrpose::Mul(Yaw(30, 0.2f, 1.1f, -0.3f), Pitch(-20));
+  Pose window = vrpose::At(0, 1.5f, -1.5f);
+
+  Expect(Near(vrpose::Mul(vrpose::Inverse(hand), hand), vrpose::Identity()), "inverse of a rigid pose");
+  Expect(Near(vrpose::Mul(hand, vrpose::Inverse(hand)), vrpose::Identity()), "... from both sides");
+
+  // Grab: the window in the hand's frame. Not moved: dropped where it was.
+  Pose held = vrpose::Mul(vrpose::Inverse(hand), window);
+  Expect(Near(vrpose::Mul(hand, held), window), "grab and let go without moving: same place");
+
+  // The hand moved 0.5 m to the right: so is the window.
+  Pose moved = hand;
+  moved.m[0][3] += 0.5f;
+  Pose w2 = vrpose::Mul(moved, held);
+  Expect(Near(w2.m[0][3], 0.5f) && Near(w2.m[1][3], 1.5f) && Near(w2.m[2][3], -1.5f), "hand moves right: window too");
+
+  // The hand turned 90 degrees to the left where it is: the window swings round
+  // it, from in front (-Z) to the left (-X), still facing the hand.
+  Pose atHead = Yaw(0, 0, 1.5f, 0);
+  Pose w3 = vrpose::Mul(Yaw(90, 0, 1.5f, 0), vrpose::Mul(vrpose::Inverse(atHead), window));
+  Expect(Near(w3.m[0][3], -1.5f) && Near(w3.m[1][3], 1.5f) && Near(w3.m[2][3], 0), "turn left: window to the left");
+  Expect(Near(w3.m[0][2], 1) && Near(w3.m[2][2], 0), "... its front toward the hand");
+
+  // Let go: turned to face the head, level (no roll), wherever it was dropped.
+  Pose rolled = vrpose::Mul(vrpose::At(0.3f, 1.2f, -1.0f), vrpose::Mul(Yaw(40, 0, 0, 0), Pitch(35)));
+  Pose faced = vrpose::Facing(rolled, 0, 1.6f, 0);
+  float fx = 0 - 0.3f, fy = 1.6f - 1.2f, fz = 0 - (-1.0f), fl = std::sqrt(fx * fx + fy * fy + fz * fz);
+  Expect(Rotation(faced), "faced: still a rotation");
+  Expect(Near(faced.m[0][2], fx / fl) && Near(faced.m[1][2], fy / fl) && Near(faced.m[2][2], fz / fl),
+         "faced: front toward the head");
+  Expect(Near(faced.m[1][0], 0), "faced: level (no roll)");
+  Expect(faced.m[1][1] > 0, "faced: right way up");
+  Expect(Near(faced.m[0][3], 0.3f) && Near(faced.m[1][3], 1.2f) && Near(faced.m[2][3], -1.0f), "faced: not moved");
+  Pose ahead = vrpose::Facing(window, 0, 1.5f, 0);
+  Expect(Near(ahead, window), "in front at eye height: as placed in front (no turn)");
+  Expect(Near(vrpose::Facing(vrpose::At(0, 3, 0), 0, 1.6f, 0), vrpose::At(0, 3, 0)), "straight above the head: unchanged");
+  Expect(Near(vrpose::Facing(window, 0, 1.5f, -1.5f), window), "head on it: unchanged");
+
+  // The stick while holding it: farther, nearer, within limits.
+  Pose r = vrpose::At(0, 0, -1);
+  vrpose::Reach(&r, 1.5f, 0.3f, 10);
+  Expect(Near(r.m[2][3], -1.5f) && Near(r.m[0][3], 0), "push: farther along the same line");
+  vrpose::Reach(&r, 0.01f, 0.3f, 10);
+  Expect(Near(r.m[2][3], -0.3f), "pull: not nearer than the limit");
+  vrpose::Reach(&r, 1000, 0.3f, 10);
+  Expect(Near(r.m[2][3], -10), "push: not farther than the limit");
+
+  // Saved in the ini, read back.
+  Pose back{};
+  Expect(vrpose::FromText(vrpose::ToText(faced), &back) && Near(back, faced, 1e-3f), "ini: written and read back");
+  Expect(vrpose::FromText(L"1 0 0 0.5  0 1 0 1.5  0 0 1 -2", &back) && Near(back, vrpose::At(0.5f, 1.5f, -2)),
+         "ini: by hand, extra spaces");
+  Expect(!vrpose::FromText(L"", &back), "ini: empty is no place");
+  Expect(!vrpose::FromText(L"1 0 0 0 0 1 0 0 0 0 1", &back), "ini: 11 numbers");
+  Expect(!vrpose::FromText(L"1 0 0 0 0 1 0 0 0 0 1 0 7", &back), "ini: 13 numbers");
+  Expect(!vrpose::FromText(L"1 0 0 0 0 1 0 0 0 0 1 x", &back), "ini: not a number");
+  Expect(!vrpose::FromText(L"2 0 0 0 0 1 0 0 0 0 1 0", &back), "ini: not a rotation (scaled)");
+  Expect(!vrpose::FromText(L"1 1 0 0 0 1 0 0 0 0 1 0", &back), "ini: not a rotation (sheared)");
+  Expect(!vrpose::FromText(L"1 0 0 30 0 1 0 0 0 0 1 0", &back), "ini: 30 m away");
+  Expect(!vrpose::FromText(L"1 0 0 nan 0 1 0 0 0 0 1 0", &back), "ini: nan");
+
+  std::printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
+  return failures ? 1 : 0;
+}

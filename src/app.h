@@ -35,6 +35,7 @@ struct Config {
   int vrDistance = 150;             // overlay distance in front of the headset in cm
   int vrAttach = 0;                 // where it stays: 0 in the room, 1 the left hand, 2 the right hand
   int vrHandWidth = 24;             // its width in cm on a hand
+  std::wstring vrPlace;             // where it was put in the room (vr_pose.h text); empty: in front
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted

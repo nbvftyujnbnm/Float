@@ -30,8 +30,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
+
+#include "vr_pose.h"
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -436,6 +439,16 @@ struct Vr {
   bool wanted = false;
   DWORD serverPid = 0, quitPid = 0, failedPid = 0;
   ULONGLONG retryAt = 0;
+  // V-2: the handle under the window in the room, shown while the dashboard is
+  // open (the laser is out). The trigger on it holds the window to the controller.
+  vr::VROverlayHandle_t grab = vr::k_ulOverlayHandleInvalid;
+  bool dashOpen = false;
+  int grabDrawn = -1;          // the handle's look as last drawn (Grab)
+  bool grabHover = false;
+  float grabX = 0, grabY = 0;  // where the laser is on the handle, in its texture's pixels
+  vrpose::Pose room = vrpose::Identity();  // where the window is in the room (standing space)
+  vr::TrackedDeviceIndex_t holder = vr::k_unTrackedDeviceIndexInvalid;  // the controller holding it
+  vrpose::Pose held = vrpose::Identity();  // ... and the window in that controller's frame
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -481,7 +494,11 @@ bool LoadRuntime(std::wstring* error) {
 void UnloadRuntime() {
   if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.handle);
   if (g_vr.overlay && g_vr.dash != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.dash);
-  g_vr.handle = g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
+  if (g_vr.overlay && g_vr.grab != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.grab);
+  g_vr.handle = g_vr.dash = g_vr.thumb = g_vr.grab = vr::k_ulOverlayHandleInvalid;
+  g_vr.dashOpen = g_vr.grabHover = false;
+  g_vr.grabDrawn = -1;
+  g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.dashShown = false;
   g_vr.mouseScale = SIZE{};
   g_vr.pressed = false;
@@ -497,6 +514,40 @@ void UnloadRuntime() {
   g_vr.core = nullptr;
   if (g_vr.client) FreeLibrary(g_vr.client);
   g_vr.client = nullptr;
+}
+
+// ---- V-2: where the window is in the room ----
+
+static_assert(sizeof(vrpose::Pose) == sizeof(vr::HmdMatrix34_t), "the same 3x4 floats");
+vrpose::Pose P(const vr::HmdMatrix34_t& t) {
+  vrpose::Pose p;
+  std::memcpy(&p, &t, sizeof p);
+  return p;
+}
+vr::HmdMatrix34_t H(const vrpose::Pose& p) {
+  vr::HmdMatrix34_t t;
+  std::memcpy(&t, &p, sizeof t);
+  return t;
+}
+
+// A tracked device (0: the headset) now, in standing space.
+bool DevicePose(vr::TrackedDeviceIndex_t dev, vrpose::Pose* out) {
+  if (dev >= vr::k_unMaxTrackedDeviceCount) return false;
+  vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+  g_vr.system->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, poses, dev + 1);
+  if (!poses[dev].bPoseIsValid) return false;
+  *out = P(poses[dev].mDeviceToAbsoluteTracking);
+  return true;
+}
+
+void PlaceGrab();
+void DrawGrab(int look);
+
+void SetRoom(const vrpose::Pose& p) {
+  g_vr.room = p;
+  vr::HmdMatrix34_t t = H(p);
+  g_vr.overlay->SetOverlayTransformAbsolute(g_vr.handle, vr::TrackingUniverseStanding, &t);
+  PlaceGrab();
 }
 
 // In front of the headset, level, facing it (standing universe).
@@ -524,7 +575,7 @@ void PlaceInFront() {
   t.m[0][0] = zz;  t.m[0][1] = 0; t.m[0][2] = zx; t.m[0][3] = px + fx * d;
   t.m[1][0] = 0;   t.m[1][1] = 1; t.m[1][2] = 0;  t.m[1][3] = py;
   t.m[2][0] = -zx; t.m[2][1] = 0; t.m[2][2] = zz; t.m[2][3] = pz + fz * d;
-  g_vr.overlay->SetOverlayTransformAbsolute(g_vr.handle, vr::TrackingUniverseStanding, &t);
+  SetRoom(P(t));
 }
 
 // On a hand (VrAttach): above the controller, tilted toward the eyes like a
@@ -544,13 +595,26 @@ bool AttachToHand() {
   return true;
 }
 
-// Where VrAttach says; in front in the room while that hand's controller is
-// not there (it moves to the hand when the controller connects).
+// Where VrAttach says; in the room where it was last put (VrPlace), else in
+// front. In front while that hand's controller is not there (it moves to the
+// hand when the controller connects).
 void Place() {
   if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
-  if (g.cfg.vrAttach && AttachToHand()) return;
+  if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {  // one held is let go
+    g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
+    DrawGrab(0);
+  }
+  if (g.cfg.vrAttach && AttachToHand()) {
+    PlaceGrab();  // not on a hand
+    return;
+  }
   g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
-  PlaceInFront();
+  vrpose::Pose put;
+  if (!g.cfg.vrAttach && vrpose::FromText(g.cfg.vrPlace, &put)) {
+    SetRoom(put);
+  } else {
+    PlaceInFront();
+  }
 }
 
 int& ActiveWidth() { return g.cfg.vrAttach ? g.cfg.vrHandWidth : g.cfg.vrWidth; }
@@ -560,6 +624,7 @@ void ApplyLook() {
   g_vr.overlay->SetOverlayWidthInMeters(g_vr.handle, std::max(0.05f, ActiveWidth() / 100.0f));
   g_vr.overlay->SetOverlayAlpha(g_vr.handle, std::min(1.0f, std::max(0.2f, g.cfg.opacity / 100.0f)));
   g_vr.alphaOpacity = g.cfg.opacity;
+  PlaceGrab();  // under the window, whatever its size
 }
 
 // The laser can point at an overlay: mouse events in its pixels, and the
@@ -662,6 +727,189 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
   }
   Cdp(L"Input.dispatchMouseEvent", json);
   return true;
+}
+
+// ---- V-2: the handle that moves the window ----
+
+const int kGrabW = 512, kGrabH = 64;  // the handle's picture
+enum Grab { kGrabIdle, kGrabHover, kGrabHeld };
+
+// A pill with what it does, drawn with GDI, sent as raw pixels (only when it changes).
+void DrawGrab(int look) {
+  if (g_vr.grab == vr::k_ulOverlayHandleInvalid || look == g_vr.grabDrawn) return;
+  g_vr.grabDrawn = look;
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+  bi.bmiHeader.biWidth = kGrabW;
+  bi.bmiHeader.biHeight = -kGrabH;  // top-down
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (dc && bmp && bits) {
+    HGDIOBJ oldBmp = SelectObject(dc, bmp);
+    std::memset(bits, 0, (size_t)kGrabW * kGrabH * 4);
+    HBRUSH fill = CreateSolidBrush(look == kGrabHeld ? RGB(56, 104, 196) : look == kGrabHover ? RGB(76, 76, 96)
+                                                                                              : RGB(40, 40, 48));
+    HGDIOBJ oldBrush = SelectObject(dc, fill);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    RoundRect(dc, 0, 0, kGrabW + 1, kGrabH + 1, kGrabH, kGrabH);
+    NONCLIENTMETRICSW nm{};
+    nm.cbSize = sizeof(nm);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0);
+    LOGFONTW lf = nm.lfMessageFont;
+    lf.lfHeight = -kGrabH * 2 / 5;
+    lf.lfWeight = FW_SEMIBOLD;
+    lf.lfQuality = ANTIALIASED_QUALITY;
+    HFONT font = CreateFontIndirectW(&lf);
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(236, 236, 242));
+    RECT r{0, 0, kGrabW, kGrabH};
+    DrawTextW(dc, look == kGrabHeld ? L"スティック：近く／遠く" : L"つかんで移動　スティック：大きさ", -1, &r,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    GdiFlush();
+    std::vector<uint8_t> rgba((size_t)kGrabW * kGrabH * 4);
+    const uint8_t* q = static_cast<const uint8_t*>(bits);
+    for (int i = 0; i < kGrabW * kGrabH; ++i) {  // BGRA -> RGBA; outside the pill (still 0) clear
+      rgba[i * 4 + 0] = q[i * 4 + 2];
+      rgba[i * 4 + 1] = q[i * 4 + 1];
+      rgba[i * 4 + 2] = q[i * 4 + 0];
+      rgba[i * 4 + 3] = (q[i * 4] | q[i * 4 + 1] | q[i * 4 + 2]) ? 255 : 0;
+    }
+    g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kGrabW, kGrabH, 4);
+    SelectObject(dc, oldFont);
+    if (font) DeleteObject(font);
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(fill);
+    SelectObject(dc, oldBmp);
+  }
+  if (bmp) DeleteObject(bmp);
+  if (dc) DeleteDC(dc);
+}
+
+// The handle in the window's frame: centred under it, about half as wide.
+vrpose::Pose GrabUnder(float* width) {
+  RECT c = WebViewRect();
+  float w = std::max(0.05f, g.cfg.vrWidth / 100.0f);
+  float aspect = c.right > c.left && c.bottom > c.top ? (float)(c.bottom - c.top) / (c.right - c.left) : 0.5625f;
+  float bw = std::min(0.9f, std::max(0.2f, w * 0.45f)), bh = bw * kGrabH / kGrabW;
+  *width = bw;
+  return vrpose::At(0, -(w * aspect / 2 + 0.02f + bh / 2), 0);
+}
+
+// Shown only in the room and while the laser is out; it goes where the window goes.
+void PlaceGrab() {
+  if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
+  if (!g_vr.dashOpen || g.cfg.vrAttach) {
+    g_vr.overlay->HideOverlay(g_vr.grab);
+    return;
+  }
+  float bw = 0;
+  vrpose::Pose under = GrabUnder(&bw);
+  g_vr.overlay->SetOverlayWidthInMeters(g_vr.grab, bw);
+  bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
+  vr::HmdMatrix34_t t = H(vrpose::Mul(held ? g_vr.held : g_vr.room, under));
+  if (held) {
+    g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.grab, g_vr.holder, &t);
+  } else {
+    g_vr.overlay->SetOverlayTransformAbsolute(g_vr.grab, vr::TrackingUniverseStanding, &t);
+  }
+  g_vr.overlay->ShowOverlay(g_vr.grab);
+}
+
+// Held: the window rides on the controller (SteamVR moves it with no lag).
+void SetHeld() {
+  vr::HmdMatrix34_t t = H(g_vr.held);
+  g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.handle, g_vr.holder, &t);
+  PlaceGrab();
+}
+
+// The trigger on the handle: the controller with the laser takes the window as it is.
+void Hold(vr::TrackedDeviceIndex_t fromEvent) {
+  vr::TrackedDeviceIndex_t dev = g_vr.overlay->GetPrimaryDashboardDevice();
+  if (dev >= vr::k_unMaxTrackedDeviceCount) dev = fromEvent;
+  vrpose::Pose at;
+  if (!DevicePose(dev, &at)) return;
+  g_vr.holder = dev;
+  g_vr.held = vrpose::Mul(vrpose::Inverse(at), g_vr.room);
+  SetHeld();
+  DrawGrab(kGrabHeld);
+}
+
+// Let go: it stays where it is, turned to face the head (level), and is saved.
+void LetGo() {
+  if (g_vr.holder == vr::k_unTrackedDeviceIndexInvalid) return;
+  vrpose::Pose at, head, p = g_vr.room;  // the controller lost: back where it was
+  if (DevicePose(g_vr.holder, &at)) p = vrpose::Mul(at, g_vr.held);
+  if (DevicePose(vr::k_unTrackedDeviceIndex_Hmd, &head)) p = vrpose::Facing(p, head.m[0][3], head.m[1][3], head.m[2][3]);
+  g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
+  SetRoom(p);
+  g.cfg.vrPlace = vrpose::ToText(p);
+  DrawGrab(g_vr.grabHover ? kGrabHover : kGrabIdle);
+}
+
+void GrabEvents() {
+  if (g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
+  vr::VREvent_t e;
+  while (g_vr.overlay && g_vr.overlay->PollNextOverlayEvent(g_vr.grab, &e, sizeof(e))) {
+    bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
+    switch (e.eventType) {
+      case vr::VREvent_MouseMove:
+        g_vr.grabHover = true;
+        g_vr.grabX = e.data.mouse.x;
+        g_vr.grabY = e.data.mouse.y;
+        if (!held) DrawGrab(kGrabHover);
+        break;
+      case vr::VREvent_MouseButtonDown:
+        if (e.data.mouse.button != vr::VRMouseButton_Left || held) break;
+        g_vr.grabX = e.data.mouse.x;
+        g_vr.grabY = e.data.mouse.y;
+        Hold(e.trackedDeviceIndex);
+        break;
+      case vr::VREvent_MouseButtonUp:
+        if (e.data.mouse.button == vr::VRMouseButton_Left) LetGo();
+        break;
+      case vr::VREvent_MouseLeave:  // held, the laser stays on it; if not, let go where it is
+        g_vr.grabHover = false;
+        if (held) {
+          LetGo();
+        } else {
+          DrawGrab(kGrabIdle);
+        }
+        break;
+      case vr::VREvent_ScrollDiscrete: {
+        float steps = e.data.scroll.ydelta;  // > 0: the stick pushed forward
+        if (held) {
+          // Farther / nearer: scaled from the controller about the point the laser
+          // holds, so the laser stays on the handle.
+          float bw = 0;
+          vrpose::Pose under = GrabUnder(&bw);
+          float bh = bw * kGrabH / kGrabW;
+          vrpose::Pose spot = vrpose::Mul(vrpose::Mul(g_vr.held, under),
+                                          vrpose::At((g_vr.grabX / kGrabW - 0.5f) * bw, (g_vr.grabY / kGrabH - 0.5f) * bh, 0));
+          vrpose::Pose moved = spot;
+          vrpose::Reach(&moved, std::pow(1.15f, steps), 0.3f, 10.0f);
+          for (int i = 0; i < 3; ++i) g_vr.held.m[i][3] += moved.m[i][3] - spot.m[i][3];
+          SetHeld();
+        } else {  // larger / smaller
+          int& w = g.cfg.vrWidth;
+          w = std::min(400, std::max(20, (int)std::lround(w * std::pow(1.1f, steps))));
+          ApplyLook();
+        }
+        break;
+      }
+    }
+  }
+}
+
+// The dashboard (and with it the laser) opened or closed.
+void DashboardOpen(bool open) {
+  g_vr.dashOpen = open;
+  if (!open) LetGo();
+  PlaceGrab();
 }
 
 // ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
@@ -963,6 +1211,17 @@ bool Connect(std::wstring* error) {
     return false;
   }
   TakeInput(g_vr.handle);
+  // The handle that moves it (optional: without it the window stays where it is put).
+  g_vr.dashOpen = g_vr.overlay->IsDashboardVisible();
+  if (g_vr.overlay->CreateOverlay("float.grab", "Float: move", &g_vr.grab) == vr::VROverlayError_None) {
+    g_vr.overlay->SetOverlayInputMethod(g_vr.grab, vr::VROverlayInputMethod_Mouse);
+    g_vr.overlay->SetOverlayFlag(g_vr.grab, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
+    vr::HmdVector2_t scale{{(float)kGrabW, (float)kGrabH}};
+    g_vr.overlay->SetOverlayMouseScale(g_vr.grab, &scale);
+    DrawGrab(kGrabIdle);
+  } else {
+    g_vr.grab = vr::k_ulOverlayHandleInvalid;
+  }
   ApplyLook();
   Place();
   g_vr.overlay->ShowOverlay(g_vr.handle);
@@ -1041,6 +1300,7 @@ void VrWait() {
 void VrRecenter() {
   bool wasOnHand = g.cfg.vrAttach != 0;
   g.cfg.vrAttach = 0;
+  g.cfg.vrPlace.clear();  // not where it was put: in front
   Place();
   ApplyLook();
   if (wasOnHand) {
@@ -1082,6 +1342,9 @@ bool VrTimer(UINT id) {
         g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
         PlaceInFront();  // its controller is gone: in front until it is back
       }
+      if (e.eventType == vr::VREvent_TrackedDeviceDeactivated && e.trackedDeviceIndex == g_vr.holder) LetGo();
+      if (e.eventType == vr::VREvent_DashboardActivated || e.eventType == vr::VREvent_DashboardDeactivated)
+        DashboardOpen(e.eventType == vr::VREvent_DashboardActivated);
       if (e.eventType == vr::VREvent_Quit) {  // SteamVR is closing: let it go, keep Float
         g_vr.system->AcknowledgeQuit_Exiting();
         // Back when it is started again, not onto this one while it closes (that would keep it).
@@ -1096,6 +1359,7 @@ bool VrTimer(UINT id) {
   }
   OverlayEvents(g_vr.handle);
   OverlayEvents(g_vr.dash);
+  GrabEvents();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   if (ID3D11Texture2D* tex = g_vr.capture.Next()) {
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
@@ -1107,6 +1371,7 @@ bool VrTimer(UINT id) {
         g_vr.mouseScale = page;
         vr::HmdVector2_t scale{{(float)page.cx, (float)page.cy}};
         g_vr.overlay->SetOverlayMouseScale(g_vr.handle, &scale);
+        PlaceGrab();  // the window's height changed: the handle stays just under it
       }
       g_vr.overlay->SetOverlayTextureBounds(g_vr.handle, &b);
       g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);

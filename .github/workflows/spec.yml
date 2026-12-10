@@ -19,3 +19,5 @@ jobs:
       - run: python3 tests/spec/check.py
       - name: Update check rules (src/update_rules.h)
         run: g++ -std=c++17 -Wall -Wextra -Werror -o update-test tests/update/test.cpp && ./update-test
+      - name: VR window placement maths (src/vr_pose.h)
+        run: g++ -std=c++17 -Wall -Wextra -Werror -o vr-test tests/vr/test.cpp && ./vr-test
