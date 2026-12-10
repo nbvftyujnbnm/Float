@@ -126,6 +126,8 @@ x64 の zip には `FloatVR.exe` も入っています。VR で動画や Discord
   SteamVR を終えると、窓は PC の画面の元の場所に戻ります。
 - 最前面・半透明・クリックスルー・四隅・サイズ・全画面など PiP の機能はありません。動画フィット・ミュート・Discord（`FloatVR.exe --discord`、
   または メニュー）・VR の操作バー・負荷の計測は同じです。VR の操作バーの「終了」で FloatVR を閉じます。
+- ゲームの邪魔をしないように、VR に出ている間はブラウザーの GPU の優先度を下げ（`VrYieldGpu=1`）、
+  SteamVR に送る絵を 1 秒 30 枚までにしています（`VrMaxFps=30`。動画をなめらかにしたいときは 60、0 で上限なし）。
 - 設定とログインは `Float.exe` と別です（`%LOCALAPPDATA%\FloatVR\FloatVR.ini`）。YouTube や Discord には FloatVR でもう一度ログインしてください。
   `Float.exe` と同時に動かせます。
 

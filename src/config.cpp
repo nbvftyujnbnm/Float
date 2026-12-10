@@ -130,6 +130,8 @@ void ConfigInit() {
   c.vrInGame = ReadInt(L"VrInGame", c.vrInGame) != 0;
   c.vrGlance = ReadInt(L"VrGlance", c.vrGlance) != 0;
   c.vrJapanese = ReadInt(L"VrJapanese", c.vrJapanese) != 0;
+  c.vrYieldGpu = ReadInt(L"VrYieldGpu", c.vrYieldGpu) != 0;
+  c.vrMaxFps = Clamp(ReadInt(L"VrMaxFps", c.vrMaxFps), 0, 240);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
@@ -187,6 +189,10 @@ void ConfigInit() {
     WriteInt(L"VrGlance", c.vrGlance);
   if (GetPrivateProfileIntW(kSec, L"VrJapanese", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrJapanese", c.vrJapanese);
+  if (kVrEdition && GetPrivateProfileIntW(kSec, L"VrYieldGpu", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrYieldGpu", c.vrYieldGpu);
+  if (kVrEdition && GetPrivateProfileIntW(kSec, L"VrMaxFps", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrMaxFps", c.vrMaxFps);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"MaxVideoHeight", c.maxVideoHeight);
   if (GetPrivateProfileIntW(kSec, L"StrictTracking", -1, g.iniPath.c_str()) == (UINT)-1)

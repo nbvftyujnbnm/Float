@@ -218,6 +218,8 @@ VRAM と GPU のフレーム時間を削り切るための、VR 専用の版。�
 | 分けたもの | 設定とデータ（`FloatVR.ini`、`FloatVR\WebView2`）、窓のクラス（`FloatVRWindow` / `FloatVRDiscordWindow`：Discord の窓からのリンクは FloatVR の動画の窓へ）、SteamVR のオーバーレイのキー（`floatvr.*`）。Float.exe と同時に動き、互いに触らない |
 | 画面の外 | VR に表示している間（`VrActive`）は、窓を仮想画面（全モニター）の右の外へ `SetWindowPos` で置き、`WS_EX_TOOLWINDOW` でタスクバーと Alt+Tab から外す（拡張スタイルは隠している間に変えないとタスクバーが気づかないので、`SW_HIDE` → 変更 → `SW_SHOWNOACTIVATE`）。窓は見えたままの扱いなので、WebView2 は描き続け、Windows.Graphics.Capture もコマを受け取る（CI の self-test で確認：画面の外の窓でもページの変化が取り込まれる）。隠れた窓の描画は `CalculateNativeWinOcclusion` を切ってあるので止まらない（4.5）。`SW_HIDE` や最小化と違い、DWM が窓の内容を作り続けるのがこの方法の要。`DWMWA_CLOAK` も使わない（隠した窓は取り込めない）。外にある間の位置は保存しない（`Float.ini` には PC の画面での位置）。画面の構成が変わったら（`WM_DISPLAYCHANGE`）外に置き直す |
 | タスクトレイ | `Shell_NotifyIconW`（`NOTIFYICON_VERSION_4`）。クリック＝PC の画面に出して手前へ、右クリック＝窓と同じメニュー（先頭に VR の項目）。Explorer が再起動したら（`TaskbarCreated`）出し直す。外にある窓をメニューのために前に出したら、閉じたあと元の前面の窓（ゲーム）に戻す |
+| GPU の優先度（G-3） | VR に出したら、`D3DKMTSetProcessSchedulingPriorityClass`（`gdi32.dll`）で WebView2 の GPU プロセス（`GetProcessInfos` の `COREWEBVIEW2_PROCESS_KIND_GPU`）と自分のプロセスを `BELOW_NORMAL` にする。Chromium の描画・動画のデコード・取り込みのコピーが、GPU の順番待ちでゲームより後になる。SteamVR の合成は SteamVR 自身の高い優先度のままなので影響しない。GPU プロセスはクラッシュなどで作り直されることがあるので、SteamVR を見張る 3 秒ごとの確認でもう一度下げる。ブラウザーのプロセスは動画の窓と Discord の窓で共有しているので、どちらかが VR に出れば両方に効く。`VrYieldGpu=0` で切れる（G-0 の計測で比べるため） |
+| 更新の頻度（G-4） | 取り込みの新しいフレームは、前に SteamVR へ送ってから `1000 / VrMaxFps − 2` ms たつまでコピーしない（V-4 の「見ていない間はコピーしない」と同じ仕組みで、最新の 1 枚を取り込みのプールに持っておく）。時刻は `QueryPerformanceCounter`（`GetTickCount64` の 16 ms 刻みでは 30 fps の間隔が揺れる）。2 ms 早めにしているのは、フレームの届く間隔が少しずつずれるため（ちょうどにすると 60 fps の動画で 2 枚に 1 枚ではなく 3 枚に 1 枚になることがある）。持っている 1 枚は次のフレームか VR のタイマーで送られる。省けるのは FloatVR の GPU のコピー（窓の大きさ 1 枚分）と SteamVR がテクスチャを受け取って合成し直す分。Chromium の描画そのものは減らない（Windows 11 24H2 の `MinUpdateInterval` で取り込みの間隔を伸ばしても、描画は 60 fps のまま）。G-0 の計測の JSON に、見せている間に送った 1 秒あたりの枚数（`picturesPerSecond`）を残す |
 | 外したもの | 最前面・窓の不透明度・クリックスルー・四隅・サイズ・Alt+ホイール・縦横比のメニュー・全画面・VR のオン／オフ。メニューから消し、キー（`KeyToCommand`）と `OnCommand`（float.js からの要求）でも `PipOnly` で止める。キーはページへ渡る。窓はレイヤードにしない（`Opacity` はオーバーレイの不透明度だけ） |
 
 ### 4.8 更新の確認
@@ -298,6 +300,8 @@ VRAM と GPU のフレーム時間を削り切るための、VR 専用の版。�
 | `VrInGame` | 1 | ゲームの中でも、コントローラーで Float を指すとレーザーが出る |
 | `VrGlance` | 1 | 手に付けた窓は、手首を顔へ向けて見たときだけ出す |
 | `VrJapanese` | 1 | SteamVR のキーボードのローマ字を日本語 IME で変換し、候補を操作バーに出す |
+| `VrYieldGpu` | 1 | FloatVR：VR 表示中は WebView2 の GPU プロセスと自身の GPU の優先度を下げ、ゲームを先にする（4.7） |
+| `VrMaxFps` | 30 | FloatVR：SteamVR に送る絵の 1 秒あたりの上限。0 で上限なし（4.7） |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
 | `BrowserArguments` | （空） | WebView2 に渡す追加の Chromium 引数。`--enable-features` / `--disable-features` は Float の既定と合成され、同じ機能は後の指定が優先 |
 | `DevTools` | 0 | F12 で DevTools を開けるようにする |

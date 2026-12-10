@@ -40,6 +40,8 @@ struct Config {
   bool vrInGame = true;             // with the dashboard closed: the laser comes out when a controller points at it
   bool vrGlance = true;             // on a hand: shown while the wrist is turned up and looked at (like a watch)
   bool vrJapanese = true;           // romaji from SteamVR's keyboard converted by the system's Japanese IME
+  bool vrYieldGpu = true;           // FloatVR in VR: Chromium's GPU work below the game's (G-3)
+  int vrMaxFps = 30;                // FloatVR: at most this many new pictures a second to SteamVR (0 = every frame; G-4)
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
@@ -184,6 +186,11 @@ namespace vrbench { struct GpuUse; }
 bool GpuStatsOpen();
 void GpuStatsClose();
 bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out);  // since the last one
+// G-3: the GPU scheduler's priority class of a process (D3DKMT_SCHEDULINGPRIORITYCLASS:
+// 1 below normal, 2 normal); GpuPriority -1 if unknown.
+const int kGpuBelowNormal = 1, kGpuNormal = 2;
+bool GpuSetPriority(DWORD pid, int priorityClass);
+int GpuPriority(DWORD pid);
 std::vector<DWORD> FloatProcesses();  // browser.cpp: Float and its browser's processes
 DWORD BrowserGpuProcess();            // browser.cpp: the browser's GPU process, or 0
 

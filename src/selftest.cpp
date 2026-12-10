@@ -1738,7 +1738,8 @@ void Start() {
 namespace vt {
 
 RECT g_start{};          // where the test put the window
-std::wstring g_before;   // the capture before the page turned green
+std::wstring g_before;   // the capture before the page turned green (then: before it changed every frame)
+ULONGLONG g_rateAt = 0;  // when the page started changing every frame
 
 bool EndsWith(const std::wstring& s, const wchar_t* tail) {
   size_t n = wcslen(tail);
@@ -1780,7 +1781,7 @@ void Start() {
 }
 
 void Step() {
-  switch (++g_step) {
+  switch (g_step) {  // Next counted it
     case 1: {
       Record(L"vr_edition_paths", EndsWith(g_configIni, L"\\FloatVR.ini") && !EndsWith(g_configData, L"\\Float\\WebView2"),
              L"settings " + g_configIni + L" | data " + g_configData);
@@ -1820,21 +1821,48 @@ void Step() {
       Next(1500);
       return;
     }
-    case 2:
+    case 2: {
       g_before = VrCaptureTestResult();
+      // G-3: in VR, Chromium's GPU process and FloatVR itself below normal in the GPU's scheduler.
+      DWORD gpu = BrowserGpuProcess();
+      int theirs = GpuPriority(gpu), ours = GpuPriority(GetCurrentProcessId());
+      Record(L"vr_edition_gpu_yield", theirs == kGpuBelowNormal && ours == kGpuBelowNormal,
+             L"GPU process " + std::to_wstring(gpu) + L": class " + std::to_wstring(theirs) + L" | FloatVR: class " +
+                 std::to_wstring(ours) + L" (1 below normal, 2 normal)",
+             false);
       Eval(L"(()=>{document.body.style.background='#00c800';return 1})()", [](const std::wstring&) { Next(1500); });
       return;
+    }
     case 3: {
       std::wstring after = VrCaptureTestResult();
       bool green = after.find(L"\"center\":\"ff00c800\"") != std::wstring::npos;
       Record(L"vr_edition_parked", WindowParked() && !OnScreen() && ToolWindow() && IsWindowVisible(g.hwnd) &&
                                        Frames(after) > Frames(g_before) && green,
              Where() + L" | before " + g_before + L" | green " + after);
-      OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
-      Next(800);
+      // G-4: a page that changes every frame; at most VrMaxFps pictures a second go to SteamVR.
+      Eval(L"(()=>{let n=0;const f=()=>{document.body.style.background=n++%2?'#00c800':'#00c400';"
+           L"if(!window.__stop)requestAnimationFrame(f)};requestAnimationFrame(f);return 1})()",
+           [](const std::wstring&) {
+             g_before = VrCaptureTestResult();
+             g_rateAt = GetTickCount64();
+             Next(2000);
+           });
       return;
     }
     case 4: {
+      std::wstring after = VrCaptureTestResult();
+      double s = (GetTickCount64() - g_rateAt) / 1000.0;
+      double rate = (Frames(after) - Frames(g_before)) / s;
+      Record(L"vr_edition_max_fps", rate >= 1 && rate <= g.cfg.vrMaxFps + 3,
+             std::to_wstring((int)(rate + 0.5)) + L" pictures a second for SteamVR (VrMaxFps " +
+                 std::to_wstring(g.cfg.vrMaxFps) + L"), over " + std::to_wstring(s).substr(0, 4) + L" s");
+      Eval(L"(()=>{window.__stop=1;return 1})()", [](const std::wstring&) {
+        OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
+        Next(800);
+      });
+      return;
+    }
+    case 5: {
       RECT r{};
       GetWindowRect(g.hwnd, &r);
       bool desk = !WindowParked() && OnScreen() && !ToolWindow() && r.left == g_start.left && r.top == g_start.top;

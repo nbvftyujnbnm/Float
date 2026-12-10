@@ -103,3 +103,44 @@ bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out) {
   out->samples = 1;
   return true;
 }
+
+// ---- G-3: the GPU scheduler's priority class of a process ----
+// D3DKMTSetProcessSchedulingPriorityClass (gdi32.dll): below normal, the GPU
+// runs the game's work before Chromium's drawing and video when both wait.
+
+namespace {
+
+using SetClassFn = LONG(APIENTRY*)(HANDLE, INT);   // NTSTATUS, D3DKMT_SCHEDULINGPRIORITYCLASS
+using GetClassFn = LONG(APIENTRY*)(HANDLE, INT*);
+
+template <typename F>
+F Gdi(const char* name) {
+  HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+  return gdi ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(gdi, name))) : nullptr;
+}
+
+}  // namespace
+
+bool GpuSetPriority(DWORD pid, int priorityClass) {
+  static SetClassFn set = Gdi<SetClassFn>("D3DKMTSetProcessSchedulingPriorityClass");
+  if (!set || !pid) return false;
+  HANDLE p = pid == GetCurrentProcessId()
+                 ? GetCurrentProcess()
+                 : OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!p) return false;
+  bool ok = set(p, priorityClass) >= 0;
+  if (p != GetCurrentProcess()) CloseHandle(p);
+  return ok;
+}
+
+int GpuPriority(DWORD pid) {
+  static GetClassFn get = Gdi<GetClassFn>("D3DKMTGetProcessSchedulingPriorityClass");
+  if (!get || !pid) return -1;
+  HANDLE p = pid == GetCurrentProcessId() ? GetCurrentProcess()
+                                          : OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!p) return -1;
+  INT c = -1;
+  if (get(p, &c) < 0) c = -1;
+  if (p != GetCurrentProcess()) CloseHandle(p);
+  return c;
+}

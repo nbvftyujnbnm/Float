@@ -594,6 +594,13 @@ struct Vr {
   bool benchOff = false;       // hidden for the measurement: no overlay, the page not drawn
   bool gpuCounters = false;    // Windows' GPU counters are open
   vrbench::Phase bench[2];     // shown, hidden
+  double copiedAt = 0;         // G-4: when the last frame went to SteamVR (ms, NowMs)
+  uint32_t benchCopyFrom = 0;  // G-0: copies counted from (a shown phase, settled) ...
+  ULONGLONG benchCopyAt = 0;   // ... since then; 0: not counting
+  uint64_t benchCopies = 0;    // copies in the shown phases ...
+  ULONGLONG benchCopyMs = 0;   // ... over this long
+  DWORD yieldedGpu = 0;        // G-3: the WebView2 GPU process given a lower GPU priority
+  bool yieldedSelf = false;    // ... and this process (its copies of the capture)
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -1472,6 +1479,14 @@ void BenchFrames(vrbench::Phase* p) {
   }
 }
 
+// Copies to SteamVR while shown (settled): how many pictures a second Float sent.
+void BenchCopies() {
+  if (!g_vr.benchCopyAt) return;
+  g_vr.benchCopies += g_vr.capture.Frames() - g_vr.benchCopyFrom;
+  g_vr.benchCopyMs += GetTickCount64() - g_vr.benchCopyAt;
+  g_vr.benchCopyAt = 0;
+}
+
 void BenchReset() {
   g_vr.benchAt = 0;
   g_vr.benchPhase = -1;
@@ -1528,13 +1543,17 @@ std::wstring BenchWrite() {
   SIZE tex = g_vr.capture.TextureSize();
   wchar_t head[1024];
   std::swprintf(head, 1024,
-                L"{\n  \"float\": \"%hs\",\n  \"window\": \"%ls\",\n  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
+                L"{\n  \"float\": \"%hs\",\n  \"exe\": \"%ls\",\n  \"window\": \"%ls\",\n  \"gpuPriority\": %d,\n"
+                L"  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
                 L"  \"renderTarget\": [%u, %u],\n  \"page\": [%ld, %ld],\n  \"texture\": [%ld, %ld],\n"
-                L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"gpuCounters\": %ls,\n"
+                L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"maxFps\": %d,\n"
+                L"  \"picturesPerSecond\": %.1f,\n  \"gpuCounters\": %ls,\n"
                 L"  \"frameTimings\": %ls,\n",
-                FLOAT_VER_LABEL, g.discord ? L"discord" : L"main", JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
+                FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main", GpuPriority(BrowserGpuProcess()),
+                JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
                 (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
-                g.cfg.vrGlance ? 1 : 0, g_vr.gpuCounters ? L"true" : L"false", g_vr.compositor ? L"true" : L"false");
+                g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0,
+                g_vr.benchCopyMs ? g_vr.benchCopies * 1000.0 / g_vr.benchCopyMs : 0.0, g_vr.gpuCounters ? L"true" : L"false", g_vr.compositor ? L"true" : L"false");
   std::wstring json = std::wstring(head) + L"  \"shown\": " + PhaseJson(g_vr.bench[0]) + L",\n  \"hidden\": " +
                       PhaseJson(g_vr.bench[1]) + L",\n  \"summary\": " +
                       JsonQuote(vrbench::Summary(g_vr.bench[0], g_vr.bench[1])) + L"\n}\n";
@@ -1569,6 +1588,7 @@ void BenchStep() {
   bool hidden = k % 2 == 1;
   if (k != g_vr.benchPhase) {  // the next phase: what is left of the last one, then shown / hidden
     if (g_vr.benchPhase >= 0) BenchFrames(&g_vr.bench[g_vr.benchPhase % 2]);
+    BenchCopies();
     if (g_vr.benchPhase < 0) CloseToast(false);  // the card that said it starts
     g_vr.benchPhase = k;
     g_vr.benchSettled = false;
@@ -1583,6 +1603,10 @@ void BenchStep() {
     if (g_vr.compositor && g_vr.compositor->GetFrameTiming(&last, 0)) g_vr.benchFrom = last.m_nFrameIndex;
     vrbench::GpuUse skip;
     if (g_vr.gpuCounters) GpuStatsSample(FloatProcesses(), &skip);  // the counters' interval starts here
+    if (!hidden) {
+      g_vr.benchCopyFrom = g_vr.capture.Frames();
+      g_vr.benchCopyAt = now;
+    }
     g_vr.benchSampled = g_vr.benchFramesRead = now;
     return;
   }
@@ -2036,6 +2060,16 @@ void Pace(UINT ms) {
   SetTimer(g.hwnd, kVrTimer, ms, nullptr);
 }
 
+// G-3, FloatVR in VR: Chromium's GPU process and this one below normal in the GPU's
+// scheduler, so that the game's frames go first. Kept (FloatVR is for VR); checked
+// again every few seconds, as the GPU process may have been started again.
+void YieldGpu() {
+  if (!kVrEdition || !g.cfg.vrYieldGpu) return;
+  if (!g_vr.yieldedSelf) g_vr.yieldedSelf = GpuSetPriority(GetCurrentProcessId(), kGpuBelowNormal);
+  DWORD pid = BrowserGpuProcess();
+  if (pid && pid != g_vr.yieldedGpu && GpuSetPriority(pid, kGpuBelowNormal)) g_vr.yieldedGpu = pid;
+}
+
 // Off SteamVR: the overlays, the DLL and the capture go. Whether VR is wanted is left as it is.
 void Disconnect() {
   if (g.hwnd) KillTimer(g.hwnd, kVrTimer);
@@ -2109,6 +2143,7 @@ bool Connect(std::wstring* error) {
   Pace(kFastMs);  // VrTimer slows it down when nothing is on Float
   FindSteamVr(&g_vr.serverPid);
   WindowVrChanged();  // FloatVR: the desktop window off the screens
+  YieldGpu();
   return true;
 }
 
@@ -2127,7 +2162,10 @@ void Watch() {
   if (!FindSteamVr(&pid)) return;  // can't tell: next time
   if (g_vr.overlay) {
     if (!g_vr.serverPid) g_vr.serverPid = pid;
-    if (pid == g_vr.serverPid) return;
+    if (pid == g_vr.serverPid) {
+      YieldGpu();  // a new GPU process, if Chromium started one again
+      return;
+    }
     Disconnect();
   }
   if (!pid) g_vr.quitPid = 0;  // the closing one is gone: the next one is welcome
@@ -2158,6 +2196,7 @@ bool VrBenchStart(std::wstring* error) {
   if (g_vr.benchAt) return true;
   g_vr.bench[0] = vrbench::Phase{};
   g_vr.bench[1] = vrbench::Phase{};
+  g_vr.benchCopies = g_vr.benchCopyMs = g_vr.benchCopyAt = 0;
   g_vr.gpuCounters = GpuStatsOpen();
   g_vr.benchAt = GetTickCount64();
   g_vr.benchPhase = -1;
@@ -2283,11 +2322,29 @@ void VrFrame() {
   FrameStep();
 }
 
+// Milliseconds, finer than GetTickCount64's 16 ms.
+static double NowMs() {
+  static LARGE_INTEGER f{};
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  LARGE_INTEGER c;
+  QueryPerformanceCounter(&c);
+  return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+// G-4, FloatVR: at most VrMaxFps new pictures a second (a 60 fps video: every
+// other frame); the newest frame waits, kept, until it is due (the next frame
+// or the VR timer). Each one not sent is a GPU copy here and one in SteamVR less.
+static bool CopyDue() {
+  if (!kVrEdition || g.cfg.vrMaxFps <= 0) return true;
+  return NowMs() - g_vr.copiedAt >= 1000.0 / g.cfg.vrMaxFps - 2.0;  // 2 ms early: frames come a little uneven
+}
+
 // A new frame of the window, if there is one. V-4: nobody sees it (out of the
 // headset's sight, the tab closed): no copy, no texture to SteamVR; it is kept.
 static void FrameStep() {
   if (!g_vr.capture.Pending()) return;
-  if (ID3D11Texture2D* tex = g_vr.capture.Next(g_vr.dashShown || InSight())) {
+  if (ID3D11Texture2D* tex = g_vr.capture.Next((g_vr.dashShown || InSight()) && CopyDue())) {
+    g_vr.copiedAt = NowMs();
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
       vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};
@@ -2312,6 +2369,7 @@ bool VrCaptureTestStart(std::wstring* error) {
   if (!g_vr.capture.Start(g.hwnd, -1, error)) return false;
   g_vr.captureOnly = true;
   WindowVrChanged();
+  YieldGpu();
   Pace(g_vr.capture.Signaled() ? kSlowMs : kFastMs);
   return true;
 }
