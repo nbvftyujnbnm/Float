@@ -698,7 +698,8 @@ void ShowMenuAt(POINT pt) {
   AppendMenuW(m, MF_POPUP, (UINT_PTR)size, L"サイズ\tAlt+ホイール");
   add(m, IDM_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F", g.clickThrough);
   sep(m);
-  add(m, IDM_VR_TOGGLE, L"VR（SteamVR）に表示", VrActive());
+  add(m, IDM_VR_TOGGLE, VrWanted() && !VrActive() ? L"VR（SteamVR）に表示（SteamVR の起動待ち）" : L"VR（SteamVR）に表示",
+      VrWanted());
   if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
   sep(m);
   add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
@@ -770,9 +771,12 @@ void OnCommand(UINT id) {
     case IDM_HOME: NavigateHome(); return;
     case IDM_YT_SWITCH: SwitchYouTubePage(); return;
     case IDM_NAV_PENDING: NavigatePending(); return;
+    case IDM_VR_WAIT:
+      if (!VrWanted()) VrWait();
+      return;
     case IDM_VR_START:
     case IDM_VR_TOGGLE: {
-      if (id == IDM_VR_TOGGLE && VrActive()) {
+      if (id == IDM_VR_TOGGLE && VrWanted()) {  // shown, or waiting for SteamVR: off
         VrStop();
         g.cfg.vrOverlay = false;
         return;

@@ -655,6 +655,13 @@ void Step() {
       Record(L"vr_capture", r.find(L"\"frames\":0,") == std::wstring::npos, r, false);
       // SteamVR blends the overlay by the texture's alpha: the page must come out opaque.
       Record(L"vr_capture_opaque", r.find(L"\"center\":\"ff") != std::wstring::npos, r, false);
+      // VrOverlay=1 at start: VR on without starting SteamVR (CI has none: it waits), then off.
+      VrWait();
+      bool wanted = VrWanted(), shown = VrActive();
+      VrStop();
+      Record(L"vr_wait", wanted && !VrWanted(),
+             std::wstring(L"{\"wanted\":") + (wanted ? L"true" : L"false") + L",\"shown\":" +
+                 (shown ? L"true" : L"false") + L",\"off_after_stop\":" + (VrWanted() ? L"false" : L"true") + L"}");
       Next(500);
       return;
     }

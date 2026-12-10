@@ -24,6 +24,7 @@
 #include <dxgi1_2.h>
 #include <inspectable.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <winstring.h>
 
 #include <algorithm>
@@ -430,9 +431,29 @@ struct Vr {
   uint64_t keyboard = kKeyNone;
   bool editSingle = true;      // the text field is one line: Enter after the text
   std::wstring keyboardText;   // what the keyboard opened with
+  // VR on: shown, or waiting for SteamVR to (re)start. Which vrserver.exe it is on,
+  // which one said it is closing (not back onto that one), and a failed one's retry time.
+  bool wanted = false;
+  DWORD serverPid = 0, quitPid = 0, failedPid = 0;
+  ULONGLONG retryAt = 0;
 } g_vr;
 
 const UINT kVrTimer = 10;
+const UINT kVrWatchTimer = 11;  // while VR is on: is SteamVR there, gone, restarted?
+const UINT kVrWatchMs = 3000;
+
+// SteamVR's server process: false if the process list could not be read.
+bool FindSteamVr(DWORD* pid) {
+  *pid = 0;
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return false;
+  PROCESSENTRY32W pe{};
+  pe.dwSize = sizeof(pe);
+  for (BOOL ok = Process32FirstW(snap, &pe); ok && !*pid; ok = Process32NextW(snap, &pe))
+    if (_wcsicmp(pe.szExeFile, L"vrserver.exe") == 0) *pid = pe.th32ProcessID;
+  CloseHandle(snap);
+  return true;
+}
 
 bool LoadRuntime(std::wstring* error) {
   std::wstring runtime = RuntimePath();
@@ -913,21 +934,18 @@ void OverlayEvents(vr::VROverlayHandle_t h) {
   }
 }
 
-}  // namespace
-
-bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
-
-void VrStop() {
+// Off SteamVR: the overlays, the DLL and the capture go. Whether VR is wanted is left as it is.
+void Disconnect() {
   if (g.hwnd) KillTimer(g.hwnd, kVrTimer);
   UnloadRuntime();
   g_vr.capture.Stop();
   g_vr.captureOnly = false;
+  g_vr.serverPid = 0;
 }
 
-bool VrStart(std::wstring* error) {
-  std::wstring dummy;
-  if (!error) error = &dummy;
-  VrStop();
+// Onto SteamVR. With it not running, OpenVR starts it (an overlay application).
+bool Connect(std::wstring* error) {
+  Disconnect();
   if (!g.hwnd) return *error = L"窓がありません", false;
   if (!LoadRuntime(error)) {
     UnloadRuntime();
@@ -941,7 +959,7 @@ bool VrStart(std::wstring* error) {
   }
   if (g_vr.overlay->CreateOverlay("float.window", "Float", &g_vr.handle) != vr::VROverlayError_None) {
     *error = L"オーバーレイを作れません";
-    VrStop();
+    Disconnect();
     return false;
   }
   TakeInput(g_vr.handle);
@@ -958,7 +976,65 @@ bool VrStart(std::wstring* error) {
     g_vr.dash = g_vr.thumb = vr::k_ulOverlayHandleInvalid;
   }
   SetTimer(g.hwnd, kVrTimer, 11, nullptr);  // ~90 Hz poll; a texture only for new window frames
+  FindSteamVr(&g_vr.serverPid);
   return true;
+}
+
+void Want() {
+  g_vr.wanted = true;
+  g_vr.quitPid = g_vr.failedPid = 0;
+  if (g.hwnd) SetTimer(g.hwnd, kVrWatchTimer, kVrWatchMs, nullptr);
+}
+
+// Every few seconds while VR is on. SteamVR gone without a Quit (it crashed, or was
+// ended from the task manager): off it. A vrserver.exe that is running and is not
+// the one that said it is closing: onto it. SteamVR itself is never started here.
+void Watch() {
+  if (!g_vr.wanted || g_vr.captureOnly) return;
+  DWORD pid = 0;
+  if (!FindSteamVr(&pid)) return;  // can't tell: next time
+  if (g_vr.overlay) {
+    if (!g_vr.serverPid) g_vr.serverPid = pid;
+    if (pid == g_vr.serverPid) return;
+    Disconnect();
+  }
+  if (!pid) g_vr.quitPid = 0;  // the closing one is gone: the next one is welcome
+  if (!pid || pid == g_vr.quitPid) return;
+  if (pid == g_vr.failedPid && GetTickCount64() < g_vr.retryAt) return;
+  std::wstring error;
+  if (Connect(&error)) {
+    g_vr.failedPid = 0;
+  } else {  // e.g. still starting up: again in a while
+    g_vr.failedPid = pid;
+    g_vr.retryAt = GetTickCount64() + 15000;
+  }
+}
+
+}  // namespace
+
+bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
+bool VrWanted() { return g_vr.wanted || VrActive(); }
+
+void VrStop() {
+  if (g.hwnd) KillTimer(g.hwnd, kVrWatchTimer);
+  g_vr.wanted = false;
+  Disconnect();
+}
+
+bool VrStart(std::wstring* error) {
+  std::wstring dummy;
+  if (!error) error = &dummy;
+  VrStop();
+  if (!Connect(error)) return false;
+  Want();
+  return true;
+}
+
+// VR on, without starting SteamVR: shown now if it is running, else once it is.
+void VrWait() {
+  VrStop();
+  Want();
+  Watch();
 }
 
 // In front, in the room (off the hand, if it was on one).
@@ -988,6 +1064,10 @@ static vr::VRTextureBounds_t ContentBounds(SIZE tex) {
 }
 
 bool VrTimer(UINT id) {
+  if (id == kVrWatchTimer) {
+    Watch();
+    return true;
+  }
   if (id != kVrTimer) return false;
   if (g_vr.system) {
     vr::VREvent_t e;
@@ -1004,7 +1084,11 @@ bool VrTimer(UINT id) {
       }
       if (e.eventType == vr::VREvent_Quit) {  // SteamVR is closing: let it go, keep Float
         g_vr.system->AcknowledgeQuit_Exiting();
-        VrStop();
+        // Back when it is started again, not onto this one while it closes (that would keep it).
+        DWORD closing = g_vr.serverPid;
+        if (!closing) FindSteamVr(&closing);
+        Disconnect();
+        g_vr.quitPid = closing;
         return true;
       }
       if (e.eventType == vr::VREvent_KeyboardDone) KeyboardDone(e);
@@ -1079,6 +1163,8 @@ std::wstring VrCaptureTestResult() {
 #else  // no FLOAT_VR (ARM64, or built without it)
 
 bool VrActive() { return false; }
+bool VrWanted() { return false; }
+void VrWait() {}
 bool VrStart(std::wstring* error) {
   if (error) *error = L"この版は VR に対応していません（x64 版を使ってください）";
   return false;

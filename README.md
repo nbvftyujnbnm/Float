@@ -81,7 +81,9 @@ SteamVR を起動してから、メニュー →「VR（SteamVR）に表示」�
 - 「VR：目の前に移動」で、今向いている方向に置き直します。
 - 不透明度（Ctrl+↑ / ↓）は VR の表示にも効きます。動画フィット（F11）にすると動画だけが映ります。
 - 大きさは操作バーでも、`Float.ini` の `VrWidth`（cm、手では `VrHandWidth`）でも変えられます。距離は `VrDistance`（cm）、置き場所は `VrAttach`（0 空間・1 左手・2 右手）です。VR に表示したまま終了すると、
-  次の起動でも VR に表示します（`VrOverlay=1`）。
+  次の起動でも VR に表示します（`VrOverlay=1`）。このとき SteamVR を勝手には起動せず、SteamVR を起動したところで現れます。
+- SteamVR を閉じても Float はそのまま動き、VR をオンにしたままなら SteamVR を起動し直す（落ちたときも）と自動で VR に戻ります。
+  待っている間はメニューに「（SteamVR の起動待ち）」と出ます。もう要らなければメニューで外してください。
 - SteamVR（OpenVR）が必要です。Oculus ランタイムや Virtual Desktop（VDXR）だけで動かしているときは表示されません。
 - Float の窓を最小化すると VR 側の表示も止まります。
 

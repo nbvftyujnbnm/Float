@@ -375,7 +375,8 @@ void StartNavigation() {
     NavigateHome();
   }
   if (g.startFit) g.fit = true;  // applied when the page has loaded
-  if (g.startVr || g.cfg.vrOverlay) PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_START, 0);
+  // --vr starts SteamVR; VrOverlay=1 (VR on when Float was last closed) waits for it.
+  if (g.startVr || g.cfg.vrOverlay) PostMessageW(g.hwnd, WM_APP_CMD, g.startVr ? IDM_VR_START : IDM_VR_WAIT, 0);
   if (g.cfg.updateCheck) UpdateCheckStart(5000);  // only here: once per start
 }
 

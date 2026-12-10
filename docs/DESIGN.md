@@ -176,7 +176,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | レーザー操作 | 両方のオーバーレイに `VROverlayInputMethod_Mouse` と `SetOverlayMouseScale`（＝ページの実ピクセルの大きさ）を設定し、`PollNextOverlayEvent` で `VREvent_Mouse*`・`VREvent_ScrollDiscrete` を受ける。SteamVR の座標は左下原点なので上下を返し、`RasterizationScale × ZoomFactor` で割って CSS px にする。ページへは DevTools プロトコルの `Input.dispatchMouseEvent`（`CallDevToolsProtocolMethod`）で渡す：ブラウザーの入力経路を通るので `isTrusted` で、WebView2 を窓のまま載せた今の構成でも動き、実際のマウスカーソルは動かさない。トリガー（左ボタン）だけを使い、他のボタンは SteamVR に残す。目の前のオーバーレイは SteamVR がレーザーを出している間（ダッシュボードを開いている間）だけ操作できる |
 | 操作バー | OpenVR 2.x にはオーバーレイを別のオーバーレイに相対して置く API が無いので、タブ用に別のテクスチャ（ページ＋その下の操作バー）を作る。ページはキャプチャの最後のコマから GPU 上でコピー（タブを開いている間だけ）、操作バーは GDI で描いて `UpdateSubresource`（大きさが変わったときとレーザーが乗るボタンが変わったときだけ）。文字はユーザーの UI フォント（`lfMessageFont`）。タブのマウス座標はページの実ピクセル＋その下の操作バーの高さで、下端から操作バーの高さまでが操作バー。ボタンはトリガーを離したときに動く。「戻る」「VR終了」はタイマーの外で動かすため窓へのコマンドとして送る |
 | キーボード | SteamVR のキーボード（`ShowKeyboardForOverlay`、モーダル）。確定（`VREvent_KeyboardDone`、オーバーレイとグローバルの両方に届くので 1 回だけ処理）で `GetKeyboardText`。検索ボタンからならアドレスバーと同じ `Navigate`。ページの入力欄からなら、float.js がクリックされた入力欄を `edit:1:<今の文字>`（複数行は `edit:0:`）で知らせ、ホストは**直前 2 秒以内にレーザーでクリックしたときだけ**キーボードを開く（PC のマウスのクリックでは開かない）。確定した文字は、欄を全選択してから DevTools プロトコルの `Input.insertText` で入れ（ページには本物の入力として届く）、1 行の欄では `Input.dispatchKeyEvent` で Enter を押す |
-| 終了 | SteamVR の終了（`VREvent_Quit`）を受けたら VR 表示を止めて DLL を解放する。Float は動き続ける |
+| 終了・再接続 | SteamVR の終了（`VREvent_Quit`）を受けたら `AcknowledgeQuit_Exiting` を返し、VR 表示を止めて DLL を解放する。Float は動き続ける。VR がオンの間（表示中または待ち）は 3 秒ごとに `vrserver.exe` をプロセス一覧（Toolhelp）で探す：表示中に消えた・別の PID になった（落ちた・再起動した）なら外し、待ち中に見つかればつなぐ。`VREvent_Quit` を出した `vrserver.exe` が消えるまではつながない（アプリ種別 Overlay で終了中の SteamVR につなぐと終了を止めてしまう）。つなげなかった（起動途中など）同じ PID は 15 秒おきに試す。メニュー・`--vr` は `VR_Init` が SteamVR を起動するが、`VrOverlay=1` での起動と再接続は SteamVR が動いているときしかつながない（ゲームを遊ばない日に SteamVR を勝手に起動しない） |
 | 隠れた窓 | VR 中は Float の窓がゲームの窓の後ろになりやすい。Chromium は隠れた窓の描画をやめるので、VR を有効にして起動したときは `CalculateNativeWinOcclusion` を無効にする |
 
 キャプチャは窓の合成結果を取る方式、入力は DevTools プロトコルで渡す方式なので、WebView2 を窓ではなく
@@ -251,7 +251,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | `BufferAhead` | 30 | 先読みの上限（秒、0 で無制限、最大 3600） |
 | `MediaBufferMB` | 64 | MSE バッファ 1 本の映像の上限（MB、超えたら再生済みから捨てる。0 で Chromium の既定 150） |
 | `MaxVideoHeight` | 720 | 画質の上限（動画の高さ、0 で無制限） |
-| `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する（4.5 参照） |
+| `VrOverlay` | 0 | 起動時に SteamVR のオーバーレイに表示する。SteamVR が動いていなければ起動を待つ（4.5 参照） |
 | `VrWidth` / `VrDistance` | 80 / 150 | VR に表示する幅と、目の前に置く距離（cm） |
 | `VrAttach` / `VrHandWidth` | 0 / 24 | VR の置き場所（0 空間・1 左手・2 右手）と、手に付けたときの幅（cm） |
 | `StrictTracking` | 1 | トラッキング防止を「厳格」にする。広告・計測用フレームが読み込まれず、ニコニコ動画で専有メモリ 274 → 169 MB、プロセス 14 → 6 個 |
@@ -276,7 +276,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | テスト | 内容 |
 |---|---|
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
-| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）も確認する。結果 JSON とスクリーンショットを出力 |
+| `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）と、SteamVR の起動待ちへの出入りも確認する。結果 JSON とスクリーンショットを出力 |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 | `tests/memory/run.ps1` / 開発版の `bench.cmd` | 再生中のメモリ計測（CI と実機）。結果は [MEASUREMENTS.md](MEASUREMENTS.md) |
 | `run.ps1 -Minutes N` / 開発版の `long.cmd` / `memory-long.yml`（手動） | 再生を続けたときの増え方。10 秒おきに N 分、プロセスの種類ごとの確保量と、動画の再生済み・先読みのバッファ量を `series.csv` に記録する。`local-mse` は同じテスト動画を MSE で流し続けるページ |

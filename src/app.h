@@ -143,6 +143,8 @@ bool VrStart(std::wstring* error);
 void VrStop();
 void VrRecenter();
 bool VrActive();
+bool VrWanted();  // active, or waiting for SteamVR to start
+void VrWait();    // VR on without starting SteamVR: shown once it runs
 bool VrTimer(UINT id);  // true if it was the VR timer
 bool VrCaptureTestStart(std::wstring* error);
 
