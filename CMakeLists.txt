@@ -97,6 +97,7 @@ add_executable(Float WIN32
   src/config.cpp
   src/util.cpp
   src/vr.cpp
+  src/kanji.cpp
   src/update.cpp
   src/Float.rc)
 

@@ -38,6 +38,7 @@ struct Config {
   std::wstring vrPlace;             // where it was put in the room (vr_pose.h text); empty: in front
   bool vrInGame = true;             // with the dashboard closed: the laser comes out when a controller points at it
   bool vrGlance = true;             // on a hand: shown while the wrist is turned up and looked at (like a watch)
+  bool vrJapanese = true;           // romaji from SteamVR's keyboard converted by the system's Japanese IME
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
@@ -163,6 +164,9 @@ void UpdateOpenPage();                    // its release page, in the default br
 std::wstring VrCaptureTestResult();
 // Self-test: as if the headset did not see the window (V-4: its texture is not updated).
 void VrTestAway(bool away);
+// Self-test: the system's Japanese IME asked for kanji (V-3f), then its answer as JSON.
+void VrTestKanjiStart(const std::wstring& reading);
+std::wstring VrTestKanjiResult();
 // Self-test: a laser event (VREvent_Mouse* / ScrollDiscrete, overlay coordinates) as if from SteamVR.
 bool VrTestPointer(UINT type, float x, float y, float scrollY);
 // A text field clicked in the page ("edit:" message from float.js, without the prefix).

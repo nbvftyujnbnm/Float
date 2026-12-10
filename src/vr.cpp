@@ -34,6 +34,8 @@
 #include <string>
 #include <vector>
 
+#include "kana.h"
+#include "kanji.h"
 #include "vr_pose.h"
 
 #if defined(_MSC_VER)
@@ -480,6 +482,17 @@ struct Vr {
   // V-3e: on a hand (VrGlance), shown like a watch: while the wrist is turned up and looked at.
   vrpose::Aim glance;
   bool hidden = false;         // the window is hidden for now (the wrist not looked at)
+  // V-3f: Japanese input. What SteamVR's keyboard gave in romaji, its readings
+  // word by word as the IME converts them, then the candidates on the bar.
+  uint64_t typedFor = kKeyNone;  // the keyboard it came from (kKeyEdit / kKeyNavigate)
+  bool typedSingle = true;     // ... a one-line text field: Enter once picked
+  std::wstring typed;          // as typed
+  std::vector<std::wstring> words;  // the readings (hiragana), word by word
+  std::vector<std::vector<std::wstring>> answers;  // the IME's candidates, for the words asked so far
+  ULONGLONG askedAt = 0;
+  std::vector<std::wstring> cands;  // on the bar until one is picked (the first is in the field)
+  ULONGLONG candsUntil = 0;
+  int candsLook = 0;           // changes with the candidates (the bar's look)
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -549,6 +562,10 @@ void UnloadRuntime() {
   g_vr.viewCone = 0;  // the next headset may differ
   g_vr.glance = vrpose::Aim{};
   g_vr.hidden = false;
+  kanji::Cancel();
+  g_vr.words.clear();
+  g_vr.answers.clear();
+  g_vr.cands.clear();
   g_vr.overlay = nullptr;
   g_vr.system = nullptr;
   if (g_vr.core) g_vr.core->Cleanup();
@@ -779,13 +796,24 @@ const int kBarTools[] = {kToolFront, kToolHand, kToolBack, kToolSearch};
 const int kBarButtons = sizeof(kBarTools) / sizeof(kBarTools[0]);
 enum : int { kBarNone = -2, kBarGrab = -1 };  // else a button 0..kBarButtons-1
 
+const int kMaxCands = 5;
+
+// The bar's buttons: its tools, or the Japanese candidates while they are out.
+int BarSlots() { return g_vr.cands.empty() ? kBarButtons : (int)std::min<size_t>(g_vr.cands.size(), kMaxCands); }
+
 // The part of the bar at x (its picture's pixels).
 int BarPart(float x) {
   if (x < kBarGrabW) return kBarGrab;
-  return std::min(kBarButtons - 1, (int)((x - kBarGrabW) * kBarButtons / (kBarW - kBarGrabW)));
+  int n = BarSlots();
+  return std::min(n - 1, (int)((x - kBarGrabW) * n / (kBarW - kBarGrabW)));
 }
 
+// Out: with the laser (in the game or the dashboard) or Japanese candidates to pick; not with a hidden window.
+bool BarShown() { return !g_vr.hidden && (g_vr.dashOpen || g_vr.laser || !g_vr.cands.empty()); }
+
 void UseTool(int i);
+void PickCandidate(int i);
+void ClearCandidates();
 void DrawBar();
 void SetDashTexture();
 
@@ -795,7 +823,8 @@ void DrawGrab() {
   if (g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
   bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
   bool onHand = g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid;
-  int look = (held ? 1 : 0) | (onHand ? 2 : 0) | (g.cfg.vrAttach << 2) | ((g_vr.barHover + 2) << 4);
+  int look = (held ? 1 : 0) | (onHand ? 2 : 0) | (g.cfg.vrAttach << 2) | ((g_vr.barHover + 2) << 4) |
+             (g_vr.candsLook << 8);
   if (look == g_vr.grabDrawn) return;
   g_vr.grabDrawn = look;
   BITMAPINFO bi{};
@@ -845,13 +874,20 @@ void DrawGrab() {
       DrawTextW(dc, L"スティック：大きさ", -1, &bottom, one);
       SelectObject(dc, big);
     }
-    // The buttons.
-    for (int i = 0; i < kBarButtons; ++i) {
-      RECT r{kBarGrabW + (kBarW - kBarGrabW) * i / kBarButtons + 4, 4,
-             kBarGrabW + (kBarW - kBarGrabW) * (i + 1) / kBarButtons - 4, kBarH - 4};
-      shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : RGB(40, 40, 48));
-      const wchar_t* name = kBarTools[i] == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[kBarTools[i]];
-      DrawTextW(dc, name, -1, &r, one);
+    // The buttons, or the candidates (the first, already in the field, marked); a long one in the small font.
+    int n = BarSlots();
+    for (int i = 0; i < n; ++i) {
+      RECT r{kBarGrabW + (kBarW - kBarGrabW) * i / n + 4, 4, kBarGrabW + (kBarW - kBarGrabW) * (i + 1) / n - 4, kBarH - 4};
+      bool cand = !g_vr.cands.empty();
+      shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : cand && i == 0 ? RGB(44, 72, 120) : RGB(40, 40, 48));
+      std::wstring name = cand ? g_vr.cands[i]
+                               : kBarTools[i] == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[kBarTools[i]];
+      SIZE ext{};
+      GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
+      bool tight = ext.cx > r.right - r.left - 8;
+      if (tight) SelectObject(dc, little);
+      DrawTextW(dc, name.c_str(), (int)name.size(), &r, one | DT_END_ELLIPSIS);
+      if (tight) SelectObject(dc, big);
     }
     GdiFlush();
     std::vector<uint8_t> rgba((size_t)kBarW * kBarH * 4);
@@ -887,7 +923,7 @@ vrpose::Pose GrabUnder(float* width) {
 // Shown while the laser is out; it goes where the window goes (room, hand, held).
 void PlaceGrab() {
   if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
-  if ((!g_vr.dashOpen && !g_vr.laser) || g_vr.hidden) {
+  if (!BarShown()) {
     g_vr.overlay->HideOverlay(g_vr.grab);
     return;
   }
@@ -981,7 +1017,8 @@ void GrabEvents() {
           LetGo();
         } else if (g_vr.barPress >= 0 && BarPart(e.data.mouse.x) == g_vr.barPress) {
           g_vr.pressOn = g_vr.handle;  // the keyboard (search) by the window
-          UseTool(kBarTools[g_vr.barPress]);
+          if (!g_vr.cands.empty()) PickCandidate(g_vr.barPress);
+          else UseTool(kBarTools[g_vr.barPress]);
         }
         g_vr.barPress = kBarNone;
         break;
@@ -1099,7 +1136,7 @@ bool PointedAt(float margin) {
   vrpose::Pose win;
   float w, h;
   if (!WindowNow(poses, &win, &w, &h)) return false;
-  bool handle = g_vr.laser && g_vr.grab != vr::k_ulOverlayHandleInvalid;  // the bar, out with the laser
+  bool handle = BarShown() && g_vr.grab != vr::k_ulOverlayHandleInvalid;  // the bar, while it is out
   float bw = 0;
   vrpose::Pose grab = handle ? vrpose::Mul(win, GrabUnder(&bw)) : win;
   ULONGLONG now = GetTickCount64();
@@ -1307,6 +1344,7 @@ std::string ToUtf8(const std::wstring& w) {
 }
 
 void ShowKeyboard(uint64_t what, const std::wstring& text, bool single) {
+  ClearCandidates();
   g_vr.keyboard = what;
   g_vr.editSingle = single;
   g_vr.keyboardText = text;
@@ -1337,18 +1375,21 @@ std::wstring JsonQuote(const std::wstring& s) {
 
 // What SteamVR's keyboard gave: like the address bar, or typed into the text
 // field (all of its text replaced, then Enter for one line, which sends a form).
-void KeyboardText(uint64_t what, const std::wstring& text) {
+// Text from the keyboard, or a picked candidate: searched / opened (the search
+// button), or in place of the text field's text (Enter after it if asked).
+void PutText(uint64_t what, const std::wstring& text, bool enter) {
   if (what == kKeyNavigate) {
     if (!text.empty()) Navigate(text);
     return;
   }
   if (what != kKeyEdit || !g.wv) return;
   std::wstring insert = L"{\"text\":" + JsonQuote(text) + L"}";
-  bool enter = g_vr.editSingle;
+  // Only into a text field still focused (not onto a link the page moved the focus to).
   g.wv->ExecuteScript(
-      L"(()=>{const e=document.activeElement;if(e&&e.select)e.select();else document.execCommand('selectAll')})()",
-      Callback<ICoreWebView2ExecuteScriptCompletedHandler>([insert, enter](HRESULT, LPCWSTR) -> HRESULT {
-        if (!g.wv) return S_OK;
+      L"(()=>{const e=document.activeElement;if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)))"
+      L"return false;if(e.select)e.select();else document.execCommand('selectAll');return true})()",
+      Callback<ICoreWebView2ExecuteScriptCompletedHandler>([insert, enter](HRESULT, LPCWSTR r) -> HRESULT {
+        if (!g.wv || !r || wcscmp(r, L"true") != 0) return S_OK;
         g.wv->CallDevToolsProtocolMethod(
             L"Input.insertText", insert.c_str(),
             Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([enter](HRESULT, LPCWSTR) -> HRESULT {
@@ -1361,6 +1402,108 @@ void KeyboardText(uint64_t what, const std::wstring& text) {
             }).Get());
         return S_OK;
       }).Get());
+}
+
+// ---- V-3f: Japanese input ----
+// SteamVR's keyboard has no Japanese input: romaji typed on it is made
+// hiragana (kana.h) and converted by the system's Japanese IME (kanji.h), word
+// by word. The best is put in the text field, without Enter; the bar shows it
+// with the other candidates (the hiragana, the katakana, as typed) until one is
+// picked (then Enter, or the search), for 30 s at most.
+
+void ClearCandidates() {
+  kanji::Cancel();
+  g_vr.words.clear();
+  g_vr.answers.clear();
+  if (g_vr.cands.empty()) return;
+  g_vr.cands.clear();
+  ++g_vr.candsLook;
+  g_vr.barHover = g_vr.barPress = kBarNone;
+  DrawGrab();
+  PlaceGrab();
+}
+
+// The IME has answered for every word (or given up): the candidates for the whole text.
+void ShowCandidates() {
+  std::vector<std::wstring> c;
+  auto add = [&](const std::wstring& s) {
+    if (!s.empty() && std::find(c.begin(), c.end(), s) == c.end()) c.push_back(s);
+  };
+  std::wstring hira, best;
+  for (size_t i = 0; i < g_vr.words.size(); ++i) {
+    hira += (i ? L" " : L"") + g_vr.words[i];
+    const auto& a = i < g_vr.answers.size() ? g_vr.answers[i] : std::vector<std::wstring>{};
+    best += (i ? L" " : L"") + (a.empty() ? g_vr.words[i] : a[0]);
+  }
+  if (g_vr.words.size() == 1 && !g_vr.answers.empty())
+    for (const auto& s : g_vr.answers[0]) add(s);
+  else
+    add(best);
+  add(hira);
+  add(kana::ToKatakana(hira));
+  if (c.size() > kMaxCands - 1) c.resize(kMaxCands - 1);
+  add(g_vr.typed);  // always there: it may have been English after all
+  g_vr.words.clear();
+  g_vr.answers.clear();
+  g_vr.cands = c;
+  g_vr.candsUntil = GetTickCount64() + 30000;
+  ++g_vr.candsLook;
+  if (g_vr.typedFor == kKeyEdit) PutText(kKeyEdit, c[0], false);  // to be seen in place, not sent yet
+  g_vr.barHover = g_vr.barPress = kBarNone;
+  DrawGrab();
+  PlaceGrab();
+}
+
+void PickCandidate(int i) {
+  if (i < 0 || i >= (int)g_vr.cands.size()) return;
+  std::wstring s = g_vr.cands[i];
+  uint64_t what = g_vr.typedFor;
+  bool enter = g_vr.typedSingle;
+  ClearCandidates();
+  PutText(what, s, enter);
+}
+
+// Each frame: the next word to the IME once it answered (2 s at most a word),
+// the candidates out when all have; gone after 30 s.
+void JapaneseStep() {
+  ULONGLONG now = GetTickCount64();
+  if (!g_vr.cands.empty() && now > g_vr.candsUntil) ClearCandidates();
+  if (g_vr.words.empty()) return;
+  std::vector<std::wstring> got;
+  if (!kanji::Poll(&got)) {
+    if (now - g_vr.askedAt < 2000) return;
+    kanji::Cancel();
+  }
+  g_vr.answers.push_back(got);
+  while (g_vr.answers.size() < g_vr.words.size()) {
+    if (kanji::Start(g_vr.words[g_vr.answers.size()], 6)) {
+      g_vr.askedAt = now;
+      return;
+    }
+    g_vr.answers.emplace_back();  // could not ask: its hiragana
+  }
+  ShowCandidates();
+}
+
+void KeyboardText(uint64_t what, const std::wstring& text) {
+  ClearCandidates();
+  std::wstring reading;
+  if (g.cfg.vrJapanese && (what == kKeyEdit || what == kKeyNavigate) && kana::Readings(text, &reading) &&
+      kanji::Available()) {
+    g_vr.typedFor = what;
+    g_vr.typedSingle = g_vr.editSingle;
+    g_vr.typed = text;
+    for (size_t a = 0; a <= reading.size();) {  // the words, as Readings joined them
+      size_t b = reading.find(L' ', a);
+      if (b == std::wstring::npos) b = reading.size();
+      if (b > a) g_vr.words.push_back(reading.substr(a, b - a));
+      a = b + 1;
+    }
+    g_vr.askedAt = GetTickCount64();
+    kanji::Start(g_vr.words[0], 6);  // if it cannot, JapaneseStep goes on with the hiragana
+    return;
+  }
+  PutText(what, text, g_vr.editSingle);
 }
 
 void KeyboardDone(const vr::VREvent_t& e) {
@@ -1648,6 +1791,7 @@ bool VrTimer(UINT id) {
   OverlayEvents(g_vr.handle);
   OverlayEvents(g_vr.dash);
   GrabEvents();
+  JapaneseStep();
   GlanceHand();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
@@ -1682,6 +1826,21 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 
 void VrTestAway(bool away) { g_vr.testAway = away; }
+
+// Self-test: the Japanese IME asked for a reading; the answer by VrTestKanjiResult.
+static std::vector<std::wstring> g_testKanji;
+static bool g_testKanjiDone = false;
+void VrTestKanjiStart(const std::wstring& reading) {
+  g_testKanji.clear();
+  g_testKanjiDone = !kanji::Start(reading, 6);
+}
+std::wstring VrTestKanjiResult() {
+  if (!g_testKanjiDone) g_testKanjiDone = kanji::Poll(&g_testKanji);
+  std::wstring list;
+  for (const auto& s : g_testKanji) list += (list.empty() ? L"" : L",") + JsonQuote(s);
+  return L"{\"status\":" + JsonQuote(kanji::Status()) + L",\"answered\":" + (g_testKanjiDone ? L"true" : L"false") +
+         L",\"candidates\":[" + list + L"]}";
+}
 
 bool VrTestPointer(UINT type, float x, float y, float scrollY) {
   if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
@@ -1736,6 +1895,8 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
 void VrTestAway(bool) {}
+void VrTestKanjiStart(const std::wstring&) {}
+std::wstring VrTestKanjiResult() { return L"{\"status\":\"not built with FLOAT_VR\"}"; }
 bool VrTestPointer(UINT, float, float, float) { return false; }
 void VrOnEdit(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }

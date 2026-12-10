@@ -941,7 +941,17 @@ void Step() {
            [](const std::wstring&) { Next(300); });
       return;
     }
-    case 53:
+    case 53:  // V-3f: the system's Japanese IME (informational: CI has no Japanese IME installed)
+      VrTestKanjiStart(L"ねこ");
+      Next(3000);
+      return;
+    case 54: {
+      std::wstring r = VrTestKanjiResult();
+      Record(L"vr_kanji", r.find(L"\"candidates\":[\"") != std::wstring::npos, r, false);
+      Next(100);
+      return;
+    }
+    case 55:
       Finish();
       return;
   }
