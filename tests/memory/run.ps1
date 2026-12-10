@@ -51,6 +51,11 @@ $all = @(
   @{ name = 'default+mse0'; defaults = $true; mediabuf = 0 },  # MediaBufferMB=0: Chromium keeps played MSE data up to 150 MB a buffer
   @{ name = 'default+vr'; defaults = $true; vr = 'on' },  # the VR side in Float: window capture and texture copy (no SteamVR)
   @{ name = 'default+vr-away'; defaults = $true; vr = 'away' },  # ... the window out of the headset's sight (V-4: no copies)
+  # G-5 (on request): Chromium's GPU memory limits, VR on. Without a GPU (CI) the
+  # textures are in the GPU process's own memory, so its commit stands for VRAM.
+  @{ name = 'default+vr+gpumem64'; defaults = $true; vr = 'on'; args = '--force-gpu-mem-available-mb=64' },
+  @{ name = 'default+vr+discard16'; defaults = $true; vr = 'on'; args = '--force-gpu-mem-discardable-limit-mb=16' },
+  @{ name = 'default+vr+lowres'; defaults = $true; vr = 'on'; args = '--enable-low-res-tiling' },
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
