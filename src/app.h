@@ -158,6 +158,14 @@ void HandOff(const std::wstring& url);  // the Discord window: a link for the ma
 void OpenDiscord();                     // the Discord window: started, or brought to the front
 bool BringToFront(HWND w);              // another Float window (restored if minimized)
 
+// gpustats.cpp: GPU use of Float's processes (G-0; pdh.dll loaded only then)
+namespace vrbench { struct GpuUse; }
+bool GpuStatsOpen();
+void GpuStatsClose();
+bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out);  // since the last one
+std::vector<DWORD> FloatProcesses();  // browser.cpp: Float and its browser's processes
+DWORD BrowserGpuProcess();            // browser.cpp: the browser's GPU process, or 0
+
 // vr.cpp: the window as a SteamVR overlay
 bool VrStart(std::wstring* error);
 void VrStop();
@@ -171,6 +179,10 @@ void VrFrame();         // WM_APP_VRFRAME
 // not on the desktop too); otherwise false (Windows shows it).
 bool VrNotify(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body);
 bool VrCaptureTestStart(std::wstring* error);
+// G-0: 40 s of Float shown and hidden in turn, SteamVR's frame timings and the
+// GPU use of Float's processes; a JSON file next to Float.ini and a card in VR.
+bool VrBenchStart(std::wstring* error);
+bool VrBenching();
 
 // update.cpp: once per start, is there a newer release?
 void UpdateCheckStart(DWORD delayMs);

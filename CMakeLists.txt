@@ -99,6 +99,7 @@ add_executable(Float WIN32
   src/vr.cpp
   src/kanji.cpp
   src/update.cpp
+  src/gpustats.cpp
   src/Float.rc)
 
 # SteamVR overlay: Windows.Graphics.Capture + OpenVR, all loaded only when used.

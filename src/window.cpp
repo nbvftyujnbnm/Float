@@ -806,6 +806,7 @@ void ShowMenuAt(POINT pt) {
   add(m, IDM_VR_TOGGLE, VrWanted() && !VrActive() ? L"VR（SteamVR）に表示（SteamVR の起動待ち）" : L"VR（SteamVR）に表示",
       VrWanted());
   if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
+  if (VrActive()) add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
   sep(m);
   add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
   add(m, IDM_SETTINGS, L"設定ファイルを開く");
@@ -907,6 +908,12 @@ void OnCommand(UINT id) {
       return;
     }
     case IDM_VR_RECENTER: VrRecenter(); return;
+    case IDM_VR_BENCH: {
+      std::wstring error;
+      if (!VrBenchStart(&error))
+        MessageBoxW(g.hwnd, (L"計測できません。\n" + error).c_str(), L"Float", MB_OK | MB_ICONWARNING);
+      return;
+    }
     case IDM_BACK: GoBack(); return;
     case IDM_FORWARD: GoForward(); return;
     case IDM_RELOAD: Reload(); return;

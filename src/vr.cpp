@@ -36,6 +36,8 @@
 
 #include "kana.h"
 #include "kanji.h"
+#include "version.h"
+#include "vr_bench.h"
 #include "vr_pose.h"
 
 #if defined(_MSC_VER)
@@ -578,6 +580,19 @@ struct Vr {
   vr::VROverlayHandle_t toast = vr::k_ulOverlayHandleInvalid;
   ComPtr<ICoreWebView2Notification> toastOf;  // told it was closed (or clicked) when it goes
   ULONGLONG toastUntil = 0;                   // 0: none shown
+  bool toastStays = false;                    // not closed when the window is seen (a measurement's result)
+  // G-0: what Float costs the game (VrBenchStart). SteamVR's frame timings, and
+  // the GPU use of Float's processes, with Float shown and hidden in turn.
+  vr::IVRCompositor* compositor = nullptr;  // for the timings (optional)
+  ULONGLONG benchAt = 0;       // when it started; 0: not measuring
+  int benchPhase = -1;         // 0..3: shown, hidden, shown, hidden; -1: before the first
+  bool benchSettled = false;   // the phase's first 2 s are over (counted from here)
+  ULONGLONG benchSampled = 0;    // the last read of the GPU counters
+  ULONGLONG benchFramesRead = 0; // the last read of SteamVR's frame timings
+  uint32_t benchFrom = 0;      // frames up to this one are not counted (before the phase settled)
+  bool benchOff = false;       // hidden for the measurement: no overlay, the page not drawn
+  bool gpuCounters = false;    // Windows' GPU counters are open
+  vrbench::Phase bench[2];     // shown, hidden
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -622,12 +637,15 @@ bool LoadRuntime(std::wstring* error) {
   g_vr.overlay = static_cast<vr::IVROverlay*>(g_vr.core->GetGenericInterface(vr::IVROverlay_Version, &e));
   if (!g_vr.system || !g_vr.overlay) return *error = L"この SteamVR はオーバーレイに対応していません", false;
   g_vr.models = static_cast<vr::IVRRenderModels*>(g_vr.core->GetGenericInterface(vr::IVRRenderModels_Version, &e));
+  g_vr.compositor = static_cast<vr::IVRCompositor*>(g_vr.core->GetGenericInterface(vr::IVRCompositor_Version, &e));
   return true;
 }
 
 void CloseToast(bool open);
+void BenchStop();
 
 void UnloadRuntime() {
+  BenchStop();
   CloseToast(false);
   if (g_vr.overlay && g_vr.toast != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.toast);
   g_vr.toast = vr::k_ulOverlayHandleInvalid;
@@ -649,6 +667,7 @@ void UnloadRuntime() {
   g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.keyboard = kKeyNone;
   g_vr.models = nullptr;
+  g_vr.compositor = nullptr;
   g_vr.aim = vrpose::Aim{};
   g_vr.laser = g_vr.keyboardUp = false;
   g_vr.mouseTick = 0;
@@ -1368,6 +1387,7 @@ std::vector<uint8_t> ToastPixels(const std::wstring& title, const std::wstring& 
 void CloseToast(bool open) {
   if (!g_vr.toastUntil) return;
   g_vr.toastUntil = 0;
+  g_vr.toastStays = false;
   if (g_vr.overlay && g_vr.toast != vr::k_ulOverlayHandleInvalid) g_vr.overlay->HideOverlay(g_vr.toast);
   if (g_vr.toastOf) {
     if (open) g_vr.toastOf->ReportClicked();
@@ -1381,15 +1401,18 @@ void CloseToast(bool open) {
 void ToastStep() {
   if (!g_vr.toastUntil) return;
   if (GetTickCount64() >= g_vr.toastUntil) CloseToast(false);
-  else if (InSight()) CloseToast(GlancingHand());
+  else if (!g_vr.toastStays && InSight()) CloseToast(GlancingHand());
 }
 
-bool ShowToast(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body) {
+// A card under the eyes. A notification (n): not while the window is in sight;
+// Float's own (stays): shown whatever is in sight, for ms.
+bool ShowToast(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body,
+               const std::wstring& hint, bool stays = false, ULONGLONG ms = kToastMs) {
   if (!g_vr.overlay || g_vr.toast == vr::k_ulOverlayHandleInvalid) return false;
   CloseToast(false);  // a newer one in its place
-  if (InSight()) return true;  // the window is in sight: its own unread marks say it
+  if (!stays && InSight()) return true;  // the window is in sight: its own unread marks say it
   int h = 0;
-  std::vector<uint8_t> rgba = ToastPixels(title, body, GlancingHand() ? L"手首を見ると開きます" : L"", &h);
+  std::vector<uint8_t> rgba = ToastPixels(title, body, hint, &h);
   if (rgba.empty()) return false;
   g_vr.overlay->SetOverlayRaw(g_vr.toast, rgba.data(), kToastW, h, 4);
   // Under the eyes, a little low: read without turning, the game still seen.
@@ -1400,8 +1423,177 @@ bool ShowToast(ICoreWebView2Notification* n, const std::wstring& title, const st
     g_vr.toastOf = ComPtr<ICoreWebView2Notification>::Ref(n);
     n->ReportShown();
   }
-  g_vr.toastUntil = GetTickCount64() + kToastMs;
+  g_vr.toastUntil = GetTickCount64() + ms;
+  g_vr.toastStays = stays;
   return true;
+}
+
+// ---- G-0: what Float costs the game (VrBenchStart) ----
+//
+// 3 s to read the card, then 4 phases of 10 s: Float shown as it is, Float
+// hidden (no overlay, the page not drawn), shown, hidden. In each, after 2 s
+// to settle, SteamVR's timing of every frame and, each second, the GPU use of
+// Float's processes. The difference is what Float costs; written to a JSON
+// file next to Float.ini, and summed up on a card.
+
+const ULONGLONG kBenchLeadMs = 3000, kBenchPhaseMs = 10000, kBenchSettleMs = 2000;
+const int kBenchPhases = 4;
+
+void GlanceHand();
+std::string ToUtf8(const std::wstring& w);
+std::wstring JsonQuote(const std::wstring& s);
+
+void BenchHide(bool off) {
+  if (g_vr.benchOff == off) return;
+  g_vr.benchOff = off;
+  if (g.ctrl) g.ctrl->put_IsVisible(off ? FALSE : !IsIconic(g.hwnd));  // hidden: no frames to copy
+  if (off) CloseToast(false);
+  GlanceHand();
+}
+
+// SteamVR's timings since the phase settled (read overlapping; each frame once).
+void BenchFrames(vrbench::Phase* p) {
+  if (!g_vr.compositor) return;
+  static vr::Compositor_FrameTiming t[128];
+  t[0].m_nSize = sizeof(vr::Compositor_FrameTiming);
+  uint32_t n = g_vr.compositor->GetFrameTimings(t, 128);
+  for (uint32_t i = 0; i < n && i < 128; ++i) {
+    if (t[i].m_nFrameIndex <= g_vr.benchFrom) continue;
+    vrbench::Frame f;
+    f.index = t[i].m_nFrameIndex;
+    f.gameGpuMs = t[i].m_flPreSubmitGpuMs;
+    f.compositorGpuMs = t[i].m_flCompositorRenderGpuMs;
+    f.totalGpuMs = t[i].m_flTotalRenderGpuMs;
+    f.dropped = t[i].m_nNumDroppedFrames > 0;
+    f.reprojected = (t[i].m_nReprojectionFlags & (vr::VRCompositor_ReprojectionReason_Cpu |
+                                                  vr::VRCompositor_ReprojectionReason_Gpu)) != 0;
+    p->Add(f);
+  }
+}
+
+void BenchReset() {
+  g_vr.benchAt = 0;
+  g_vr.benchPhase = -1;
+  g_vr.benchSettled = false;
+  if (g_vr.gpuCounters) GpuStatsClose();
+  g_vr.gpuCounters = false;
+}
+
+// VR off or SteamVR gone while measuring: as before, nothing written.
+void BenchStop() {
+  if (!g_vr.benchAt) return;
+  BenchReset();
+  BenchHide(false);
+}
+
+std::wstring SpreadJson(vrbench::Spread s) {
+  wchar_t b[64];
+  std::swprintf(b, 64, L"{\"median\": %.3f, \"p95\": %.3f}", s.median, s.p95);
+  return b;
+}
+
+std::wstring PhaseJson(const vrbench::Phase& p) {
+  vrbench::GpuUse u = p.MeanGpu();
+  wchar_t b[1024];
+  std::swprintf(b, 1024,
+                L"{\"frames\": %u, \"dropped\": %d, \"reprojected\": %d, \"gameGpuMs\": %ls, \"compositorGpuMs\": %ls, "
+                L"\"totalGpuMs\": %ls, \"float\": {\"samples\": %d, \"engine3d\": %.2f, \"copy\": %.2f, "
+                L"\"videoDecode\": %.2f, \"other\": %.2f, \"vramDedicatedMB\": %.1f, \"vramSharedMB\": %.1f}}",
+                (unsigned)p.frames.size(), p.Dropped(), p.Reprojected(), SpreadJson(p.Game()).c_str(),
+                SpreadJson(p.Compositor()).c_str(), SpreadJson(p.Total()).c_str(), u.samples, u.engine3d, u.copy,
+                u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
+  return b;
+}
+
+// The result next to Float.ini: vr-bench[-discord]-YYYYMMDD-HHMMSS.json. Its name, or "".
+std::wstring BenchWrite() {
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  wchar_t stamp[32];
+  wsprintfW(stamp, L"%04u%02u%02u-%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+  std::wstring name = std::wstring(g.discord ? L"vr-bench-discord-" : L"vr-bench-") + stamp + L".json";
+  size_t slash = g.iniPath.find_last_of(L"\\/");
+  std::wstring path = (slash == std::wstring::npos ? std::wstring(L".") : g.iniPath.substr(0, slash)) + L"\\" + name;
+  char model[128] = "";
+  float hz = 0;
+  uint32_t rw = 0, rh = 0;
+  if (g_vr.system) {
+    g_vr.system->GetStringTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_ModelNumber_String, model,
+                                                sizeof model);
+    hz = g_vr.system->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float);
+    g_vr.system->GetRecommendedRenderTargetSize(&rw, &rh);
+  }
+  RECT c = WebViewRect();
+  SIZE tex = g_vr.capture.TextureSize();
+  wchar_t head[1024];
+  std::swprintf(head, 1024,
+                L"{\n  \"float\": \"%hs\",\n  \"window\": \"%ls\",\n  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
+                L"  \"renderTarget\": [%u, %u],\n  \"page\": [%ld, %ld],\n  \"texture\": [%ld, %ld],\n"
+                L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"gpuCounters\": %ls,\n"
+                L"  \"frameTimings\": %ls,\n",
+                FLOAT_VER_LABEL, g.discord ? L"discord" : L"main", JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
+                (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
+                g.cfg.vrGlance ? 1 : 0, g_vr.gpuCounters ? L"true" : L"false", g_vr.compositor ? L"true" : L"false");
+  std::wstring json = std::wstring(head) + L"  \"shown\": " + PhaseJson(g_vr.bench[0]) + L",\n  \"hidden\": " +
+                      PhaseJson(g_vr.bench[1]) + L",\n  \"summary\": " +
+                      JsonQuote(vrbench::Summary(g_vr.bench[0], g_vr.bench[1])) + L"\n}\n";
+  std::string u = ToUtf8(json);
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return L"";
+  DWORD w = 0;
+  BOOL ok = WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr);
+  CloseHandle(f);
+  return ok ? name : L"";
+}
+
+void BenchFinish() {
+  BenchFrames(&g_vr.bench[1]);  // the last phase's last frames
+  std::wstring name = BenchWrite();
+  BenchReset();
+  BenchHide(false);
+  ShowToast(nullptr, L"VR の負荷（Float を出した分）", vrbench::Summary(g_vr.bench[0], g_vr.bench[1]),
+            name.empty() ? L"結果を保存できませんでした" : L"保存：" + name, true, 20000);
+}
+
+// Each tick while measuring.
+void BenchStep() {
+  if (!g_vr.benchAt) return;
+  ULONGLONG now = GetTickCount64(), t = now - g_vr.benchAt;
+  if (t < kBenchLeadMs) return;
+  int k = (int)((t - kBenchLeadMs) / kBenchPhaseMs);
+  if (k >= kBenchPhases) {
+    BenchFinish();
+    return;
+  }
+  bool hidden = k % 2 == 1;
+  if (k != g_vr.benchPhase) {  // the next phase: what is left of the last one, then shown / hidden
+    if (g_vr.benchPhase >= 0) BenchFrames(&g_vr.bench[g_vr.benchPhase % 2]);
+    if (g_vr.benchPhase < 0) CloseToast(false);  // the card that said it starts
+    g_vr.benchPhase = k;
+    g_vr.benchSettled = false;
+    BenchHide(hidden);
+  }
+  if (!g_vr.benchSettled) {
+    if ((t - kBenchLeadMs) % kBenchPhaseMs < kBenchSettleMs) return;
+    g_vr.benchSettled = true;
+    g_vr.benchFrom = 0;
+    vr::Compositor_FrameTiming last{};
+    last.m_nSize = sizeof(last);
+    if (g_vr.compositor && g_vr.compositor->GetFrameTiming(&last, 0)) g_vr.benchFrom = last.m_nFrameIndex;
+    vrbench::GpuUse skip;
+    if (g_vr.gpuCounters) GpuStatsSample(FloatProcesses(), &skip);  // the counters' interval starts here
+    g_vr.benchSampled = g_vr.benchFramesRead = now;
+    return;
+  }
+  // SteamVR keeps the last 128 frames: read twice a second (up to 240 Hz); the counters once a second.
+  if (now - g_vr.benchFramesRead >= 500) {
+    g_vr.benchFramesRead = now;
+    BenchFrames(&g_vr.bench[hidden ? 1 : 0]);
+  }
+  if (now - g_vr.benchSampled < 1000) return;
+  g_vr.benchSampled = now;
+  vrbench::GpuUse u;
+  if (g_vr.gpuCounters && GpuStatsSample(FloatProcesses(), &u)) g_vr.bench[hidden ? 1 : 0].AddGpu(u);
 }
 
 // V-3e: on a hand (VrGlance), the window shows as a watch does: once the wrist
@@ -1427,6 +1619,7 @@ void GlanceHand() {
   } else {
     g_vr.glance = vrpose::Aim{};  // back on a hand: hidden until looked at
   }
+  if (g_vr.benchOff) on = false;  // G-0: hidden for the measurement
   if (on == !g_vr.hidden) return;  // as it is
   g_vr.hidden = !on;
   if (on) g_vr.overlay->ShowOverlay(g_vr.handle);
@@ -1887,9 +2080,9 @@ bool Connect(std::wstring* error) {
   } else {
     g_vr.grab = vr::k_ulOverlayHandleInvalid;
   }
-  // D-2: the Discord window's notifications (optional), over the other overlays.
-  if (g.discord && g_vr.overlay->CreateOverlay(keyOf("toast").c_str(), (std::string(name) + ": notification").c_str(),
-                                               &g_vr.toast) == vr::VROverlayError_None) {
+  // The card under the eyes: Discord's notifications (D-2), and the measurement's result (G-0) in both windows.
+  if (g_vr.overlay->CreateOverlay(keyOf("toast").c_str(), (std::string(name) + ": notification").c_str(), &g_vr.toast) ==
+      vr::VROverlayError_None) {
     g_vr.overlay->SetOverlayWidthInMeters(g_vr.toast, kToastWidthM);
     g_vr.overlay->SetOverlaySortOrder(g_vr.toast, 10);
   } else {
@@ -1948,9 +2141,25 @@ void Watch() {
 bool VrActive() { return g_vr.overlay != nullptr || g_vr.captureOnly; }
 
 bool VrNotify(ICoreWebView2Notification* n, const std::wstring& title, const std::wstring& body) {
-  return ShowToast(n, title, body);
+  return ShowToast(n, title, body, GlancingHand() ? L"手首を見ると開きます" : L"");
 }
 bool VrWanted() { return g_vr.wanted || VrActive(); }
+
+bool VrBenching() { return g_vr.benchAt != 0; }
+
+bool VrBenchStart(std::wstring* error) {
+  if (!g_vr.overlay) return *error = L"VR に表示していません", false;
+  if (g_vr.benchAt) return true;
+  g_vr.bench[0] = vrbench::Phase{};
+  g_vr.bench[1] = vrbench::Phase{};
+  g_vr.gpuCounters = GpuStatsOpen();
+  g_vr.benchAt = GetTickCount64();
+  g_vr.benchPhase = -1;
+  ShowToast(nullptr, L"VR の負荷を計測します（40 秒）",
+            L"そのまま遊んでいてください。Float が 10 秒ごとに消えたり出たりします",
+            g_vr.compositor ? L"" : L"SteamVR のフレーム時間は取れません（GPU の使用量だけ）", true, kBenchLeadMs);
+  return true;
+}
 
 void VrStop() {
   if (g.hwnd) KillTimer(g.hwnd, kVrWatchTimer);
@@ -2049,6 +2258,7 @@ bool VrTimer(UINT id) {
   JapaneseStep();
   GlanceHand();
   ToastStep();
+  BenchStep();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
@@ -2165,6 +2375,11 @@ std::wstring VrCaptureTestResult() {
 bool VrActive() { return false; }
 bool VrWanted() { return false; }
 bool VrNotify(ICoreWebView2Notification*, const std::wstring&, const std::wstring&) { return false; }
+bool VrBenching() { return false; }
+bool VrBenchStart(std::wstring* error) {
+  *error = L"この版は VR に対応していません";
+  return false;
+}
 void VrWait() {}
 bool VrStart(std::wstring* error) {
   if (error) *error = L"この版は VR に対応していません（x64 版を使ってください）";

@@ -25,3 +25,5 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -o kana-test tests/kana/test.cpp && ./kana-test
       - name: The Discord window's pages (src/discord.h)
         run: g++ -std=c++17 -Wall -Wextra -Werror -o discord-test tests/discord/test.cpp && ./discord-test
+      - name: The VR load measurement's numbers (src/vr_bench.h)
+        run: g++ -std=c++17 -Wall -Wextra -Werror -o vrbench-test tests/vrbench/test.cpp && ./vrbench-test

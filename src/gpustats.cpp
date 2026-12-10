@@ -1,0 +1,105 @@
+// G-0: the GPU use of Float's processes (Float.exe and the WebView2 processes
+// of its browser, the GPU process among them), from Windows' performance
+// counters "GPU Engine" and "GPU Process Memory": what Task Manager shows per
+// process. pdh.dll is loaded only while measuring.
+#include "app.h"
+
+#include <pdh.h>
+#include <pdhmsg.h>
+
+#include "vr_bench.h"
+
+namespace {
+
+using OpenQueryFn = PDH_STATUS(WINAPI*)(LPCWSTR, DWORD_PTR, PDH_HQUERY*);
+using AddCounterFn = PDH_STATUS(WINAPI*)(PDH_HQUERY, LPCWSTR, DWORD_PTR, PDH_HCOUNTER*);
+using CollectFn = PDH_STATUS(WINAPI*)(PDH_HQUERY);
+using ArrayFn = PDH_STATUS(WINAPI*)(PDH_HCOUNTER, DWORD, LPDWORD, LPDWORD, PPDH_FMT_COUNTERVALUE_ITEM_W);
+using CloseQueryFn = PDH_STATUS(WINAPI*)(PDH_HQUERY);
+
+struct Pdh {
+  HMODULE dll = nullptr;
+  OpenQueryFn open = nullptr;
+  AddCounterFn add = nullptr;
+  CollectFn collect = nullptr;
+  ArrayFn array = nullptr;
+  CloseQueryFn close = nullptr;
+  PDH_HQUERY query = nullptr;
+  PDH_HCOUNTER engine = nullptr, dedicated = nullptr, shared = nullptr;
+  bool primed = false;  // busy % needs two collections
+} g_pdh;
+
+template <typename F>
+bool Load(F* f, const char* name) {
+  *f = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(g_pdh.dll, name)));
+  return *f != nullptr;
+}
+
+// Each instance of a wildcard counter, formatted.
+template <typename Each>
+void ForEach(PDH_HCOUNTER c, DWORD format, Each each) {
+  if (!c) return;
+  DWORD bytes = 0, count = 0;
+  if (g_pdh.array(c, format, &bytes, &count, nullptr) != (PDH_STATUS)PDH_MORE_DATA || !bytes) return;
+  std::vector<BYTE> buf(bytes);
+  auto* items = reinterpret_cast<PPDH_FMT_COUNTERVALUE_ITEM_W>(buf.data());
+  if (g_pdh.array(c, format, &bytes, &count, items) != ERROR_SUCCESS) return;
+  for (DWORD i = 0; i < count; ++i)
+    if (items[i].FmtValue.CStatus == ERROR_SUCCESS && items[i].szName) each(std::wstring(items[i].szName), items[i].FmtValue);
+}
+
+}  // namespace
+
+bool GpuStatsOpen() {
+  if (g_pdh.query) return true;
+  g_pdh.dll = LoadLibraryExW(L"pdh.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!g_pdh.dll) return false;
+  if (!Load(&g_pdh.open, "PdhOpenQueryW") || !Load(&g_pdh.add, "PdhAddEnglishCounterW") ||
+      !Load(&g_pdh.collect, "PdhCollectQueryData") || !Load(&g_pdh.array, "PdhGetFormattedCounterArrayW") ||
+      !Load(&g_pdh.close, "PdhCloseQuery") || g_pdh.open(nullptr, 0, &g_pdh.query) != ERROR_SUCCESS) {
+    GpuStatsClose();
+    return false;
+  }
+  // Windows 10 1709 and later; on a PC without these counters, nothing is added.
+  g_pdh.add(g_pdh.query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &g_pdh.engine);
+  g_pdh.add(g_pdh.query, L"\\GPU Process Memory(*)\\Dedicated Usage", 0, &g_pdh.dedicated);
+  g_pdh.add(g_pdh.query, L"\\GPU Process Memory(*)\\Shared Usage", 0, &g_pdh.shared);
+  if (!g_pdh.engine && !g_pdh.dedicated) {
+    GpuStatsClose();
+    return false;
+  }
+  g_pdh.collect(g_pdh.query);
+  g_pdh.primed = false;
+  return true;
+}
+
+void GpuStatsClose() {
+  if (g_pdh.query && g_pdh.close) g_pdh.close(g_pdh.query);
+  if (g_pdh.dll) FreeLibrary(g_pdh.dll);
+  g_pdh = Pdh{};
+}
+
+// Since the last sample (the first one after Open only primes: false).
+bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out) {
+  *out = vrbench::GpuUse{};
+  if (!g_pdh.query || g_pdh.collect(g_pdh.query) != ERROR_SUCCESS) return false;
+  if (!g_pdh.primed) {
+    g_pdh.primed = true;
+    return false;
+  }
+  auto ours = [&pids](const std::wstring& instance) {
+    DWORD pid = vrbench::PidOf(instance);
+    return pid && std::find(pids.begin(), pids.end(), pid) != pids.end();
+  };
+  ForEach(g_pdh.engine, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
+    if (ours(name)) vrbench::AddEngine(out, vrbench::EngineOf(name), v.doubleValue);
+  });
+  ForEach(g_pdh.dedicated, PDH_FMT_LARGE, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
+    if (ours(name)) out->dedicatedMB += (double)v.largeValue / (1024 * 1024);
+  });
+  ForEach(g_pdh.shared, PDH_FMT_LARGE, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
+    if (ours(name)) out->sharedMB += (double)v.largeValue / (1024 * 1024);
+  });
+  out->samples = 1;
+  return true;
+}

@@ -184,6 +184,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | 操作バー | OpenVR 2.x にはオーバーレイを別のオーバーレイに相対して置く API が無いので、タブ用に別のテクスチャ（ページ＋その下の操作バー）を作る。ページはキャプチャの最後のコマから GPU 上でコピー（タブを開いている間だけ）、操作バーは GDI で描いて `UpdateSubresource`（大きさが変わったときとレーザーが乗るボタンが変わったときだけ）。文字はユーザーの UI フォント（`lfMessageFont`）。タブのマウス座標はページの実ピクセル＋その下の操作バーの高さで、下端から操作バーの高さまでが操作バー。ボタンはトリガーを離したときに動く。「戻る」「VR終了」はタイマーの外で動かすため窓へのコマンドとして送る |
 | キーボード | SteamVR のキーボード（`ShowKeyboardForOverlay`、モーダル）。確定（`VREvent_KeyboardDone`、オーバーレイとグローバルの両方に届くので 1 回だけ処理）で `GetKeyboardText`。検索ボタンからならアドレスバーと同じ `Navigate`。ページの入力欄からなら、float.js がクリックされた入力欄を `edit:1:<今の文字>`（複数行は `edit:0:`）で知らせ、ホストは**直前 2 秒以内にレーザーでクリックしたときだけ**キーボードを開く（PC のマウスのクリックでは開かない）。確定した文字は、欄を全選択してから DevTools プロトコルの `Input.insertText` で入れ（ページには本物の入力として届く）、1 行の欄では `Input.dispatchKeyEvent` で Enter を押す |
 | 終了・再接続 | SteamVR の終了（`VREvent_Quit`）を受けたら `AcknowledgeQuit_Exiting` を返し、VR 表示を止めて DLL を解放する。Float は動き続ける。VR がオンの間（表示中または待ち）は 3 秒ごとに `vrserver.exe` をプロセス一覧（Toolhelp）で探す：表示中に消えた・別の PID になった（落ちた・再起動した）なら外し、待ち中に見つかればつなぐ。`VREvent_Quit` を出した `vrserver.exe` が消えるまではつながない（アプリ種別 Overlay で終了中の SteamVR につなぐと終了を止めてしまう）。つなげなかった（起動途中など）同じ PID は 15 秒おきに試す。メニュー・`--vr` は `VR_Init` が SteamVR を起動するが、`VrOverlay=1` での起動と再接続は SteamVR が動いているときしかつながない（ゲームを遊ばない日に SteamVR を勝手に起動しない） |
+| 負荷の計測 | 軽さの物差しは、Float を出したことでゲームの GPU 時間と SteamVR の合成の GPU 時間がどれだけ増えるか（VRChat は GPU で詰まりやすい）。メニューの「VR：負荷を計測」で、10 秒ずつ出す／隠すを 2 回繰り返し、同じ遊び方の中で差を取る（外から別の道具で測るより、ワールドや視点の違いの影響が小さい）。隠すときはオーバーレイを `HideOverlay`、WebView2 を `put_IsVisible(FALSE)`（ページの描画が止まり、取り込みのコマも来ない）。フレームの時間は `IVRCompositor::GetFrameTimings`（直近 128 フレーム）を 0.5 秒ごとに読み、フレーム番号で重ならないように数える。Float の GPU 使用率と VRAM は PDH の `GPU Engine(*)\Utilization Percentage` と `GPU Process Memory(*)\Dedicated Usage` / `Shared Usage`（タスク マネージャーと同じ数え方）を、インスタンス名の `pid_<数>` で Float のプロセス（`GetProcessInfos`）に絞って 1 秒ごとに足す。`pdh.dll` は測る間だけ読み込む。数の扱い（中央値・95 パーセンタイル・差の文）は `src/vr_bench.h` にまとめ、`tests/vrbench` が Linux で確かめる |
 | 隠れた窓 | VR 中は Float の窓がゲームの窓の後ろになりやすい。Chromium は隠れた窓の描画をやめるので、x64 版（VR 対応）ではいつも `CalculateNativeWinOcclusion` を無効にする。VR を有効にしたときだけにすると、動画の窓と Discord の窓で引数が食い違ってブラウザーを共有できず（4.6）、起動後にメニューで VR を有効にしても次の起動まで効かない。代わりに VR を使わないときも、完全に隠れた窓の描画は止まらない（既定は最前面なので隠れない。最小化すれば止まる） |
 
 キャプチャは窓の合成結果を取る方式、入力は DevTools プロトコルで渡す方式なので、WebView2 を窓ではなく
@@ -225,7 +226,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | 操作 | 内容 |
 |---|---|
 | Alt + ドラッグ / Alt + ホイール | 窓の移動 / 拡大縮小（±10%） |
-| 右クリック | Float のメニュー（新しい版があればその案内、URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、VR（SteamVR）に表示・目の前に移動、設定ファイル、閉じる） |
+| 右クリック | Float のメニュー（新しい版があればその案内、URL、サイト、移動、フィット、ミュート、全画面、最前面、縦横比、不透明度、位置、サイズ 320/480/640/960、クリックスルー、VR（SteamVR）に表示・目の前に移動・負荷を計測、設定ファイル、閉じる） |
 | Ctrl+L / Alt+D / F6 | URL バー（URL でない入力は `SearchUrl` で検索）。Ctrl+Shift+V はクリップボードの URL を開く |
 | F11 / Ctrl+F | 動画フィット。Esc で解除（URL バー・全画面も Esc で戻る） |
 | Ctrl+T / Ctrl+M / Alt+Enter | 最前面 / ミュート / 全画面 |
@@ -311,6 +312,8 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | `tests/discord/test.cpp` | Discord の窓に残すページ（`discord.h`）：Discord のホスト、リンク・添付ファイル・ヘルプ、似せたホスト名（`discord.com.evil.example`・`evildiscord.com`・`discord.com@evil.example`・バックスラッシュ）。spec ワークフローで実行 |
 | `Float.exe --discord --selftest <dir>` | Discord の窓を Windows 上で：開いたまま、同じデータフォルダーで動画の窓（`--selftest-peer <dir>`、VR オンの設定）を開き、WebView2 を作れたこと（`peer.json`、discord_shared_browser）。プロフィール「Discord」、`prefers-reduced-motion`、メッセージ欄が 1 行扱い、Discord 以外のページ・新しい窓が動画の窓へ送られること、通知が最初から許可され `new Notification` が Float に届くこと（ここまでネット不要で必須。ページは Float が返す `https://discord.com/_float/test`）。VR の通知の絵を `discord-toast` に保存。そのあと discord.com のログイン画面を開き、計測の送信に Float が 204 を返すこと（開けたときだけ必須） |
 | `tests/kana/test.cpp` | 日本語入力のローマ字→ひらがな（`kana.h`）：拗音・促音・「ん」の規則、ローマ字でないもの（英語・URL・大文字）をそのままにすること。spec ワークフロー |
+| `tests/vrbench/test.cpp` | VR の負荷の計測の数（`vr_bench.h`）：中央値と 95 パーセンタイル、重なって読んだフレームを 1 回だけ数えること、PDH のインスタンス名から PID とエンジンの種類を読むこと、差の文。spec ワークフロー |
+| VR の負荷の計測（メニュー「VR：負荷を計測」） | SteamVR と GPU のある実機で：Float を出したときと隠したときのゲーム・合成の GPU 時間と、Float のプロセスの GPU 使用率・VRAM。結果は `vr-bench-*.json`。CI の self-test は Windows のカウンターを読めるかだけを記録する（`gpu_counters`） |
 | `tests/vr/test.cpp` | VR の窓の置き場所の計算（`vr_pose.h`）：つかむ・動かす・ひねる・押す／引く・頭の方へ向け直す・`VrPlace` の読み書き、レーザーの当たりと出し入れ、視野の判定。SteamVR なしで g++ だけで動く（spec ワークフロー） |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 | `tests/memory/run.ps1` / 開発版の `bench.cmd` | 再生中のメモリ計測（CI と実機）。結果は [MEASUREMENTS.md](MEASUREMENTS.md) |

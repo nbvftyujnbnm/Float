@@ -987,6 +987,39 @@ void TrimProcessTree() {
   SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
+// Float and the WebView2 processes of its browser (shared with the other Float
+// window): renderers, the GPU process, utilities.
+std::vector<DWORD> FloatProcesses() {
+  std::vector<DWORD> pids{GetCurrentProcessId()};
+  ComPtr<ICoreWebView2ProcessInfoCollection> list;
+  auto env8 = g.env.As<ICoreWebView2Environment8>();
+  UINT n = 0;
+  if (!env8 || FAILED(env8->GetProcessInfos(list.Put())) || !list || FAILED(list->get_Count(&n))) return pids;
+  for (UINT i = 0; i < n; ++i) {
+    ComPtr<ICoreWebView2ProcessInfo> p;
+    INT32 pid = 0;
+    if (SUCCEEDED(list->GetValueAtIndex(i, p.Put())) && p && SUCCEEDED(p->get_ProcessId(&pid)) && pid > 0)
+      pids.push_back((DWORD)pid);
+  }
+  return pids;
+}
+
+DWORD BrowserGpuProcess() {
+  ComPtr<ICoreWebView2ProcessInfoCollection> list;
+  auto env8 = g.env.As<ICoreWebView2Environment8>();
+  UINT n = 0;
+  if (!env8 || FAILED(env8->GetProcessInfos(list.Put())) || !list || FAILED(list->get_Count(&n))) return 0;
+  for (UINT i = 0; i < n; ++i) {
+    ComPtr<ICoreWebView2ProcessInfo> p;
+    COREWEBVIEW2_PROCESS_KIND kind = COREWEBVIEW2_PROCESS_KIND_BROWSER;
+    INT32 pid = 0;
+    if (SUCCEEDED(list->GetValueAtIndex(i, p.Put())) && p && SUCCEEDED(p->get_Kind(&kind)) &&
+        kind == COREWEBVIEW2_PROCESS_KIND_GPU && SUCCEEDED(p->get_ProcessId(&pid)) && pid > 0)
+      return (DWORD)pid;
+  }
+  return 0;
+}
+
 void UpdateMemoryTarget() {
   auto w19 = g.wv.As<ICoreWebView2_19>();
   if (!w19 || !g.hwnd) return;

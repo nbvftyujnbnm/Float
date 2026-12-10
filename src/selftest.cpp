@@ -15,6 +15,7 @@
 
 #include "discord.h"
 #include "resource.h"
+#include "vr_bench.h"
 
 int g_selftestExit = 1;
 
@@ -1575,7 +1576,10 @@ void Step() {
       Next(9000);
       return;
     }
-    case 6:
+    case 6: {
+      // G-0: Windows' GPU counters, opened here and read at the next step (2 s).
+      vrbench::GpuUse prime;
+      if (GpuStatsOpen()) GpuStatsSample(FloatProcesses(), &prime);
       Eval(L"(()=>{window.__sci=null;fetch('/api/v9/science',{method:'POST',headers:{'Content-Type':'application/json'},"
            L"body:'{\"events\":[]}'}).then(r=>window.__sci=r.status,e=>window.__sci=String(e));"
            L"return {href:location.href,title:document.title,app:!!document.getElementById('app-mount')}})()",
@@ -1588,7 +1592,17 @@ void Step() {
              Next(2000);
            });
       return;
-    case 7:
+    }
+    case 7: {
+      // G-0: the GPU use of Float's processes, as the VR measurement reads it (seen in the log).
+      std::vector<DWORD> pids = FloatProcesses();
+      vrbench::GpuUse u;
+      bool read = GpuStatsSample(pids, &u);
+      GpuStatsClose();
+      wchar_t gpu[256];
+      std::swprintf(gpu, 256, L"%u processes, 3D %.1f%%, copy %.1f%%, video decode %.1f%%, other %.1f%%, VRAM %.1f MB, shared %.1f MB",
+                    (unsigned)pids.size(), u.engine3d, u.copy, u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
+      Record(L"gpu_counters", read && pids.size() > 1, std::wstring(read ? L"" : L"not read: ") + gpu, false);
       // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
       Eval(L"String(window.__sci)", [](const std::wstring& r) {
         Record(L"discord_telemetry_blocked", r == L"\"204\"", L"science POST status " + r, g_loaded);
@@ -1599,6 +1613,7 @@ void Step() {
         Finish();
       });
       return;
+    }
   }
 }
 
