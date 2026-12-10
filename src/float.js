@@ -283,13 +283,17 @@
   // ---- VR: a text field clicked gets SteamVR's keyboard ---------------------
   // Float opens it only for a click that came from SteamVR's laser (vr.cpp).
   const TEXT_INPUT = /^(?:text|search|url|email|tel|number)$/;
+  // The Discord window: its message box (an editable div) sends with Enter, as one line does.
+  const CHAT = /*{{CHAT}}*/false;
   if (TOP) {
     window.addEventListener('click', (e) => {
       const t = document.activeElement;
       if (!e.isTrusted || !t || (t !== e.target && !t.contains(e.target)) || t.readOnly || t.disabled) return;
-      const one = t.tagName === 'INPUT';
-      if (one ? !TEXT_INPUT.test(t.type) : t.tagName !== 'TEXTAREA' && !t.isContentEditable) return;
-      send('edit:' + (one ? 1 : 0) + ':' + String(t.isContentEditable ? t.innerText : t.value).slice(0, 1000));
+      const one = t.tagName === 'INPUT' || (CHAT && t.isContentEditable && t.getAttribute('role') === 'textbox');
+      if (t.tagName === 'INPUT' ? !TEXT_INPUT.test(t.type) : t.tagName !== 'TEXTAREA' && !t.isContentEditable) return;
+      // An editable div's text without its trailing line break and zero-width placeholders.
+      const text = t.isContentEditable ? t.innerText.replace(/\uFEFF/g, '').replace(/\n+$/, '') : t.value;
+      send('edit:' + (one ? 1 : 0) + ':' + String(text).slice(0, 1000));
     }, true);
   }
 

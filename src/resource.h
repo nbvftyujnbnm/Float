@@ -40,6 +40,8 @@
 #define IDM_UPDATE       1041  /* open the newer release's page */
 #define IDM_VR_WAIT      1042  /* VR on, without starting SteamVR */
 #define IDM_HOME_SITES   1043  /* StartPage: the [Sites] list or YouTube's light page */
+#define IDM_DISCORD      1044  /* the Discord window: open it, or bring it to the front */
+#define IDM_HANDOFF      1045  /* the Discord window: the queued links to the main window */
 #define IDM_OPACITY_0    1100  /* +0..7  -> 100%,90%..30% */
 #define IDM_CORNER_0     1120  /* +0..3  -> TL,TR,BL,BR */
 #define IDM_SIZE_0       1130  /* +0..3  -> S,M,L,XL */

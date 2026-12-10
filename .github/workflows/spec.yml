@@ -23,3 +23,5 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -o vr-test tests/vr/test.cpp && ./vr-test
       - name: Japanese input, romaji to kana (src/kana.h)
         run: g++ -std=c++17 -Wall -Wextra -Werror -o kana-test tests/kana/test.cpp && ./kana-test
+      - name: The Discord window's pages (src/discord.h)
+        run: g++ -std=c++17 -Wall -Wextra -Werror -o discord-test tests/discord/test.cpp && ./discord-test

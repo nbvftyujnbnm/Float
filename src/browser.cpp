@@ -5,6 +5,7 @@
 #include <tlhelp32.h>
 
 #include <cwchar>
+#include "discord.h"
 #include "resource.h"
 #include "version.h"
 
@@ -294,6 +295,9 @@ void OnWebMessage(const std::wstring& m) {
     return;
   }
   if (m.compare(0, 5, L"edit:") == 0) {  // a text field clicked: SteamVR's keyboard, if the laser did it
+#ifdef FLOAT_SELFTEST
+    SelfTestOnMessage(m);
+#endif
     VrOnEdit(m.substr(5));
     return;
   }
@@ -360,7 +364,8 @@ void StartWithoutYouTubeWorker() {
 }
 
 void InitialNavigation() {
-  StartWithoutYouTubeWorker();
+  if (g.discord) StartNavigation();  // its own profile: no YouTube there
+  else StartWithoutYouTubeWorker();
 }
 
 void StartNavigation() {
@@ -373,6 +378,9 @@ void StartNavigation() {
 #endif
   if (!g.url.empty() && g.url != L"about:blank") {  // recreated after a crash
     g.wv->Navigate(g.url.c_str());
+  } else if (g.discord) {  // where it was (a channel), else the DMs
+    g.wv->Navigate(g.cfg.restoreLastUrl && discord::IsDiscordPage(g.cfg.lastUrl) ? g.cfg.lastUrl.c_str()
+                                                                                    : discord::kHome);
   } else if (!g.startUrl.empty()) {
     Navigate(g.startUrl);
   } else if (g.cfg.restoreLastUrl && IsWebUrl(g.cfg.lastUrl)) {
@@ -383,7 +391,7 @@ void StartNavigation() {
   if (g.startFit) g.fit = true;  // applied when the page has loaded
   // --vr starts SteamVR; VrOverlay=1 (VR on when Float was last closed) waits for it.
   if (g.startVr || g.cfg.vrOverlay) PostMessageW(g.hwnd, WM_APP_CMD, g.startVr ? IDM_VR_START : IDM_VR_WAIT, 0);
-  if (g.cfg.updateCheck) UpdateCheckStart(5000);  // only here: once per start
+  if (g.cfg.updateCheck && !g.discord) UpdateCheckStart(5000);  // only here: once per start, the main window
 }
 
 void OnControllerCreated(ICoreWebView2Controller* c) {
@@ -421,8 +429,9 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
       p->put_PreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
       // Strict: Edge's own tracker list also keeps most ad/analytics frames
       // (each a renderer process of its own) from loading.
+      // The Discord window (its own profile): balanced, so that nothing its login needs is held back.
       if (auto p3 = p.As<ICoreWebView2Profile3>())
-        p3->put_PreferredTrackingPreventionLevel(g.cfg.strictTracking
+        p3->put_PreferredTrackingPreventionLevel(g.cfg.strictTracking && !g.discord
                                                      ? COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT
                                                      : COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED);
     }
@@ -434,18 +443,29 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
   Replace(js, L"/*{{AHEAD}}*/0", std::to_wstring(g.cfg.bufferAhead));
   Replace(js, L"/*{{MAXH}}*/0", std::to_wstring(g.cfg.maxVideoHeight));
   if (g.cfg.throttleInFit) Replace(js, L"/*{{THROTTLE}}*/false", L"true");
-  if (g.cfg.youtubeClean) Replace(js, L"/*{{YTCLEAN}}*/false", L"true");
+  if (g.cfg.youtubeClean && !g.discord) Replace(js, L"/*{{YTCLEAN}}*/false", L"true");
+  if (g.discord) Replace(js, L"/*{{CHAT}}*/false", L"true");  // the message box: Enter sends
   g.wv->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
   noServiceWorkerScript.clear();  // a new WebView2 (after a crash): add it again
-  BlockYouTubeWorker(true);
+  if (!g.discord) BlockYouTubeWorker(true);
 
   EventRegistrationToken t;
-  // The player page is served from the exe; nothing for its path goes out.
-  // Blocked ad / tracking requests (BlockAds) are answered here too.
-  AddRequestFilter((std::wstring(kPlayerPrefix) + L"*").c_str());
-  if (g.cfg.youtubeHome) AddRequestFilter((std::wstring(kLightPrefix) + L"*").c_str());
-  if (g.cfg.blockAds)
-    for (const wchar_t* p : kBlocked) AddRequestFilter(p);
+  if (g.discord) {
+    // Discord's own usage analytics, metrics and error reports: answered here (BlockAds).
+    if (g.cfg.blockAds)
+      for (const wchar_t* p : discord::kBlocked) AddRequestFilter(p);
+    // Fewer animations: Discord follows the system's "reduce motion" by default.
+    g.wv->CallDevToolsProtocolMethod(L"Emulation.setEmulatedMedia",
+                                     L"{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}",
+                                     nullptr);
+  } else {
+    // The player page is served from the exe; nothing for its path goes out.
+    // Blocked ad / tracking requests (BlockAds) are answered here too.
+    AddRequestFilter((std::wstring(kPlayerPrefix) + L"*").c_str());
+    if (g.cfg.youtubeHome) AddRequestFilter((std::wstring(kLightPrefix) + L"*").c_str());
+    if (g.cfg.blockAds)
+      for (const wchar_t* p : kBlocked) AddRequestFilter(p);
+  }
   g.wv->add_WebResourceRequested(
       Callback<ICoreWebView2WebResourceRequestedEventHandler>(
           [](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* a) -> HRESULT {
@@ -465,6 +485,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             CoStr uri;
             if (FAILED(a->get_Uri(uri.Put()))) return S_OK;
             std::wstring u = uri.Get();
+            if (g.discord) {  // the Discord window stays on Discord: other pages open in the main window
+              if (IsWebUrl(u) && !discord::IsDiscordPage(u)) {
+                a->put_Cancel(TRUE);
+                HandOff(u);
+              }
+              return S_OK;
+            }
             lightHomeNavigation = 0;
             if (g.cfg.youtubeHome && IsLocalPage(u, kLightPrefix, L"home"))
               a->get_NavigationId(&lightHomeNavigation);
@@ -508,6 +535,13 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
             a->get_IsUserInitiated(&user);
             a->put_Handled(TRUE);
             CoStr uri;
+            if (g.discord) {  // a link in a message (after Discord's "leaving Discord?"): the main window
+              if (user && SUCCEEDED(a->get_Uri(uri.Put())) && IsWebUrl(uri.Get())) {
+                if (discord::IsDiscordPage(uri.Get())) g.wv->Navigate(uri.Get());
+                else HandOff(uri.Get());
+              }
+              return S_OK;
+            }
             if (user && SUCCEEDED(a->get_Uri(uri.Put())) && IsWebUrl(uri.Get())) {
               // The player's title or logo: "watch on YouTube" for that video.
               YouTubeRef ref;
@@ -735,6 +769,20 @@ SelfTestSecurityLog& SelfTestSecurity() {
 }
 #endif
 
+// The other Float window (main or Discord) has the browser process for this
+// data folder, started with VR's arguments and this one without (or the other
+// way round): once more with its arguments, to share it.
+static bool g_otherVrArgs = false;
+
+static void EnvironmentFailed(HRESULT hr) {
+  if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) && !g_otherVrArgs) {
+    g_otherVrArgs = true;
+    PostMessageW(g.hwnd, WM_APP_REINIT, 0, 0);
+    return;
+  }
+  PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
+}
+
 void BrowserInit() {
   // Black instead of a white flash while the first page loads.
   SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR", L"FF000000");
@@ -746,25 +794,33 @@ void BrowserInit() {
           [](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
             if (!g.hwnd) return S_OK;
             if (FAILED(hr) || !env) {
-              PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
+              EnvironmentFailed(FAILED(hr) ? hr : E_FAIL);
               return S_OK;
             }
             g.env = ComPtr<ICoreWebView2Environment>::Ref(env);
-            HRESULT h2 = env->CreateCoreWebView2Controller(
-                g.hwnd,
-                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                    [](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
-                      if (FAILED(hr) || !c) {
-                        if (g.hwnd) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
-                        return S_OK;
-                      }
-                      OnControllerCreated(c);
-                      return S_OK;
-                    }).Get());
+            auto done = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
+                  if (FAILED(hr) || !c) {
+                    if (g.hwnd) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)(FAILED(hr) ? hr : E_FAIL), 0);
+                    return S_OK;
+                  }
+                  OnControllerCreated(c);
+                  return S_OK;
+                });
+            // The Discord window: a profile of its own (its login and storage, its
+            // tracking prevention), in the same browser process as the main window.
+            ComPtr<ICoreWebView2ControllerOptions> options;
+            auto env10 = g.env.As<ICoreWebView2Environment10>();
+            HRESULT h2 = E_NOINTERFACE;
+            if (g.discord && env10 && SUCCEEDED(env10->CreateCoreWebView2ControllerOptions(options.Put())) &&
+                options && SUCCEEDED(options->put_ProfileName(L"Discord")))
+              h2 = env10->CreateCoreWebView2ControllerWithOptions(g.hwnd, options.Get(), done.Get());
+            else
+              h2 = env->CreateCoreWebView2Controller(g.hwnd, done.Get());
             if (FAILED(h2)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)h2, 0);
             return S_OK;
           }).Get());
-  if (FAILED(hr)) PostMessageW(g.hwnd, WM_APP_INITFAIL, (WPARAM)hr, 0);
+  if (FAILED(hr)) EnvironmentFailed(hr);
 }
 
 // MediaBufferMB: how much a page's MSE buffers may hold. Chromium keeps
@@ -783,6 +839,7 @@ std::wstring BrowserArguments() {
 #ifdef FLOAT_SELFTEST
   vr = vr || g.testVrCapture;  // --memtest --vr-capture: as with VR on
 #endif
+  if (g_otherVrArgs) vr = !vr;  // the other window's browser process (BrowserInit)
   return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", vr ? kVrArgs : L"", MediaBufferArgs(),
                            g.cfg.browserArgs});
 }
@@ -830,6 +887,10 @@ void SwitchYouTubePage() {
 void NavigateHome() {
   if (!g.wv) return;
   SetFit(false);  // the start page has no video
+  if (g.discord) {
+    g.wv->Navigate(discord::kHome);
+    return;
+  }
   if (!g.cfg.homeUrl.empty()) Navigate(g.cfg.homeUrl);
   else if (g.cfg.youtubeHome && !g.cfg.homeSites) g.wv->Navigate((std::wstring(kLightPrefix) + L"home").c_str());
   else g.wv->NavigateToString(HomeHtml().c_str());  // StartPage=sites, or YouTubeHome=0

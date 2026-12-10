@@ -63,6 +63,7 @@ config_defaults = (ROOT / 'src' / 'app.h').read_text(encoding='utf-8').split('st
 fields = dict(re.findall(r'\b(?:int|bool)\s+(\w+)\s*=\s*(-?\d+|true|false)\s*;', config_defaults))
 code = {}
 for key, default in re.findall(r'ReadInt\(L"(\w+)",\s*([^)]*)\)', config):
+    default = default.split(',')[0].strip()  # ReadInt(key, default, section)
     if default.startswith('c.'):
         default = fields.get(default[2:], '')
     if default in ('true', 'false'):

@@ -1,6 +1,7 @@
 // Float - a tiny always-on-top (PiP) browser for video sites.
 //
-//   Float.exe [--fit] [URL | search words]
+//   Float.exe [--fit] [--vr] [URL | search words]
+//   Float.exe --discord [--vr]     the Discord window (discord.h)
 //
 // One Win32 window hosting the WebView2 runtime that ships with Windows.
 #include "app.h"
@@ -20,6 +21,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.startFit = true;
     } else if (a == L"--vr") {
       g.startVr = true;
+    } else if (a == L"--discord") {
+      g.discord = true;
 #ifdef FLOAT_SELFTEST
     } else if (a == L"--selftest" && i + 1 < argc) {
       g.selftestDir = argv[++i];
@@ -75,6 +78,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
     }
   }
   if (argv) LocalFree(argv);
+  // One Discord window: a second --discord brings the first one to the front.
+  if (g.discord && BringToFront(FindWindowW(kDiscordClass, nullptr))) return 0;
 
   // STA for WebView2; OLE for drag & drop of links and files.
   if (FAILED(OleInitialize(nullptr))) return 1;

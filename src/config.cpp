@@ -7,6 +7,9 @@
 #include "app.h"
 
 static const wchar_t kSec[] = L"Float";
+// The Discord window keeps its own place, look and VR place in [Discord]; the
+// rest (lightness, VR behaviour, BlockAds...) is shared from [Float].
+static const wchar_t* Own() { return g.discord ? L"Discord" : kSec; }
 
 static bool FileExists(const std::wstring& p) {
   DWORD a = GetFileAttributesW(p.c_str());
@@ -23,21 +26,21 @@ static void CreateUnicodeIni(const std::wstring& path) {
   CloseHandle(f);
 }
 
-static int ReadInt(const wchar_t* key, int def) {
-  return (int)GetPrivateProfileIntW(kSec, key, def, g.iniPath.c_str());
+static int ReadInt(const wchar_t* key, int def, const wchar_t* sec = kSec) {
+  return (int)GetPrivateProfileIntW(sec, key, def, g.iniPath.c_str());
 }
-static std::wstring ReadStr(const wchar_t* key, const std::wstring& def) {
+static std::wstring ReadStr(const wchar_t* key, const std::wstring& def, const wchar_t* sec = kSec) {
   std::wstring buf(4096, L'\0');
-  DWORD n = GetPrivateProfileStringW(kSec, key, def.c_str(), &buf[0], (DWORD)buf.size(),
+  DWORD n = GetPrivateProfileStringW(sec, key, def.c_str(), &buf[0], (DWORD)buf.size(),
                                      g.iniPath.c_str());
   buf.resize(n);
   return buf;
 }
-static void WriteInt(const wchar_t* key, int v) {
-  WritePrivateProfileStringW(kSec, key, std::to_wstring(v).c_str(), g.iniPath.c_str());
+static void WriteInt(const wchar_t* key, int v, const wchar_t* sec = kSec) {
+  WritePrivateProfileStringW(sec, key, std::to_wstring(v).c_str(), g.iniPath.c_str());
 }
-static void WriteStr(const wchar_t* key, const std::wstring& v) {
-  WritePrivateProfileStringW(kSec, key, v.c_str(), g.iniPath.c_str());
+static void WriteStr(const wchar_t* key, const std::wstring& v, const wchar_t* sec = kSec) {
+  WritePrivateProfileStringW(sec, key, v.c_str(), g.iniPath.c_str());
 }
 static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -85,19 +88,24 @@ void ConfigInit() {
   if (!FileExists(g.iniPath)) CreateUnicodeIni(g.iniPath);
 
   Config& c = g.cfg;
-  c.x = ReadInt(L"X", 0);
-  c.y = ReadInt(L"Y", 0);
-  c.w = ReadInt(L"Width", 0);
-  c.h = ReadInt(L"Height", 0);
-  c.topmost = ReadInt(L"Topmost", 1) != 0;
-  c.opacity = Clamp(ReadInt(L"Opacity", 100), 20, 100);
-  c.aspectLock = ReadInt(L"AspectLock", 1) != 0;
+  if (g.discord) {  // its own defaults: a tall window, not locked to 16:9, on the left hand in VR
+    c.aspectLock = false;
+    c.vrAttach = 1;
+    c.vrHandWidth = 26;
+  }
+  c.x = ReadInt(L"X", 0, Own());
+  c.y = ReadInt(L"Y", 0, Own());
+  c.w = ReadInt(L"Width", 0, Own());
+  c.h = ReadInt(L"Height", 0, Own());
+  c.topmost = ReadInt(L"Topmost", 1, Own()) != 0;
+  c.opacity = Clamp(ReadInt(L"Opacity", 100, Own()), 20, 100);
+  c.aspectLock = ReadInt(L"AspectLock", c.aspectLock, Own()) != 0;
   c.restoreLastUrl = ReadInt(L"RestoreLastUrl", 1) != 0;
   c.fullscreenToMonitor = ReadInt(L"FullscreenToMonitor", 0) != 0;
   c.devTools = ReadInt(L"DevTools", 0) != 0;
   c.frame = Clamp(ReadInt(L"FrameWidth", 4), 0, 16);
   c.homeUrl = Trim(ReadStr(L"HomeUrl", L""));
-  c.lastUrl = Trim(ReadStr(L"LastUrl", L""));
+  c.lastUrl = Trim(ReadStr(L"LastUrl", L"", Own()));
   c.searchUrl = Trim(ReadStr(L"SearchUrl", c.searchUrl));
   c.memorySaver = ReadInt(L"MemorySaver", c.memorySaver) != 0;
   c.trimInFit = ReadInt(L"TrimInFit", c.trimInFit) != 0;
@@ -113,12 +121,12 @@ void ConfigInit() {
   c.strictTracking = ReadInt(L"StrictTracking", c.strictTracking) != 0;
   c.bufferAhead = Clamp(ReadInt(L"BufferAhead", c.bufferAhead), 0, 3600);
   c.mediaBufferMb = Clamp(ReadInt(L"MediaBufferMB", c.mediaBufferMb), 0, 1024);
-  c.vrOverlay = ReadInt(L"VrOverlay", c.vrOverlay) != 0;
-  c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth), 10, 1000);
-  c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance), 30, 1000);
-  c.vrAttach = Clamp(ReadInt(L"VrAttach", c.vrAttach), 0, 2);
-  c.vrHandWidth = Clamp(ReadInt(L"VrHandWidth", c.vrHandWidth), 5, 100);
-  c.vrPlace = Trim(ReadStr(L"VrPlace", L""));
+  c.vrOverlay = ReadInt(L"VrOverlay", c.vrOverlay, Own()) != 0;
+  c.vrWidth = Clamp(ReadInt(L"VrWidth", c.vrWidth, Own()), 10, 1000);
+  c.vrDistance = Clamp(ReadInt(L"VrDistance", c.vrDistance, Own()), 30, 1000);
+  c.vrAttach = Clamp(ReadInt(L"VrAttach", c.vrAttach, Own()), 0, 2);
+  c.vrHandWidth = Clamp(ReadInt(L"VrHandWidth", c.vrHandWidth, Own()), 5, 100);
+  c.vrPlace = Trim(ReadStr(L"VrPlace", L"", Own()));
   c.vrInGame = ReadInt(L"VrInGame", c.vrInGame) != 0;
   c.vrGlance = ReadInt(L"VrGlance", c.vrGlance) != 0;
   c.vrJapanese = ReadInt(L"VrJapanese", c.vrJapanese) != 0;
@@ -188,22 +196,24 @@ void ConfigSave() {
 #endif
   RECT r = g.fullscreen ? g.restoreRect : g.normalRect;
   Config& c = g.cfg;
+  const wchar_t* own = Own();
   if (r.right > r.left && r.bottom > r.top) {
-    WriteInt(L"X", r.left);
-    WriteInt(L"Y", r.top);
-    WriteInt(L"Width", r.right - r.left);
-    WriteInt(L"Height", r.bottom - r.top);
+    WriteInt(L"X", r.left, own);
+    WriteInt(L"Y", r.top, own);
+    WriteInt(L"Width", r.right - r.left, own);
+    WriteInt(L"Height", r.bottom - r.top, own);
   }
-  WriteInt(L"Topmost", c.topmost);
-  WriteInt(L"Opacity", c.opacity);
-  WriteInt(L"AspectLock", c.aspectLock);
+  WriteInt(L"Topmost", c.topmost, own);
+  WriteInt(L"Opacity", c.opacity, own);
+  WriteInt(L"AspectLock", c.aspectLock, own);
+  if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl, own);
+  WriteInt(L"VrOverlay", c.vrOverlay, own);
+  WriteInt(L"VrWidth", c.vrWidth, own);  // the VR toolbar's smaller / larger
+  WriteInt(L"VrHandWidth", c.vrHandWidth, own);
+  WriteInt(L"VrAttach", c.vrAttach, own);  // ... and its hand button
+  WriteStr(L"VrPlace", c.vrPlace, own);    // ... and where it was moved to
+  if (g.discord) return;  // the rest is the main window's
   WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   WriteStr(L"StartPage", c.homeSites ? L"sites" : L"youtube");  // the menu's "sites as home"
-  if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl);
-  WriteInt(L"VrOverlay", c.vrOverlay);
-  WriteInt(L"VrWidth", c.vrWidth);  // the VR toolbar's smaller / larger
-  WriteInt(L"VrHandWidth", c.vrHandWidth);
-  WriteInt(L"VrAttach", c.vrAttach);  // ... and its hand button
-  WriteStr(L"VrPlace", c.vrPlace);    // ... and where it was moved to
   if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

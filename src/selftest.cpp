@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <functional>
 
+#include "discord.h"
 #include "resource.h"
 
 int g_selftestExit = 1;
@@ -40,6 +41,7 @@ int g_failures = 0;
 std::wstring g_results;
 std::wstring g_aspectMsg;
 std::wstring g_ytMsg;  // the player page asked for the watch page (code)
+std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
 COLORREF g_px100 = 0, g_px50 = 0;
 bool g_shot100 = false;
 
@@ -1416,6 +1418,96 @@ void OnNavigation() {
 
 }  // namespace
 
+// --discord --selftest <dir>: the Discord window (discord.h). First what needs
+// no network (its profile, reduced motion, the message box, a link handed to
+// the main window), then Discord itself: required only once its page loaded.
+namespace dt {
+
+const wchar_t kHandOffUrl[] = L"https://example.com/float-handoff";
+const wchar_t kPopupUrl[] = L"https://example.com/float-popup";
+bool g_loaded = false;  // discord.com loaded (CI may not reach it)
+
+void Start() {
+  int b = FrameWidth();
+  SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(420) + 2 * b, Scale(640) + 2 * b, SWP_SHOWWINDOW);
+  SetForegroundWindow(g.hwnd);
+  SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
+  g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><title>Float Discord self-test</title><body>");
+}
+
+void Step() {
+  switch (g_step) {
+    case 1: {
+      std::wstring profile;
+      if (auto w13 = g.wv.As<ICoreWebView2_13>()) {
+        ComPtr<ICoreWebView2Profile> p;
+        CoStr name;
+        if (SUCCEEDED(w13->get_Profile(p.Put())) && p && SUCCEEDED(p->get_ProfileName(name.Put())) && name.Get())
+          profile = name.Get();
+      }
+      Record(L"discord_profile", profile == L"Discord", L"profile " + profile);
+      // Discord's message box: an editable div (role textbox). Clicked, it is one line (Enter sends).
+      Eval(L"(()=>{const d=document.createElement('div');d.contentEditable='true';d.setAttribute('role','textbox');"
+           L"d.style.cssText='position:fixed;left:10px;top:10px;width:300px;height:60px;background:#333;color:#fff';"
+           L"d.textContent='hi';document.body.appendChild(d);"
+           L"return matchMedia('(prefers-reduced-motion: reduce)').matches})()",
+           [](const std::wstring& r) {
+             Record(L"discord_reduced_motion", r == L"true", L"prefers-reduced-motion: reduce matches: " + r);
+             Click(60, 40);
+             Next(800);
+           });
+      return;
+    }
+    case 2: {
+      Record(L"discord_chat_enter", g_editMsg.compare(0, 9, L"edit:1:hi") == 0, L"message " + g_editMsg);
+      // A link to another site in a new window (as Discord opens one after "leave Discord?"): to the main window.
+      std::wstring js = L"(()=>{const a=document.createElement('a');a.href='" + std::wstring(kPopupUrl) +
+                        L"';a.target='_blank';a.textContent='link';a.style.cssText='position:fixed;left:10px;"
+                        L"top:100px;width:200px;height:40px;display:block;background:#fff';"
+                        L"document.body.appendChild(a);return 1})()";
+      Eval(js.c_str(), [](const std::wstring&) {
+        Click(40, 120);
+        Next(1500);
+      });
+      return;
+    }
+    case 3:
+      Record(L"discord_link_handoff", g.testHandOff == kPopupUrl, L"handed off " + g.testHandOff);
+      g.testHandOff.clear();
+      g.wv->Navigate(kHandOffUrl);  // a page that is not Discord: to the main window, not here
+      Next(1500);
+      return;
+    case 4:
+      Record(L"discord_handoff", g.testHandOff == kHandOffUrl && g.url.find(L"example.com") == std::wstring::npos,
+             L"handed off " + g.testHandOff + L" | here " + g.url);
+      g.wv->Navigate(discord::kHome);  // Discord: its login (CI is not logged in)
+      Next(9000);
+      return;
+    case 5:
+      Eval(L"(()=>{window.__sci=null;fetch('/api/v9/science',{method:'POST',headers:{'Content-Type':'application/json'},"
+           L"body:'{\"events\":[]}'}).then(r=>window.__sci=r.status,e=>window.__sci=String(e));"
+           L"return {href:location.href,title:document.title,app:!!document.getElementById('app-mount')}})()",
+           [](const std::wstring& r) {
+             size_t h = r.find(L"\"href\":\"");
+             std::wstring href = h == std::wstring::npos ? L"" : r.substr(h + 8, r.find(L'"', h + 8) - h - 8);
+             g_loaded = discord::IsDiscordPage(href) && r.find(L"\"app\":true") != std::wstring::npos;
+             ScreenShot(L"discord-login", nullptr);
+             Record(L"discord_page", g_loaded, r, false);
+             Next(2000);
+           });
+      return;
+    case 6:
+      // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
+      Eval(L"String(window.__sci)", [](const std::wstring& r) {
+        Record(L"discord_telemetry_blocked", r == L"\"204\"", L"science POST status " + r, g_loaded);
+        Finish();
+      });
+      return;
+  }
+}
+
+}  // namespace dt
+
 void SelfTestConfig() {
   CreateDirectoryW(g.selftestDir.c_str(), nullptr);
   g.iniPath = g.selftestDir + L"\\Float.ini";
@@ -1456,6 +1548,7 @@ void SelfTestConfig() {
 
 void SelfTestStart() {
   if (g.memtest) return mt::Start();
+  if (g.discord) return dt::Start();
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
@@ -1481,6 +1574,7 @@ void SelfTestOnNavigation() {
 void SelfTestOnMessage(const std::wstring& msg) {
   if (msg.compare(0, 7, L"aspect:") == 0) g_aspectMsg = msg;
   if (msg.compare(0, 8, L"yt:watch") == 0) g_ytMsg = msg;
+  if (msg.compare(0, 5, L"edit:") == 0) g_editMsg = msg;
 }
 
 void SelfTestTimer(UINT id) {
@@ -1491,6 +1585,8 @@ void SelfTestTimer(UINT id) {
   } else if (id == kWatchdogTimer) {
     Record(L"watchdog", false, L"timed out at step " + std::to_wstring(g_step));
     Finish();
+  } else if (g.discord) {
+    dt::Step();
   } else {
     Step();
   }

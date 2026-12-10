@@ -69,6 +69,7 @@ struct App {
   std::wstring startUrl;     // from the command line
   bool startFit = false;     // --fit
   bool startVr = false;      // --vr
+  bool discord = false;      // --discord: the Discord window (discord.h), its own [Discord] settings
 
   ComPtr<ICoreWebView2Environment> env;
   ComPtr<ICoreWebView2Controller> ctrl;
@@ -114,6 +115,7 @@ struct App {
   bool testVrCapture = false;  // --vr-capture: --memtest with the VR capture on (no SteamVR), from playback on
   bool testVrAway = false;     // --vr-away: ... as if out of the headset's sight (no copies)
   std::wstring testArgs;     // --browser-args
+  std::wstring testHandOff;  // the Discord window's last link for the main window (not sent in tests)
 #endif
 };
 extern App g;
@@ -131,6 +133,11 @@ enum : UINT {
   WM_APP_UPDATE,            // lParam = the update check's result (update.cpp)
   WM_APP_VRFRAME,           // a new frame of the window for SteamVR (vr.cpp, posted by FrameArrived)
 };
+// WM_COPYDATA's dwData: a URL for the main window (from the Discord window's links).
+const ULONG_PTR kCopyUrl = 0x466C7455;  // 'FltU'
+// Window classes: the main window (video) and the Discord window, one of each found by them.
+const wchar_t kMainClass[] = L"FloatPiPWindow";
+const wchar_t kDiscordClass[] = L"FloatDiscordWindow";
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
 const UINT kSettleTimer = 9;  // WM_TIMER id: a page finished loading a while ago -> trim helpers
@@ -145,6 +152,9 @@ int  Scale(int dip);          // DIPs -> pixels for the current DPI
 int  FrameWidth();            // current resize border in pixels
 void Layout();
 RECT WebViewRect();  // where WebView2 sits in the client area (inside the resize border)
+void HandOff(const std::wstring& url);  // the Discord window: a link for the main window (started if not running)
+void OpenDiscord();                     // the Discord window: started, or brought to the front
+bool BringToFront(HWND w);              // another Float window (restored if minimized)
 
 // vr.cpp: the window as a SteamVR overlay
 bool VrStart(std::wstring* error);

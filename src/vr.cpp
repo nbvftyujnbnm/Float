@@ -489,6 +489,13 @@ enum Tool { kToolFront, kToolHand, kToolSmaller, kToolLarger, kToolBack, kToolSe
 const wchar_t* const kToolNames[kTools] = {L"目の前へ", nullptr, L"小さく", L"大きく", L"戻る", L"検索", L"VR終了"};
 // The hand button: where it goes next (room -> left hand -> right hand -> room).
 const wchar_t* const kHandNames[3] = {L"左手へ", L"右手へ", L"空間へ"};
+// A button's name: the hand button says where it goes; in the Discord window
+// "search" is Discord's quick switcher (to a channel, a DM or a server).
+const wchar_t* ToolName(int tool) {
+  if (tool == kToolHand) return kHandNames[g.cfg.vrAttach];
+  if (tool == kToolSearch && g.discord) return L"移動";
+  return kToolNames[tool];
+}
 // What SteamVR's keyboard is open for (its user value).
 enum : uint64_t { kKeyNone, kKeyNavigate, kKeyEdit };
 
@@ -958,8 +965,7 @@ void DrawGrab() {
       RECT r{kBarGrabW + (kBarW - kBarGrabW) * i / n + 4, 4, kBarGrabW + (kBarW - kBarGrabW) * (i + 1) / n - 4, kBarH - 4};
       bool cand = !g_vr.cands.empty();
       shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : cand && i == 0 ? RGB(44, 72, 120) : RGB(40, 40, 48));
-      std::wstring name = cand ? g_vr.cands[i]
-                               : kBarTools[i] == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[kBarTools[i]];
+      std::wstring name = cand ? g_vr.cands[i] : ToolName(kBarTools[i]);
       SIZE ext{};
       GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
       bool tight = ext.cx > r.right - r.left - 8;
@@ -1344,7 +1350,7 @@ void DrawBar() {
       RECT r{w * i / kTools, 0, w * (i + 1) / kTools, h};
       RECT f{r.left + 2, 2, r.right - 2, h - 2};
       if (i == g_vr.hover) FillRect(dc, &f, hi);
-      const wchar_t* name = i == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[i];
+      const wchar_t* name = ToolName(i);
       DrawTextW(dc, name, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     GdiFlush();
@@ -1616,7 +1622,17 @@ void UseTool(int i) {
       break;
     }
     case kToolBack: PostMessageW(g.hwnd, WM_APP_CMD, IDM_BACK, 0); break;
-    case kToolSearch: ShowKeyboard(kKeyNavigate, L"", true); break;
+    case kToolSearch:
+      if (g.discord) {  // Ctrl+K: Discord's quick switcher, its box gets what is typed (and Enter)
+        Cdp(L"Input.dispatchKeyEvent",
+            L"{\"type\":\"rawKeyDown\",\"modifiers\":2,\"key\":\"k\",\"code\":\"KeyK\",\"windowsVirtualKeyCode\":75}");
+        Cdp(L"Input.dispatchKeyEvent",
+            L"{\"type\":\"keyUp\",\"modifiers\":2,\"key\":\"k\",\"code\":\"KeyK\",\"windowsVirtualKeyCode\":75}");
+        ShowKeyboard(kKeyEdit, L"", true);
+      } else {
+        ShowKeyboard(kKeyNavigate, L"", true);
+      }
+      break;
     case kToolEnd: PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_TOGGLE, 0); break;  // not from inside the timer
   }
 }
@@ -1717,7 +1733,11 @@ bool Connect(std::wstring* error) {
     UnloadRuntime();
     return false;
   }
-  if (g_vr.overlay->CreateOverlay("float.window", "Float", &g_vr.handle) != vr::VROverlayError_None) {
+  // The Discord window's overlays: keys of their own (both windows can be in VR), its own tab.
+  const char* key = g.discord ? "float.discord" : "float";
+  const char* name = g.discord ? "Float Discord" : "Float";
+  auto keyOf = [key](const char* part) { return std::string(key) + "." + part; };
+  if (g_vr.overlay->CreateOverlay(keyOf("window").c_str(), name, &g_vr.handle) != vr::VROverlayError_None) {
     *error = L"オーバーレイを作れません";
     Disconnect();
     return false;
@@ -1725,7 +1745,8 @@ bool Connect(std::wstring* error) {
   TakeInput(g_vr.handle);
   // The handle that moves it (optional: without it the window stays where it is put).
   g_vr.dashOpen = g_vr.overlay->IsDashboardVisible();
-  if (g_vr.overlay->CreateOverlay("float.grab", "Float: move", &g_vr.grab) == vr::VROverlayError_None) {
+  if (g_vr.overlay->CreateOverlay(keyOf("grab").c_str(), (std::string(name) + ": move").c_str(), &g_vr.grab) ==
+      vr::VROverlayError_None) {
     g_vr.overlay->SetOverlayInputMethod(g_vr.grab, vr::VROverlayInputMethod_Mouse);
     g_vr.overlay->SetOverlayFlag(g_vr.grab, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
     vr::HmdVector2_t scale{{(float)kBarW, (float)kBarH}};
@@ -1738,7 +1759,8 @@ bool Connect(std::wstring* error) {
   Place();
   g_vr.overlay->ShowOverlay(g_vr.handle);
   // The dashboard tab: where the laser always works (optional: Float runs without it).
-  if (g_vr.overlay->CreateDashboardOverlay("float.dashboard", "Float", &g_vr.dash, &g_vr.thumb) ==
+  if (g_vr.overlay->CreateDashboardOverlay(keyOf("dashboard").c_str(), g.discord ? "Discord" : "Float", &g_vr.dash,
+                                          &g_vr.thumb) ==
       vr::VROverlayError_None) {
     TakeInput(g_vr.dash);
     g_vr.overlay->SetOverlayWidthInMeters(g_vr.dash, 2.0f);

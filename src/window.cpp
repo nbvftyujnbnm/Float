@@ -9,11 +9,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "discord.h"
 #include "resource.h"
 
 namespace {
 
-const wchar_t kClass[] = L"FloatPiPWindow";
+const wchar_t* Class() { return g.discord ? kDiscordClass : kMainClass; }
 const int kHotkeyId = 1;
 const int kMinW = 160, kMinH = 90;  // minimum video area (DIPs)
 
@@ -99,6 +100,11 @@ RECT DefaultRect() {
   int b = Scale(g.cfg.frame), m = Scale(24);
   int W = Scale(480) + 2 * b, H = Scale(270) + 2 * b;
   RECT r{wa.right - m - W, wa.bottom - m - H, 0, 0};
+  if (g.discord) {  // text: tall, at the right edge from the top
+    W = Scale(400) + 2 * b;
+    H = std::min(Scale(640) + 2 * b, (int)(wa.bottom - wa.top) - 2 * m);
+    r = RECT{wa.right - m - W, wa.top + m, 0, 0};
+  }
   r.right = r.left + W;
   r.bottom = r.top + H;
   return r;
@@ -436,6 +442,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #else
       break;
 #endif
+    case WM_COPYDATA: {  // a link from the Discord window: opened here
+      auto* cd = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+      if (g.discord || !cd || cd->dwData != kCopyUrl || !cd->lpData || cd->cbData < 2 || cd->cbData > 16384)
+        break;
+      const wchar_t* text = static_cast<const wchar_t*>(cd->lpData);
+      std::wstring url = Trim(std::wstring(text, wcsnlen(text, cd->cbData / sizeof(wchar_t))));
+      if (discord::HostOf(url).empty()) return FALSE;  // http(s) only
+      if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+      Navigate(url);
+      return TRUE;
+    }
     case WM_CLOSE:
       ConfigSave();
       DestroyWindow(hwnd);
@@ -458,6 +475,70 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 RECT WebViewRect() { return ContentRect(); }
+
+// ---- the main window and the Discord window --------------------------------
+
+namespace {
+
+std::vector<std::wstring> g_handOff;  // links for the main window, sent outside WebView2's handlers
+
+// Float.exe again (the other window), with these arguments.
+bool StartFloat(const std::wstring& args) {
+  wchar_t exe[MAX_PATH];
+  DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (!n || n >= MAX_PATH) return false;
+  std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + args;
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+  AllowSetForegroundWindow(pi.dwProcessId);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+}
+
+// To the main window if it is open, else a new one with it.
+void SendToMain(const std::wstring& url) {
+  if (HWND main = FindWindowW(kMainClass, nullptr)) {
+    COPYDATASTRUCT cd{kCopyUrl, (DWORD)((url.size() + 1) * sizeof(wchar_t)), const_cast<wchar_t*>(url.c_str())};
+    DWORD_PTR done = 0;
+    if (SendMessageTimeoutW(main, WM_COPYDATA, (WPARAM)g.hwnd, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &done) && done)
+      return;
+  }
+  std::wstring arg;  // one argument: no quote or backslash can end it
+  for (wchar_t c : url) arg += c == L'"' ? L"%22" : c == L'\\' ? L"%5C" : std::wstring(1, c);
+  StartFloat(L"\"" + arg + L"\"");
+}
+
+}  // namespace
+
+void HandOff(const std::wstring& url) {
+  if (discord::HostOf(url).empty() || url.size() > 8000) return;
+#ifdef FLOAT_SELFTEST
+  if (!g.selftestDir.empty()) {  // recorded, not sent
+    g.testHandOff = url;
+    return;
+  }
+#endif
+  if (g_handOff.size() < 8) g_handOff.push_back(url);
+  PostMessageW(g.hwnd, WM_APP_CMD, IDM_HANDOFF, 0);
+}
+
+bool BringToFront(HWND w) {
+  if (!w) return false;
+  if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+  SetForegroundWindow(w);
+  return true;
+}
+
+void OpenDiscord() {
+  if (g.discord) {  // from the Discord window: the main window
+    if (!BringToFront(FindWindowW(kMainClass, nullptr))) StartFloat(L"");
+  } else if (!BringToFront(FindWindowW(kDiscordClass, nullptr))) {
+    StartFloat(L"--discord");
+  }
+}
 
 // ---------------------------------------------------------------------------
 
@@ -493,7 +574,7 @@ bool WindowCreate(int nCmdShow) {
   wc.hIconSm = (HICON)LoadImageW(g.inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
                                  GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  wc.lpszClassName = kClass;
+  wc.lpszClassName = Class();
   if (!RegisterClassExW(&wc)) return false;
 
   g.dpi = GetDpiForSystem();
@@ -504,7 +585,7 @@ bool WindowCreate(int nCmdShow) {
 
   DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
   DWORD ex = g.cfg.topmost ? WS_EX_TOPMOST : 0;
-  g.hwnd = CreateWindowExW(ex, kClass, L"Float", style, r.left, r.top, r.right - r.left,
+  g.hwnd = CreateWindowExW(ex, Class(), g.discord ? L"Float Discord" : L"Float", style, r.left, r.top, r.right - r.left,
                            r.bottom - r.top, nullptr, nullptr, g.inst, nullptr);
   if (!g.hwnd) return false;
   g.dpi = GetDpiForWindow(g.hwnd);
@@ -662,12 +743,15 @@ void ShowMenuAt(POINT pt) {
   }
   add(m, IDM_OPENURL, L"URL を開く / 検索...\tCtrl+L");
   add(m, IDM_PASTEURL, L"クリップボードの URL を開く\tCtrl+Shift+V");
-  HMENU sites = CreatePopupMenu();
-  for (size_t i = 0; i < g.cfg.sites.size(); ++i)
-    add(sites, IDM_SITE_0 + (UINT)i, g.cfg.sites[i].first.c_str());
-  if (!g.cfg.sites.empty()) sep(sites);
-  add(sites, IDM_HOME_SITES, L"サイト一覧をホームにする", g.cfg.homeSites || !g.cfg.youtubeHome, g.cfg.youtubeHome);
-  AppendMenuW(m, MF_POPUP, (UINT_PTR)sites, L"サイト");
+  if (!g.discord) {
+    HMENU sites = CreatePopupMenu();
+    for (size_t i = 0; i < g.cfg.sites.size(); ++i)
+      add(sites, IDM_SITE_0 + (UINT)i, g.cfg.sites[i].first.c_str());
+    if (!g.cfg.sites.empty()) sep(sites);
+    add(sites, IDM_HOME_SITES, L"サイト一覧をホームにする", g.cfg.homeSites || !g.cfg.youtubeHome, g.cfg.youtubeHome);
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)sites, L"サイト");
+  }
+  add(m, IDM_DISCORD, g.discord ? L"動画の窓を開く" : L"Discord を開く（別の窓）");
   add(m, IDM_HOME, L"ホーム\tAlt+Home");
   add(m, IDM_BACK, L"戻る\tAlt+←", false, canBack);
   add(m, IDM_FORWARD, L"進む\tAlt+→", false, canFwd);
@@ -675,12 +759,12 @@ void ShowMenuAt(POINT pt) {
   if (ParseYouTube(g.url, nullptr))
     add(m, IDM_YT_SWITCH, IsPlayerUrl(g.url) ? L"YouTube の視聴ページで開く" : L"プレイヤーだけで開く（軽量）");
   sep(m);
-  add(m, IDM_FIT, L"動画フィット\tF11", g.fit);
-  add(m, IDM_MUTE, L"ミュート\tCtrl+M", g.muted);
+  if (!g.discord) add(m, IDM_FIT, L"動画フィット\tF11", g.fit);
+  add(m, IDM_MUTE, g.discord ? L"ミュート" : L"ミュート\tCtrl+M", g.muted);
   add(m, IDM_FULLSCREEN, L"全画面\tAlt+Enter", g.fullscreen);
   sep(m);
   add(m, IDM_TOPMOST, L"最前面に固定\tCtrl+T", g.cfg.topmost);
-  add(m, IDM_ASPECT, L"縦横比を固定", g.cfg.aspectLock);
+  if (!g.discord) add(m, IDM_ASPECT, L"縦横比を固定", g.cfg.aspectLock);
   HMENU op = CreatePopupMenu();
   for (int i = 0; i < 8; ++i) {
     int v = 100 - i * 10;
@@ -731,8 +815,8 @@ UINT KeyToCommand(UINT vk, bool repeat) {
       case 'L': return IDM_OPENURL;
       case 'V': return shift ? once(IDM_PASTEURL) : 0;
       case 'T': return shift ? 0 : once(IDM_TOPMOST);
-      case 'F': return shift ? 0 : once(IDM_FIT);
-      case 'M': return shift ? 0 : once(IDM_MUTE);
+      case 'F': return shift || g.discord ? 0 : once(IDM_FIT);   // Discord: its search
+      case 'M': return shift || g.discord ? 0 : once(IDM_MUTE);
       case 'W':
       case 'Q': return once(IDM_EXIT);
       case VK_UP: return IDM_OPACITY_UP;
@@ -754,7 +838,7 @@ UINT KeyToCommand(UINT vk, bool repeat) {
   }
   if (!ctrl && !alt) {
     switch (vk) {
-      case VK_F11: return once(IDM_FIT);
+      case VK_F11: return g.discord ? 0 : once(IDM_FIT);
       case VK_F6: return IDM_OPENURL;
       case VK_F5: return IDM_RELOAD;
       case VK_BROWSER_BACK: return IDM_BACK;
@@ -774,6 +858,13 @@ void OnCommand(UINT id) {
     case IDM_OPENURL: ShowUrlBar(true); return;
     case IDM_PASTEURL: OpenClipboardUrl(); return;
     case IDM_HOME: NavigateHome(); return;
+    case IDM_DISCORD: OpenDiscord(); return;
+    case IDM_HANDOFF: {
+      std::vector<std::wstring> urls;
+      urls.swap(g_handOff);
+      for (const auto& u : urls) SendToMain(u);
+      return;
+    }
     case IDM_HOME_SITES:  // and show the new start page
       g.cfg.homeSites = !g.cfg.homeSites;
       NavigateHome();
