@@ -64,6 +64,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
       g.testTrim = _wtoi(argv[++i]);
     } else if (a == L"--minutes" && i + 1 < argc) {
       g.testMinutes = _wtoi(argv[++i]);
+    } else if (a == L"--vr-capture") {
+      g.testVrCapture = true;
+    } else if (a == L"--vr-away") {
+      g.testVrAway = true;
 #endif
     } else if (!a.empty()) {
       if (!g.startUrl.empty()) g.startUrl += L' ';

@@ -109,6 +109,8 @@ struct App {
   int testMediaBuffer = -1;  // --media-buffer N: optional MediaBufferMB override
   int testTrim = -1;         // --trim 0|1: optional TrimInFit + TrimInBackground + TrimAfterLoad override
   int testMinutes = 0;       // --minutes N: a long --memtest run, one sample every 10 s for N minutes
+  bool testVrCapture = false;  // --vr-capture: --memtest with the VR capture on (no SteamVR), from playback on
+  bool testVrAway = false;     // --vr-away: ... as if out of the headset's sight (no copies)
   std::wstring testArgs;     // --browser-args
 #endif
 };

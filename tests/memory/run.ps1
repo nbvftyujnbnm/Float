@@ -49,6 +49,8 @@ $all = @(
   @{ name = 'default+ythome0'; defaults = $true; ythome = 0 },  # YouTube's own home / results, not Float's light page
   @{ name = 'default+trim0'; defaults = $true; trim = 0 },  # no working-set trims (TrimInFit, TrimInBackground, TrimAfterLoad)
   @{ name = 'default+mse0'; defaults = $true; mediabuf = 0 },  # MediaBufferMB=0: Chromium keeps played MSE data up to 150 MB a buffer
+  @{ name = 'default+vr'; defaults = $true; vr = 'on' },  # the VR side in Float: window capture and texture copy (no SteamVR)
+  @{ name = 'default+vr-away'; defaults = $true; vr = 'away' },  # ... the window out of the headset's sight (V-4: no copies)
   @{ name = 'ref:single-process'; args = '--single-process' }
 )
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
@@ -58,7 +60,7 @@ $videoExtras = @($Configs | Where-Object { $_ -in @('default+mse0', 'default+tri
 $siteConfigs += $videoExtras
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
-$localConfigs = if ($Configs) { $Configs } else { @('base', 'default') }  # local videos: any configuration asked for
+$localConfigs = if ($Configs) { $Configs } else { @('base', 'default', 'default+vr', 'default+vr-away') }  # local videos: any configuration asked for
 $plan = @(@{ name = 'local'; url = (Resolve-Path $Media).Path; configs = $localConfigs })
 # The same video through Media Source Extensions, as streaming sites play it
 # (needs media-v.webm / media-a.webm, made by CI next to media.webm).
@@ -197,6 +199,8 @@ foreach ($s in $plan) {
     if ($Minutes -gt 0) { $line += " --minutes $Minutes" }
     if ($s.page) { $line += ' --page' }
     if ($c.background) { $line += ' --background' }
+    if ($c.vr) { $line += ' --vr-capture' }
+    if ($c.vr -eq 'away') { $line += ' --vr-away' }
     $line += " `"$($s.url)`""
     Write-Host "== $($s.name) / $($c.name): Float.exe $line"
     $p = Start-Process $Exe -ArgumentList $line -PassThru
@@ -227,12 +231,13 @@ foreach ($s in $plan) {
       ws_min = $j.ws_mb.min; ws_last = $j.last.ws_mb; pws_last = $j.last.private_ws_mb; procs = @($j.last.processes).Count; cpu = $j.cpu_percent
       video = if ($s.page) { 'page: nodes={0} imgs={1} videos={2} (src {3}, played {4}) ads={5} (shown {6}) shorts={7} requests={8} heap={9}MB hovered={10} float-items={11} {12}' -f $j.playback.nodes, $j.playback.imgs, $j.playback.videos, $j.playback.videosWithSrc, $j.playback.videosPlayed, $j.playback.ads, $j.playback.adsShown, $j.playback.shorts, $j.playback.requests, $j.playback.heapMB, $j.playback.hovered, $j.playback.floatItems, $j.playback.note } else { '{0}x{1} {5} t={2} dropped={3}/{4} heap={6}MB nodes={7} canvas={8} buf={9}s src={10} progress={11}{12}' -f $j.playback.w, $j.playback.h, $j.playback.t, $j.playback.dropped, $j.playback.frames, $j.playback.mime, $j.playback.heapMB, $j.playback.nodes, $j.playback.canvases, $j.playback.bufferedS, $j.playback.src, $j.playback.progress, $(if ($j.playback.switched) { ' (switched)' } else { '' }) }
       main = if ($j.page_main) { '{0} / {1} / {2} / {3}' -f $j.page_main.task_pct, $j.page_main.script_pct, $j.page_main.layout_pct, $j.page_main.style_pct } else { '' }
-      types = $types; args = $j.args; minutes = $j.minutes; growth = $growth
+      types = $types; args = $j.args; minutes = $j.minutes; growth = $growth; vr = $j.vr_capture
     }
     $rows += $row
     Write-Host ("   playing={0} ws={1} MB private_ws={2} MB commit={3} MB procs={4} cpu={5}%" -f `
         $row.playing, $row.ws, $row.private_ws, $row.commit, $row.procs, $row.cpu)
     Write-Host "   $types"
+    if ($j.vr_capture) { Write-Host "   VR capture: $($j.vr_capture | ConvertTo-Json -Compress)" }
     if ($row.main) { Write-Host "   page main thread % (task / script / layout / style): $($row.main)" }
     if ($Minutes -gt 0 -and $growth) {
       Write-Host "   growth after the first minute: $($growth.text)"
@@ -279,7 +284,10 @@ if ($Minutes -gt 0) {
 $md += ''
 $md += '<details><summary>per-process working set (last sample) and command line</summary>'
 $md += ''
-foreach ($r in $rows) { $md += "- **$($r.scenario) / $($r.config)**: $($r.types)  ``$($r.args)``" }
+foreach ($r in $rows) {
+  $vr = if ($r.vr) { "  VR capture: $($r.vr | ConvertTo-Json -Compress)" } else { '' }
+  $md += "- **$($r.scenario) / $($r.config)**: $($r.types)  ``$($r.args)``$vr"
+}
 $md += '</details>'
 foreach ($pr in $profiles) {
   $md += ''

@@ -780,7 +780,7 @@ std::wstring MediaBufferArgs() {
 
 std::wstring BrowserArguments() {
   return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"",
-                           g.cfg.vrOverlay || g.startVr ? kVrArgs : L"", MediaBufferArgs(),
+                           g.cfg.vrOverlay || g.startVr || g.testVrCapture ? kVrArgs : L"", MediaBufferArgs(),
                            g.cfg.browserArgs});
 }
 

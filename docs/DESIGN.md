@@ -288,6 +288,7 @@ PCVR（特に VRChat）の中で Float を見るための表示先。Float の�
 | `tests/vr/test.cpp` | VR の窓の置き場所の計算（`vr_pose.h`）：つかむ・動かす・ひねる・押す／引く・頭の方へ向け直す・`VrPlace` の読み書き、レーザーの当たりと出し入れ、視野の判定。SteamVR なしで g++ だけで動く（spec ワークフロー） |
 | GitHub Actions | MSVC（x64 / ARM64）ビルド、Windows 実機での self-test、MinGW クロスビルド、Chromium テスト |
 | `tests/memory/run.ps1` / 開発版の `bench.cmd` | 再生中のメモリ計測（CI と実機）。結果は [MEASUREMENTS.md](MEASUREMENTS.md) |
+| `run.ps1` の `default+vr` / `default+vr-away` | VR 表示の Float 側の重さ：再生中に窓の取り込み（D3D11 と Windows.Graphics.Capture、11 ms ごとの確認、コマごとの GPU コピー）を動かしたときと、視野の外の扱い（コピーなし）のとき。SteamVR は CI にないので、SteamVR への送信とその先は含まない（`--vr-capture` / `--vr-away`） |
 | `run.ps1 -Minutes N` / 開発版の `long.cmd` / `memory-long.yml`（手動） | 再生を続けたときの増え方。10 秒おきに N 分、プロセスの種類ごとの確保量と、動画の再生済み・先読みのバッファ量を `series.csv` に記録する。`local-mse` は同じテスト動画を MSE で流し続けるページ |
 
 ## 7. 既知の制約と今後

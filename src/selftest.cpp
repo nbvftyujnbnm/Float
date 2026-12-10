@@ -963,6 +963,7 @@ std::vector<bool> lowAt;           // memory target LOW at each sample
 unsigned fittedSamples = 0, lowMemorySamples = 0;
 
 bool Long() { return g.testMinutes > 0; }
+std::wstring vrError;  // --vr-capture: why the capture did not start
 
 const wchar_t kPlayJs[] =
     L"(()=>{const vs=[...document.querySelectorAll('video')];"
@@ -1278,11 +1279,13 @@ void Finish(const std::wstring& play) {
       Stats(&Snapshot::pws) + L",\n  \"commit_mb\": " + Stats(&Snapshot::commit) +
       L",\n  \"page_main\": " + PageMainJson() +
       L",\n  \"minutes\": " + std::to_wstring(g.testMinutes) +
+      L",\n  \"vr_capture\": " + (!g.testVrCapture ? L"null" : vrError.empty() ? VrCaptureTestResult() : JsonStr(vrError)) +
       L",\n  \"last\": " + (samples.empty() ? L"null"
                                     : SnapshotJson(samples.back(), &samples.front(),
                                                    times.back() - times.front())) +
       L",\n  \"series\": " + SeriesJson() + L"\n}\n";
   WriteUtf8(g.selftestDir + L"\\memtest.json", json);
+  if (g.testVrCapture) VrStop();
   g_selftestExit = playing ? 0 : 3;
   PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
@@ -1311,6 +1314,11 @@ void Step() {
         if (!playing && polls == 14) ClickCenter();
         if (!playing && polls < 45) return Tick(1000);
         SetFit(true);  // as used: only the video is shown
+        if (g.testVrCapture) {  // the VR side's cost in Float: the window capture, without SteamVR
+          std::wstring err;
+          if (!VrCaptureTestStart(&err)) vrError = err.empty() ? L"not built with FLOAT_VR" : err;
+          VrTestAway(g.testVrAway);
+        }
         phase = 5;
         Tick(10000);
       });
