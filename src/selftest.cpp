@@ -425,6 +425,19 @@ void WriteUtf8(const std::wstring& path, const std::wstring& text) {
   }
 }
 
+// A small text file written by another Float (peer.json), or "".
+std::wstring ReadUtf8(const std::wstring& path) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return L"";
+  std::string u(64 * 1024, '\0');
+  DWORD n = 0;
+  if (!ReadFile(f, &u[0], (DWORD)u.size(), &n, nullptr)) n = 0;
+  CloseHandle(f);
+  std::wstring w(n, L'\0');
+  w.resize(MultiByteToWideChar(CP_UTF8, 0, u.data(), (int)n, &w[0], (int)n));
+  return w;
+}
+
 void Finish() {
   KillTimer(g.hwnd, kStepTimer);
   KillTimer(g.hwnd, kWatchdogTimer);
@@ -1459,12 +1472,41 @@ namespace dt {
 const wchar_t kHandOffUrl[] = L"https://example.com/float-handoff";
 const wchar_t kPopupUrl[] = L"https://example.com/float-popup";
 bool g_loaded = false;  // discord.com loaded (CI may not reach it)
+HANDLE g_peer = nullptr;  // the main window started beside this one (--selftest-peer)
+
+// The main window too, on this window's data folder, while this one runs: it
+// must get its WebView2 from the browser process this window started.
+void StartPeer() {
+  wchar_t exe[MAX_PATH];
+  DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (!n || n >= MAX_PATH) return;
+  std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --selftest-peer \"" + g.selftestDir + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return;
+  CloseHandle(pi.hThread);
+  g_peer = pi.hProcess;
+}
+
+std::wstring PeerResult() {
+  if (!g_peer) return L"not started";
+  WaitForSingleObject(g_peer, 10000);  // started ~15 s ago: done by now
+  std::wstring r = ReadUtf8(g.selftestDir + L"\\peer.json");
+  DWORD code = STILL_ACTIVE;
+  GetExitCodeProcess(g_peer, &code);
+  if (code == STILL_ACTIVE) TerminateProcess(g_peer, 9);
+  CloseHandle(g_peer);
+  g_peer = nullptr;
+  return r.empty() ? L"no peer.json (exit " + std::to_wstring(code) + L")" : r;
+}
 
 void Start() {
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(720) + 2 * b, Scale(600) + 2 * b, SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
   SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
+  StartPeer();
   g.wv->Navigate(discord::kTestPage);  // on Discord's origin, served by Float (no network)
 }
 
@@ -1550,6 +1592,10 @@ void Step() {
       // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
       Eval(L"String(window.__sci)", [](const std::wstring& r) {
         Record(L"discord_telemetry_blocked", r == L"\"204\"", L"science POST status " + r, g_loaded);
+        // The main window (VR on) opened beside this one (VR off), on the same browser process.
+        std::wstring peer = PeerResult();
+        Record(L"discord_shared_browser", peer.find(L"\"webview\": \"ok\"") != std::wstring::npos,
+               peer + L" | here " + BrowserArguments());
         Finish();
       });
       return;
@@ -1566,6 +1612,9 @@ void SelfTestConfig() {
   g.cfg = Config();  // defaults, whatever the machine's Float.ini says
   g.cfg.sites = sites;
   g.cfg.restoreLastUrl = false;
+  // The peer: VR on when last closed, the Discord window not (their VR settings
+  // differ, as when the user has only one of them in VR).
+  if (g.selftestPeer) g.cfg.vrOverlay = true;
   if (g.memtest) {
     if (!g.testProductDefaults) {
       g.cfg.memorySaver = g.testSaver;
@@ -1596,8 +1645,40 @@ void SelfTestConfig() {
   }
 }
 
+// --selftest-peer: the main window beside the Discord window's self-test. It
+// started (its WebView2 is there): says so in peer.json, then closes.
+namespace peer {
+
+void Report(const std::wstring& webview) {
+  WriteUtf8(g.selftestDir + L"\\peer.json",
+            L"{\"webview\": " + JsonStr(webview) + L", \"args\": " + JsonStr(BrowserArguments()) + L"}\n");
+}
+
+void Start() {
+  Report(L"ok");
+  g_selftestExit = 0;
+  PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
+}
+
+}  // namespace peer
+
+bool SelfTestInitFailed(HRESULT hr) {
+  if (g.selftestDir.empty() || g.memtest) return false;
+  wchar_t code[16];
+  wsprintfW(code, L"0x%08X", (unsigned)hr);
+  if (g.selftestPeer) {
+    peer::Report(std::wstring(L"failed ") + code);
+    g_selftestExit = 1;
+    return true;
+  }
+  Record(L"webview_init", false, std::wstring(L"WebView2 did not start: ") + code);
+  Finish();
+  return true;
+}
+
 void SelfTestStart() {
   if (g.memtest) return mt::Start();
+  if (g.selftestPeer) return peer::Start();
   if (g.discord) return dt::Start();
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,

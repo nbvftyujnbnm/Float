@@ -92,7 +92,7 @@ Discord 公式のウェブ版（discord.com）を、Float の 2 つ目の窓で�
 |---|---|---|
 | F-D1 | `Float.exe --discord`、またはメニュー「Discord を開く（別の窓）」で Discord の窓を開く（既に開いていれば前に出す。Discord の窓は 1 つだけ）。前回の Discord のページ（チャンネル）、なければ `https://discord.com/channels/@me` を開く。窓の位置・大きさ・最前面・不透明度・縦横比の固定・最後のページ・VR の表示と置き場所・幅は `[Discord]` に、それ以外の設定は `[Float]` を使う。Discord の窓のメニューの「動画の窓を開く」で動画の窓を開く（前に出す） | self（Discord の窓：discord_profile）＋手動 |
 | F-D2 | Discord の窓は Discord（`discord.com`・`ptb.` `canary.discord.com`・`discord.gg`・`discordapp.com`）だけを開く。それ以外のページ（メッセージのリンク・添付ファイルをブラウザーで開く・ヘルプ）は開かずに動画の窓へ送る（`WM_COPYDATA`。動画の窓がなければ新しく開く） | discord（tests/discord）＋self（discord_link_handoff・discord_handoff） |
-| F-D3 | Discord の窓は WebView2 のプロフィール「Discord」を使う（ログインと保存データが動画の窓と別、追跡防止は「バランス」）。ブラウザーのプロセスは動画の窓と共有する（VR の起動引数が違うときは相手の引数に合わせて共有する） | self（discord_profile） |
+| F-D3 | Discord の窓は WebView2 のプロフィール「Discord」を使う（ログインと保存データが動画の窓と別、追跡防止は「バランス」）。ブラウザーのプロセスは動画の窓と共有する（起動引数は 2 つの窓でいつも同じ：5 章）。どちらを先に開いても、片方だけ VR でも、両方開ける。引数が食い違って開けないとき（Float.ini を片方の窓を開いたまま変えた）は、両方を閉じて開き直すよう案内する | self（discord_profile、discord_shared_browser：Discord の窓（VR オフ）を開いたまま、同じデータフォルダーで動画の窓（VR オン）を開く） |
 | F-D4 | `BlockAds=1` なら、Discord の利用状況の計測（`/api/v*/science`）・クライアントの計測値（`/api/v*/metrics`）・エラー報告（`/error-reporting-proxy/`）を Float が空の応答（204）で返す。ページには「動きを減らす」（`prefers-reduced-motion: reduce`）を伝える（Discord は既定でこれに従ってアニメーションを減らす） | self（discord_telemetry_blocked：discord.com を開けたときだけ必須、discord_reduced_motion） |
 | F-D5 | VR では、Discord の窓は別のオーバーレイ（キー `float.discord.*`、ダッシュボードのタブ「Discord」）として出し、既定で左手に付ける（`[Discord] VrAttach=1`、幅 26 cm、手首を見ると出る：F-V8）。メッセージ欄（編集できる `role=textbox`）をレーザーでクリックすると SteamVR のキーボードが開き、確定すると Enter で送る（日本語入力 F-V9 も使える）。操作バーの「検索」は「移動」になり、Discord のクイックスイッチャー（Ctrl+K）にキーボードの文字を入れてチャンネル・DM・サーバーへ移る | self（discord_chat_enter）＋手動（SteamVR の実機） |
 | F-D6 | Discord の窓では、Discord のショートカット Ctrl+F（検索）・Ctrl+M・F11 をページへ渡す（動画フィットとミュートのショートカットにしない）。更新の確認は動画の窓だけがする | 手動 |
@@ -214,7 +214,8 @@ Discord の窓（F-D1）は、`X`・`Y`・`Width`・`Height`・`Topmost`・`Opac
 --disable-features=AudioServiceOutOfProcess,BackForwardCache,SpareRendererForSitePerProcess
 ```
 
-VR 表示（F-V2）を有効にして起動したとき追加（窓が他の窓に隠れても WebView2 が描画をやめないように）：
+x64 版（VR 対応）ではいつも追加（窓が他の窓に隠れても WebView2 が描画をやめないように。VR をあとからメニューで有効にしてもすぐ効き、
+動画の窓と Discord の窓が VR の設定に関係なく同じ引数でブラウザーのプロセスを共有できる）。ARM64 版では付けない：
 
 ```
 --disable-features=CalculateNativeWinOcclusion
@@ -230,13 +231,13 @@ VR 表示（F-V2）を有効にして起動したとき追加（窓が他の窓�
 - 閉じた Shadow DOM の中の動画は検出できない。
 - 広告ブロックは持たない（厳格なトラッキング防止で広告・計測用フレームの多くは読み込まれない）。
 - VR 表示は SteamVR（OpenVR）だけに対応する。Oculus ランタイムや Virtual Desktop（VDXR）だけで動かしているときは表示されない。
-  窓を最小化すると VR 側の更新も止まる（キャプチャは表示中の窓だけを取る）。起動後にメニューで VR を有効にしたときは、
-  5 章の引数は次の起動から効くので、それまでは窓が他の窓に完全に隠れると更新が止まることがある（既定の最前面なら隠れない）。CI には SteamVR がないので、オーバーレイは実機で確認する。
+  窓を最小化すると VR 側の更新も止まる（キャプチャは表示中の窓だけを取る）。CI には SteamVR がないので、オーバーレイは実機で確認する。
+- x64 版は VR を使わないときも、他の窓に完全に隠れた窓の描画を止めない（5 章。既定の最前面なら隠れない。最小化すれば止まる）。
 - CI には GPU がない。YouTube は CI に動画を配信せず、Vimeo は CI を遮断するので、
   これらの再生時の値は実機で測る必要がある。
 - Discord の窓（2.6）は音声通話・画面共有・ファイルのダウンロードに対応しない（読み書きと DM だけ）。
-  動画の窓と同じブラウザーのプロセスを使うので、5 章の引数（VR 用の引数を除く）は 2 つの窓で同じにする。
-  VR 用の引数が違う窓が先に動いているときは、後の窓が相手の引数に合わせて開き直す。
+  動画の窓と同じブラウザーのプロセスを使うので、5 章の引数は 2 つの窓で同じでなければならない（VR の設定には左右されない）。
+  片方の窓を開いたまま `MemorySaver`・`MediaBufferMB`・`BrowserArgs` を変えると、もう片方は開けない（そう案内する）ので、両方を閉じてから開き直す。
   CI には Discord のアカウントがないので、ログイン後の画面（チャンネル・DM・通知）は実機で確認する。
 
 ## 7. プルリクエストの検証

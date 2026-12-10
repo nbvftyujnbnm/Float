@@ -394,6 +394,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_APP_INITFAIL: {
       HRESULT hr = (HRESULT)wp;
+#ifdef FLOAT_SELFTEST
+      if (SelfTestInitFailed(hr)) {
+        DestroyWindow(hwnd);
+        return 0;
+      }
+#endif
       if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
         if (MessageBoxW(hwnd,
                         L"Microsoft Edge WebView2 ランタイムが見つかりません。\n"
@@ -407,6 +413,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)) {
         MessageBoxW(hwnd, L"WebView2Loader.dll が Float.exe と同じフォルダーにありません。",
                     L"Float", MB_OK | MB_ICONERROR);
+      } else if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
+        // The other Float window (video / Discord) runs the shared browser with other
+        // arguments: Float.ini's MemorySaver, MediaBufferMB or BrowserArgs changed since it opened.
+        MessageBoxW(hwnd,
+                    L"もう一方の Float の窓（動画／Discord）と WebView2 の設定が違うため開けません。\n"
+                    L"Float.ini の MemorySaver・MediaBufferMB・BrowserArgs を変えたときは、\n"
+                    L"両方の窓を閉じてから開き直してください。",
+                    L"Float", MB_OK | MB_ICONWARNING);
       } else {
         wchar_t text[160];
         wsprintfW(text, L"WebView2 を初期化できませんでした。\nエラー: 0x%08X", (unsigned)hr);

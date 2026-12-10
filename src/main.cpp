@@ -26,6 +26,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int nCmdShow) {
 #ifdef FLOAT_SELFTEST
     } else if (a == L"--selftest" && i + 1 < argc) {
       g.selftestDir = argv[++i];
+    } else if (a == L"--selftest-peer" && i + 1 < argc) {
+      g.selftestDir = argv[++i];
+      g.selftestPeer = true;
     } else if (a == L"--memtest" && i + 1 < argc) {  // --memtest <dir> URL
       g.selftestDir = argv[++i];
       g.memtest = true;

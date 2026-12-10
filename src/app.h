@@ -94,6 +94,7 @@ struct App {
 
 #ifdef FLOAT_SELFTEST
   std::wstring selftestDir;
+  bool selftestPeer = false;  // --selftest-peer <dir>: the main window beside the Discord window's self-test
   bool memtest = false;      // --memtest: playback memory benchmark instead of the self-test
   bool testProductDefaults = false;  // --product-defaults: use fresh profile defaults
   bool testSaver = false;    // --saver: keep MemorySaver on in --memtest runs
@@ -274,5 +275,6 @@ SelfTestSecurityLog& SelfTestSecurity();
 std::string SelfTestSecurityPage();  // https://float.example/selftest
 void SelfTestOnMessage(const std::wstring& msg);
 void SelfTestTimer(UINT id);
+bool SelfTestInitFailed(HRESULT hr);  // WebView2 did not start: in the results, no message box
 extern int g_selftestExit;
 #endif
