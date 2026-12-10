@@ -42,6 +42,7 @@ struct Config {
   bool vrJapanese = true;           // romaji from SteamVR's keyboard converted by the system's Japanese IME
   bool vrYieldGpu = true;           // FloatVR in VR: Chromium's GPU work below the game's (G-3)
   int vrMaxFps = 30;                // FloatVR: at most this many new pictures a second to SteamVR (0 = every frame; G-4)
+  int vrPixelDensity = 100;         // FloatVR: the page's pixels in VR, % of the headset's density (0 = the window's; G-2)
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
   bool throttleInFit = true;        // hidden page's animation frames at 1/s while fitted
@@ -171,6 +172,11 @@ bool WindowCreate(int nCmdShow);
 // screens while it is (unless the tray's "on the desktop too"), back when not.
 void WindowVrChanged();
 bool WindowParked();  // FloatVR: the desktop window is off the screens
+// G-2, FloatVR off the screens: the page drawn at this share (0.1..1) of its
+// pixels on the desktop, its CSS size the same. 1 on the desktop.
+void WindowSetPicture(double k);
+double WindowPicture();       // the share now
+int WindowDeskPageWidth();    // the page's width on the desktop (physical pixels)
 bool WindowTrayIcon();  // FloatVR: its tray icon is there
 HMENU BuildMenu();    // the menu (the window's right click, the tray icon)
 int  Scale(int dip);          // DIPs -> pixels for the current DPI
@@ -189,8 +195,9 @@ bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out);  // s
 // G-3: the GPU scheduler's priority class of a process (D3DKMT_SCHEDULINGPRIORITYCLASS:
 // 1 below normal, 2 normal); GpuPriority -1 if unknown.
 const int kGpuBelowNormal = 1, kGpuNormal = 2;
-bool GpuSetPriority(DWORD pid, int priorityClass);
-int GpuPriority(DWORD pid);
+// *error, if they fail: OpenProcess's error (above 0) or D3DKMT's NTSTATUS (below 0).
+bool GpuSetPriority(DWORD pid, int priorityClass, long* error = nullptr);
+int GpuPriority(DWORD pid, long* error = nullptr);
 std::vector<DWORD> FloatProcesses();  // browser.cpp: Float and its browser's processes
 DWORD BrowserGpuProcess();            // browser.cpp: the browser's GPU process, or 0
 

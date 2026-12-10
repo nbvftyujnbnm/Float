@@ -150,6 +150,24 @@ inline float ViewCone(float l, float r, float t, float b, float eyeTurn, float m
   return std::fmin(120.0f, std::atan(std::sqrt(x * x + y * y)) * 180 / 3.14159265f + std::fabs(eyeTurn) + margin);
 }
 
+// G-2: the share of the page's pixels (on the desktop: pageW wide) that VR can
+// show. A window w metres wide d metres from the eyes spans w / d of the eye's
+// tangents (GetProjectionRaw's r - l), which the game draws in rw pixels
+// (SteamVR's recommended size, its supersampling in it): that many pixels,
+// times density (1: as many as the game's own). In eighths, rounded up (never
+// fewer pixels than that), from lo to 1. Smaller than now only once it is well
+// below (an eighth and a quarter), so that a head moving a little does not
+// draw the page again and again. now when the headset tells nothing.
+inline double PictureScale(double w, double d, double rw, double l, double r, double density, double pageW,
+                           double now, double lo) {
+  if (!(w > 0 && rw > 0 && r - l > 0.1 && r - l < 100 && density > 0 && pageW > 0)) return now;
+  lo = std::fmin(1.0, std::fmax(0.125, lo));
+  double need = w / std::fmax(d, 0.2) * rw / (r - l) * density / pageW;
+  double k = std::fmin(1.0, std::fmax(lo, std::ceil(need * 8 - 1e-6) / 8));
+  if (k < now && need > now - 1.25 / 8) return now;
+  return k;
+}
+
 // V-3c: whether SteamVR's laser is out for Float while the dashboard is closed
 // (the game gets no controller input while it is). On once a controller has
 // pointed at the window for dwell ms (not as a hand sweeps past), kept while it

@@ -128,6 +128,8 @@ x64 の zip には `FloatVR.exe` も入っています。VR で動画や Discord
   または メニュー）・VR の操作バー・負荷の計測は同じです。VR の操作バーの「終了」で FloatVR を閉じます。
 - ゲームの邪魔をしないように、VR に出ている間はブラウザーの GPU の優先度を下げ（`VrYieldGpu=1`）、
   SteamVR に送る絵を 1 秒 30 枚までにしています（`VrMaxFps=30`。動画をなめらかにしたいときは 60、0 で上限なし）。
+  ページは VR で見える細かさだけで描きます（遠くの窓ほど少ない画素で。レイアウトは PC の画面と同じ）。
+  文字をもっとくっきりさせたいときは `VrPixelDensity=150` など（既定 100、0 で窓の大きさのまま）。
 - 設定とログインは `Float.exe` と別です（`%LOCALAPPDATA%\FloatVR\FloatVR.ini`）。YouTube や Discord には FloatVR でもう一度ログインしてください。
   `Float.exe` と同時に動かせます。
 

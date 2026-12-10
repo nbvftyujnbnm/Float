@@ -4,6 +4,7 @@
 
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -38,6 +39,11 @@ bool g_onDesk = false;    // the tray's "on the desktop too" while in VR
 bool g_closing = false;   // VR stopped by the window's end: left where it is
 POINT g_deskAt{};         // where it was on the desktop
 bool g_tray = false;      // the tray icon is there
+// G-2: off the screens, the page is drawn at this share of its pixels on the
+// desktop (what VR can show), its layout as on the desktop.
+double g_picture = 1.0;      // now (1 on the desktop)
+double g_wantPicture = 1.0;  // asked by VR
+SIZE g_deskPage{};           // the page's size on the desktop (physical pixels) while at a share
 UINT g_taskbarCreated = 0;  // Explorer restarted: the tray icon again
 const UINT kTrayId = 1;
 
@@ -107,7 +113,10 @@ void ApplyContentSize(int cw, int ch) {
   cw = std::max(cw, Scale(kMinW));
   ch = std::max(ch, Scale(kMinH) / 2);
   int W = cw + extraW, H = ch + extraH;
-  if (g_parked) {  // FloatVR off the screens: only its size (what VR shows)
+  if (g_parked) {  // FloatVR off the screens: only its size (what VR shows), at its share of the pixels (G-2)
+    g_deskPage = SIZE{cw, ch};
+    W = (int)std::lround(cw * g_picture) + extraW;
+    H = (int)std::lround(ch * g_picture) + extraH;
     SetWindowPos(g.hwnd, nullptr, 0, 0, W, H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     return;
   }
@@ -146,11 +155,45 @@ POINT ParkAt() {
                GetSystemMetrics(SM_YVIRTUALSCREEN)};
 }
 
-// Out of the taskbar and Alt+Tab, or back: changed while hidden, so that the taskbar sees it.
+// Out of the taskbar and Alt+Tab, or back. The window stays shown (hidden,
+// even for a moment, Windows.Graphics.Capture sends no more frames of it): the
+// style keeps it out of Alt+Tab, and the taskbar is told about its button.
 void SetToolWindow(bool on) {
   LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
   LONG_PTR nex = on ? (ex | WS_EX_TOOLWINDOW) : (ex & ~(LONG_PTR)WS_EX_TOOLWINDOW);
   if (nex != ex) SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, nex);
+  ComPtr<ITaskbarList> bar;
+  if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList),
+                                 reinterpret_cast<void**>(bar.Put()))) &&
+      SUCCEEDED(bar->HrInit()))
+    on ? bar->DeleteTab(g.hwnd) : bar->AddTab(g.hwnd);
+}
+
+// The page's size as on the desktop (physical pixels): kept while drawn at a
+// share (not worked back from it: no pixel lost in the rounding).
+SIZE DeskPage() {
+  if (g_picture != 1.0) return g_deskPage;
+  RECT c = ContentRect();
+  return SIZE{c.right - c.left, c.bottom - c.top};
+}
+
+// G-2: the page drawn at the share of its pixels VR asks for while off the
+// screens, at all of them on the desktop. Its CSS size stays: the window's
+// pixels and WebView2's pixels per CSS pixel change together (the page sees
+// devicePixelRatio change, not its width: video players pick a smaller video).
+void ApplyPicture() {
+  double k = g_parked ? g_wantPicture : 1.0;
+  if (k == g_picture || !g.hwnd) return;
+  SIZE page = DeskPage();
+  g_deskPage = page;
+  g_picture = k;  // before the move: WM_WINDOWPOSCHANGED keeps the desktop's size
+  if (auto c3 = g.ctrl.As<ICoreWebView2Controller3>()) {
+    c3->put_ShouldDetectMonitorScaleChanges(k == 1.0);
+    c3->put_RasterizationScale(g.dpi / 96.0 * k);
+  }
+  int b = FrameWidth();
+  SetWindowPos(g.hwnd, nullptr, 0, 0, (int)std::lround(page.cx * k) + 2 * b,
+               (int)std::lround(page.cy * k) + 2 * b + UrlBarHeight(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // Off the screens (the page drawn as before, for the capture), or back where it was.
@@ -161,17 +204,17 @@ void Park(bool off, bool activate) {
     RECT r;
     GetWindowRect(g.hwnd, &r);
     g_deskAt = POINT{r.left, r.top};
-    ShowWindow(g.hwnd, SW_HIDE);
-    SetToolWindow(true);
     g_parked = true;
     POINT p = ParkAt();
     SetWindowPos(g.hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
+    SetToolWindow(true);
+    ApplyPicture();
+    if (!IsWindowVisible(g.hwnd)) ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
     return;
   }
-  ShowWindow(g.hwnd, SW_HIDE);
   SetToolWindow(false);
   g_parked = false;
+  ApplyPicture();  // all of its pixels again
   RECT r;
   GetWindowRect(g.hwnd, &r);
   int W = r.right - r.left, H = r.bottom - r.top;
@@ -181,7 +224,8 @@ void Park(bool off, bool activate) {
   int x = std::max<int>(wa.left, std::min<int>(g_deskAt.x, wa.right - W));
   int y = std::max<int>(wa.top, std::min<int>(g_deskAt.y, wa.bottom - H));
   SetWindowPos(g.hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-  ShowWindow(g.hwnd, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+  if (!IsWindowVisible(g.hwnd)) ShowWindow(g.hwnd, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+  if (activate) SetForegroundWindow(g.hwnd);
 }
 
 void UpdatePark(bool activate = false) {
@@ -402,8 +446,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO: {
       auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
       int b = FrameWidth();
-      mm->ptMinTrackSize.x = Scale(kMinW) + 2 * b;
-      mm->ptMinTrackSize.y = Scale(kMinH) / 2 + 2 * b + UrlBarHeight();
+      mm->ptMinTrackSize.x = (int)(Scale(kMinW) * g_picture) + 2 * b;  // G-2: smaller off the screens
+      mm->ptMinTrackSize.y = (int)(Scale(kMinH) / 2 * g_picture) + 2 * b + UrlBarHeight();
       return 0;
     }
     case WM_SIZING:
@@ -422,8 +466,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_WINDOWPOSCHANGED:
       if (!IsIconic(hwnd) && !g.fullscreen) {
         GetWindowRect(hwnd, &g.normalRect);
-        if (g_parked)  // saved where it was on the desktop, at its size now
-          OffsetRect(&g.normalRect, g_deskAt.x - g.normalRect.left, g_deskAt.y - g.normalRect.top);
+        if (g_parked) {  // saved where it was on the desktop, at its size now (on the desktop: G-2)
+          RECT& n = g.normalRect;
+          SIZE page = DeskPage();
+          int b = FrameWidth();
+          n = RECT{g_deskAt.x, g_deskAt.y, g_deskAt.x + page.cx + 2 * b, g_deskAt.y + page.cy + 2 * b + UrlBarHeight()};
+        }
       }
       break;  // DefWindowProc sends WM_SIZE / WM_MOVE
     case WM_DISPLAYCHANGE:
@@ -442,6 +490,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                    SWP_NOZORDER | SWP_NOACTIVATE);
       RecreateFont();
       Layout();
+      if (g_picture != 1.0)  // G-2: WebView2 does not follow the screen's scale now
+        if (auto c3 = g.ctrl.As<ICoreWebView2Controller3>())
+          c3->put_RasterizationScale(g.dpi / 96.0 * g_picture);
       return 0;
     }
     case WM_ACTIVATE:
@@ -642,6 +693,13 @@ void WindowVrChanged() {
 }
 
 bool WindowParked() { return g_parked; }
+
+void WindowSetPicture(double k) {
+  g_wantPicture = std::min(1.0, std::max(0.1, k));
+  ApplyPicture();
+}
+double WindowPicture() { return g_picture; }
+int WindowDeskPageWidth() { return DeskPage().cx; }
 bool WindowTrayIcon() { return g_tray; }
 
 // ---- the main window and the Discord window --------------------------------
@@ -848,7 +906,7 @@ void SetAspect(double aspect, bool resize) {
   g.aspect = aspect;
   if (!resize || !g.cfg.aspectLock) return;
   RECT c = ContentRect();
-  int cw = c.right - c.left;
+  int cw = g_picture != 1.0 ? DeskPage().cx : c.right - c.left;  // as on the desktop (G-2)
   ApplyContentSize(cw, (int)std::lround(cw / aspect));
 }
 

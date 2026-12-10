@@ -1740,6 +1740,21 @@ namespace vt {
 RECT g_start{};          // where the test put the window
 std::wstring g_before;   // the capture before the page turned green (then: before it changed every frame)
 ULONGLONG g_rateAt = 0;  // when the page started changing every frame
+double g_cssW = 0, g_ratio = 0;  // the page's CSS width and devicePixelRatio before G-2's half
+long g_texW = 0;                 // the capture's width then
+
+// "[a,b]" (ExecuteScript's JSON) -> a, b.
+void TwoNumbers(const std::wstring& r, double* a, double* b) {
+  const wchar_t* p = r.c_str() + (r.empty() ? 0 : 1);
+  wchar_t* end = nullptr;
+  *a = wcstod(p, &end);
+  *b = end && *end == L',' ? wcstod(end + 1, nullptr) : 0;
+}
+
+long TextureWidth(const std::wstring& r) {
+  size_t i = r.find(L"\"texture\":[");
+  return i == std::wstring::npos ? -1L : wcstol(r.c_str() + i + 11, nullptr, 10);
+}
 
 bool EndsWith(const std::wstring& s, const wchar_t* tail) {
   size_t n = wcslen(tail);
@@ -1777,6 +1792,7 @@ void Start() {
   SetWindowPos(g.hwnd, nullptr, 100, 100, Scale(640), Scale(360), SWP_NOZORDER | SWP_SHOWWINDOW);
   GetWindowRect(g.hwnd, &g_start);
   SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
+  VrWait();  // as at FloatVR's start (StartNavigation posts it): CI has no SteamVR, so it waits
   g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><body style='margin:0;background:#2040c0'>FloatVR</body>");
 }
 
@@ -1825,9 +1841,20 @@ void Step() {
       g_before = VrCaptureTestResult();
       // G-3: in VR, Chromium's GPU process and FloatVR itself below normal in the GPU's scheduler.
       DWORD gpu = BrowserGpuProcess();
-      int theirs = GpuPriority(gpu), ours = GpuPriority(GetCurrentProcessId());
+      long readError = 0, setError = 0;
+      int theirs = GpuPriority(gpu, &readError), ours = GpuPriority(GetCurrentProcessId());
+      auto hex = [](long e) {
+        wchar_t b[16];
+        wsprintfW(b, L"0x%08lX", (unsigned long)e);
+        return std::wstring(b);
+      };
+      std::wstring why;
+      if (theirs < 0) {  // why: set again, and read
+        bool set = GpuSetPriority(gpu, kGpuBelowNormal, &setError);
+        why = L" (read: error " + hex(readError) + L", set: " + (set ? L"ok" : L"error " + hex(setError)) + L")";
+      }
       Record(L"vr_edition_gpu_yield", theirs == kGpuBelowNormal && ours == kGpuBelowNormal,
-             L"GPU process " + std::to_wstring(gpu) + L": class " + std::to_wstring(theirs) + L" | FloatVR: class " +
+             L"GPU process " + std::to_wstring(gpu) + L": class " + std::to_wstring(theirs) + why + L" | FloatVR: class " +
                  std::to_wstring(ours) + L" (1 below normal, 2 normal)",
              false);
       Eval(L"(()=>{document.body.style.background='#00c800';return 1})()", [](const std::wstring&) { Next(1500); });
@@ -1839,6 +1866,34 @@ void Step() {
       Record(L"vr_edition_parked", WindowParked() && !OnScreen() && ToolWindow() && IsWindowVisible(g.hwnd) &&
                                        Frames(after) > Frames(g_before) && green,
              Where() + L" | before " + g_before + L" | green " + after);
+      // G-2: VR asks for half of the page's pixels (CI has no headset to work it out from).
+      g_texW = TextureWidth(after);
+      Eval(L"[innerWidth,devicePixelRatio]", [](const std::wstring& r) {
+        TwoNumbers(r, &g_cssW, &g_ratio);
+        WindowSetPicture(0.5);
+        Next(1500);
+      });
+      return;
+    }
+    case 4: {
+      std::wstring after = VrCaptureTestResult();
+      Eval(L"[innerWidth,devicePixelRatio]", [after](const std::wstring& r) {
+        double css = 0, ratio = 0;
+        TwoNumbers(r, &css, &ratio);
+        RECT c = WebViewRect();
+        long page = c.right - c.left, desk = WindowDeskPageWidth(), tex = TextureWidth(after);
+        Record(L"vr_edition_picture",
+               WindowPicture() == 0.5 && std::abs(page - desk / 2) <= 2 && std::fabs(css - g_cssW) <= 1 &&
+                   std::fabs(ratio * 2 - g_ratio) < 0.02 && tex > 0 && tex < g_texW * 0.6,
+               L"page " + std::to_wstring(page) + L" of " + std::to_wstring(desk) + L" px | CSS width " +
+                   std::to_wstring((int)g_cssW) + L" -> " + std::to_wstring((int)css) + L" | devicePixelRatio " +
+                   std::to_wstring(g_ratio).substr(0, 5) + L" -> " + std::to_wstring(ratio).substr(0, 5) +
+                   L" | capture " + std::to_wstring(g_texW) + L" -> " + std::to_wstring(tex) + L" px wide");
+        Next(10);
+      });
+      return;
+    }
+    case 5: {
       // G-4: a page that changes every frame; at most VrMaxFps pictures a second go to SteamVR.
       Eval(L"(()=>{let n=0;const f=()=>{document.body.style.background=n++%2?'#00c800':'#00c400';"
            L"if(!window.__stop)requestAnimationFrame(f)};requestAnimationFrame(f);return 1})()",
@@ -1849,7 +1904,7 @@ void Step() {
            });
       return;
     }
-    case 4: {
+    case 6: {
       std::wstring after = VrCaptureTestResult();
       double s = (GetTickCount64() - g_rateAt) / 1000.0;
       double rate = (Frames(after) - Frames(g_before)) / s;
@@ -1862,17 +1917,21 @@ void Step() {
       });
       return;
     }
-    case 5: {
+    case 7: {
+      // On the desktop: where it was, all of its pixels (G-2).
+      auto same = [](const RECT& r) {
+        return r.left == g_start.left && r.top == g_start.top && r.right == g_start.right && r.bottom == g_start.bottom;
+      };
       RECT r{};
       GetWindowRect(g.hwnd, &r);
-      bool desk = !WindowParked() && OnScreen() && !ToolWindow() && r.left == g_start.left && r.top == g_start.top;
+      bool desk = !WindowParked() && OnScreen() && !ToolWindow() && same(r) && WindowPicture() == 1.0;
       std::wstring there = Where();
-      OnCommand(IDM_DESKTOP);  // and off the screens again
-      bool again = WindowParked() && !OnScreen() && ToolWindow();
+      OnCommand(IDM_DESKTOP);  // and off the screens again, at half of the pixels again
+      bool again = WindowParked() && !OnScreen() && ToolWindow() && WindowPicture() == 0.5;
       std::wstring away = Where();
       VrStop();  // out of VR: back on the desktop
       GetWindowRect(g.hwnd, &r);
-      bool back = !WindowParked() && OnScreen() && !ToolWindow() && r.left == g_start.left && r.top == g_start.top;
+      bool back = !WindowParked() && OnScreen() && !ToolWindow() && same(r) && WindowPicture() == 1.0;
       Record(L"vr_edition_desktop", desk && again && back,
              L"desktop " + there + L" | again " + away + L" | VR off " + Where());
       Finish();

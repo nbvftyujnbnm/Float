@@ -601,6 +601,8 @@ struct Vr {
   ULONGLONG benchCopyMs = 0;   // ... over this long
   DWORD yieldedGpu = 0;        // G-3: the WebView2 GPU process given a lower GPU priority
   bool yieldedSelf = false;    // ... and this process (its copies of the capture)
+  double picture = 1.0;        // G-2: the share of the page's pixels asked of the window
+  ULONGLONG pictureAt = 0;     // ... last worked out
 } g_vr;
 
 const UINT kVrTimer = 10;
@@ -1547,12 +1549,14 @@ std::wstring BenchWrite() {
                 L"  \"hmd\": %ls,\n  \"refreshHz\": %.1f,\n"
                 L"  \"renderTarget\": [%u, %u],\n  \"page\": [%ld, %ld],\n  \"texture\": [%ld, %ld],\n"
                 L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"maxFps\": %d,\n"
+                L"  \"pixelDensity\": %d,\n  \"pictureScale\": %.3f,\n"
                 L"  \"picturesPerSecond\": %.1f,\n  \"gpuCounters\": %ls,\n"
                 L"  \"frameTimings\": %ls,\n",
                 FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main", GpuPriority(BrowserGpuProcess()),
                 JsonQuote(Utf8ToWide(model)).c_str(), hz, rw, rh,
                 (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
-                g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0,
+                g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0, kVrEdition ? g.cfg.vrPixelDensity : 0,
+                WindowPicture(),
                 g_vr.benchCopyMs ? g_vr.benchCopies * 1000.0 / g_vr.benchCopyMs : 0.0, g_vr.gpuCounters ? L"true" : L"false", g_vr.compositor ? L"true" : L"false");
   std::wstring json = std::wstring(head) + L"  \"shown\": " + PhaseJson(g_vr.bench[0]) + L",\n  \"hidden\": " +
                       PhaseJson(g_vr.bench[1]) + L",\n  \"summary\": " +
@@ -2079,6 +2083,9 @@ void Disconnect() {
   g_vr.captureOnly = false;
   g_vr.testAway = false;
   g_vr.serverPid = 0;
+  g_vr.picture = 1.0;
+  g_vr.pictureAt = 0;
+  WindowSetPicture(1.0);  // next time from all of the pixels
   WindowVrChanged();  // FloatVR: the desktop window back on the screen
 }
 
@@ -2226,6 +2233,7 @@ void VrWait() {
   VrStop();
   Want();
   Watch();
+  WindowVrChanged();  // the title and the tray: waiting for SteamVR
 }
 
 // In front, in the room (off the hand, if it was on one).
@@ -2256,6 +2264,7 @@ static vr::VRTextureBounds_t ContentBounds(SIZE tex) {
 }
 
 static void FrameStep();
+static void FitPicture();
 
 bool VrTimer(UINT id) {
   if (id == kVrWatchTimer) {
@@ -2306,6 +2315,7 @@ bool VrTimer(UINT id) {
   BenchStep();
   AimLaser();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
+  FitPicture();
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
   // The pace: fast while the laser, the dashboard, the keyboard or a hold is on Float.
   ULONGLONG now = GetTickCount64();
@@ -2337,6 +2347,42 @@ static double NowMs() {
 static bool CopyDue() {
   if (!kVrEdition || g.cfg.vrMaxFps <= 0) return true;
   return NowMs() - g_vr.copiedAt >= 1000.0 / g.cfg.vrMaxFps - 2.0;  // 2 ms early: frames come a little uneven
+}
+
+// G-2, FloatVR off the screens: the page drawn with as many pixels as the
+// headset shows of it (VrPixelDensity: their share of the game's own density),
+// worked out once a second from how big the window looks: its width over its
+// distance from the head (on a hand: about where a watch is looked at).
+const double kHandEyeM = 0.4;
+static void FitPicture() {
+  if (!kVrEdition || !g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  ULONGLONG now = GetTickCount64();
+  if (g_vr.pictureAt && now - g_vr.pictureAt < 1000) return;
+  g_vr.pictureAt = now;
+  double k = 1.0;
+  int pageW = WindowDeskPageWidth();
+  if (g.cfg.vrPixelDensity > 0 && pageW > 0) {
+    uint32_t rw = 0, rh = 0;
+    g_vr.system->GetRecommendedRenderTargetSize(&rw, &rh);
+    float l = 0, r = 0, t = 0, b = 0;
+    g_vr.system->GetProjectionRaw(vr::Eye_Left, &l, &r, &t, &b);
+    double d = g.cfg.vrDistance / 100.0;
+    const Poses& poses = AllPoses();
+    vrpose::Pose head, win;
+    float w = 0, h = 0;
+    if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
+      d = kHandEyeM;
+    } else if (PoseOf(poses, vr::k_unTrackedDeviceIndex_Hmd, &head) && WindowNow(poses, &win, &w, &h)) {
+      double x = win.m[0][3] - head.m[0][3], y = win.m[1][3] - head.m[1][3], z = win.m[2][3] - head.m[2][3];
+      d = std::sqrt(x * x + y * y + z * z);
+    }
+    k = vrpose::PictureScale(std::max(0.05, ActiveWidth() / 100.0), d, rw, l, r, g.cfg.vrPixelDensity / 100.0,
+                             pageW, g_vr.picture, 320.0 / pageW);
+  }
+  if (k != g_vr.picture) {
+    g_vr.picture = k;
+    WindowSetPicture(k);
+  }
 }
 
 // A new frame of the window, if there is one. V-4: nobody sees it (out of the

@@ -161,6 +161,24 @@ int main() {
   Expect(vrpose::ViewCone(0, 0, 0, 0, 0, 15) == 90, "view cone: no projection");
   Expect(vrpose::ViewCone(-40, 40, -40, 40, 30, 15) == 120, "view cone: at most 120");
 
+  // G-2: the page's pixels that VR shows. A headset drawing 2016 pixels over
+  // tangents -1.39..1.24 (766 a tangent): 80 cm at 1.5 m needs 409 of a 1280 page.
+  Expect(Near((float)vrpose::PictureScale(0.8, 1.5, 2016, -1.39, 1.24, 1, 1280, 1, 0.25), 0.375f, 1e-4f),
+         "picture: 80 cm at 1.5 m, 409 of 1280 pixels -> 3/8");
+  Expect(Near((float)vrpose::PictureScale(0.8, 1.5, 2016, -1.39, 1.24, 2, 1280, 1, 0.25), 0.75f, 1e-4f),
+         "picture: twice the density -> 6/8");
+  Expect(vrpose::PictureScale(0.8, 0.5, 2016, -1.39, 1.24, 1, 1280, 0.375, 0.25) == 1.0,
+         "picture: walked up to it -> all of it at once");
+  Expect(vrpose::PictureScale(0.24, 0.4, 2016, -1.39, 1.24, 1, 720, 1, 0.25) == 0.75,
+         "picture: Discord on a hand, 460 of 720 -> 6/8");
+  Expect(vrpose::PictureScale(0.1, 3, 2016, -1.39, 1.24, 1, 1280, 1, 0.25) == 0.25, "picture: far and small: lo");
+  Expect(vrpose::PictureScale(0.1, 3, 2016, -1.39, 1.24, 1, 1280, 1, 0.5) == 0.5, "picture: lo for a small page");
+  // From 4/8: 3.6/8 needed stays 4/8; 3.3/8 still 4/8 (not well below); 2.6/8 -> 3/8.
+  auto from = [](double need) { return vrpose::PictureScale(need / 8, 1, 1000, -0.5, 0.5, 1, 1000, 0.5, 0.125); };
+  Expect(from(3.6) == 0.5 && from(3.3) == 0.5 && from(2.6) == 0.375, "picture: smaller only when well below");
+  Expect(from(4.2) == 0.625, "picture: larger at once");
+  Expect(vrpose::PictureScale(0.8, 1.5, 0, 0, 0, 1, 1280, 0.625, 0.25) == 0.625, "picture: no headset: as now");
+
   // V-3e: the window on a hand, looked at like a watch.
   float eye[3] = {0, 1.6f, 0};
   Pose wristUp = vrpose::Facing(vrpose::At(0.1f, 1.25f, -0.35f), eye[0], eye[1], eye[2]);  // raised, turned to the eyes

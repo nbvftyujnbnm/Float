@@ -119,28 +119,44 @@ F Gdi(const char* name) {
   return gdi ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(gdi, name))) : nullptr;
 }
 
-}  // namespace
-
-bool GpuSetPriority(DWORD pid, int priorityClass) {
-  static SetClassFn set = Gdi<SetClassFn>("D3DKMTSetProcessSchedulingPriorityClass");
-  if (!set || !pid) return false;
-  HANDLE p = pid == GetCurrentProcessId()
-                 ? GetCurrentProcess()
-                 : OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!p) return false;
-  bool ok = set(p, priorityClass) >= 0;
-  if (p != GetCurrentProcess()) CloseHandle(p);
-  return ok;
+// The process, with the first of these rights it gives (*error: OpenProcess's, if none).
+HANDLE OpenFor(DWORD pid, DWORD a, DWORD b, long* error) {
+  if (pid == GetCurrentProcessId()) return GetCurrentProcess();
+  HANDLE p = OpenProcess(a, FALSE, pid);
+  if (!p) p = OpenProcess(b, FALSE, pid);
+  if (!p && error) *error = (long)GetLastError();
+  return p;
 }
 
-int GpuPriority(DWORD pid) {
+void Close(HANDLE p) {
+  if (p && p != GetCurrentProcess()) CloseHandle(p);
+}
+
+}  // namespace
+
+bool GpuSetPriority(DWORD pid, int priorityClass, long* error) {
+  static SetClassFn set = Gdi<SetClassFn>("D3DKMTSetProcessSchedulingPriorityClass");
+  if (!set || !pid) return false;
+  HANDLE p = OpenFor(pid, PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION,
+                     PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, error);
+  if (!p) return false;
+  LONG s = set(p, priorityClass);
+  if (s < 0 && error) *error = s;
+  Close(p);
+  return s >= 0;
+}
+
+int GpuPriority(DWORD pid, long* error) {
   static GetClassFn get = Gdi<GetClassFn>("D3DKMTGetProcessSchedulingPriorityClass");
   if (!get || !pid) return -1;
-  HANDLE p = pid == GetCurrentProcessId() ? GetCurrentProcess()
-                                          : OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  HANDLE p = OpenFor(pid, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, error);
   if (!p) return -1;
   INT c = -1;
-  if (get(p, &c) < 0) c = -1;
-  if (p != GetCurrentProcess()) CloseHandle(p);
+  LONG s = get(p, &c);
+  if (s < 0) {
+    c = -1;
+    if (error) *error = s;
+  }
+  Close(p);
   return c;
 }
