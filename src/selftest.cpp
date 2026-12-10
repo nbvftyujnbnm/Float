@@ -1617,6 +1617,7 @@ bool SelfTestLightHome404() {
 }
 
 void SelfTestOnNavigation() {
+  if (g.selftestDir.empty()) return;
   if (g.memtest) return mt::OnNavigation();
   if (g_step == 0) Next(2500);
 }
@@ -1629,6 +1630,7 @@ void SelfTestOnMessage(const std::wstring& msg) {
 }
 
 void SelfTestTimer(UINT id) {
+  if (g.selftestDir.empty() || (id != kStepTimer && id != kWatchdogTimer)) return;
   KillTimer(g.hwnd, id);
   if (g.memtest) {
     if (id == kWatchdogTimer) mt::Finish(L"\"watchdog at phase " + std::to_wstring(mt::phase) + L"\"");
