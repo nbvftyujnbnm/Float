@@ -43,6 +43,8 @@ int g_failures = 0;
 std::wstring g_results;
 std::wstring g_aspectMsg;
 std::wstring g_ytMsg;  // the player page asked for the watch page (code)
+std::wstring g_ytBefore, g_ytPlayer, g_ytLength, g_ytWatch;  // #10: the pages around the switch
+bool g_ytWatched = false;
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
 std::wstring g_notifyMsg;  // the Discord page's notification (browser.cpp: notify:title|body)
 COLORREF g_px100 = 0, g_px50 = 0;
@@ -1055,6 +1057,36 @@ void Step() {
       int ended = ConfigSaves() - before - cancelled;
       Record(L"config_saved_at_session_end", cancelled == 0 && ended == 1,
              L"saves: " + std::to_wstring(cancelled) + L" when called off, " + std::to_wstring(ended) + L" when ending");
+      NavigateHome();  // #10: start page -> player page, which then asks for the watch page
+      Next(2500);
+      return;
+    }
+    case 59:
+      g_ytBefore = g.url;
+      Navigate(L"https://youtu.be/aqz-KE-bpKQ");
+      Next(4000);
+      return;
+    case 60:
+      Eval(L"history.length", [](const std::wstring& r) {
+        g_ytLength = r;
+        g_ytPlayer = g.url;
+        Eval(L"window.chrome.webview.postMessage('yt:watch:test'),1", [](const std::wstring&) { Next(5000); });
+      });
+      return;
+    case 61:
+      Eval(L"history.length", [](const std::wstring& r) {
+        g_ytWatch = g.url + L" (history " + g_ytLength + L" -> " + r + L")";
+        g_ytWatched = r == g_ytLength && g.url.rfind(L"https://www.youtube.com/watch?v=aqz-KE-bpKQ", 0) == 0;
+        GoBack();
+        Next(2500);
+      });
+      return;
+    case 62: {
+      // The watch page took the player's place: Back goes to the start page, not
+      // to the player, which would fail and open the watch page again.
+      bool back = g.url == g_ytBefore;
+      Record(L"youtube_watch_replaces_player", g_ytWatched && back,
+             g_ytPlayer + L" -> " + g_ytWatch + L" -> back: " + g.url + (back ? L"" : L" (expected " + g_ytBefore + L")"));
       Finish();
       return;
     }

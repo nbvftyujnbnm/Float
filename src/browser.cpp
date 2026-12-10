@@ -293,6 +293,16 @@ void ScheduleSettledTrim() {
   if (g.hwnd && g.cfg.trimAfterLoad) SetTimer(g.hwnd, kSettleTimer, 10000, nullptr);
 }
 
+// The embedded player refused the video: its watch page takes the player
+// page's place in history (#10), so Back goes to the page before it and not
+// to the player, which would fail and open the watch page again.
+void LeavePlayer() {
+  YouTubeRef ref;
+  if (!g.wv || !IsPlayerUrl(g.url) || !ParseYouTube(g.url, &ref)) return;
+  watchPageVideo = ref.id.empty() ? ref.list : ref.id;
+  RunScript((L"location.replace(" + JsString(WatchUrl(ref)) + L")").c_str());
+}
+
 // Gesture messages need physical input. Fit messages belong to a request
 // started by Float for the current document.
 void OnWebMessage(const std::wstring& m) {
@@ -300,7 +310,7 @@ void OnWebMessage(const std::wstring& m) {
 #ifdef FLOAT_SELFTEST
     SelfTestOnMessage(m);
 #endif
-    if (IsPlayerUrl(g.url)) SwitchYouTubePage();
+    LeavePlayer();
     return;
   }
   if (m.compare(0, 5, L"edit:") == 0) {  // a text field clicked: SteamVR's keyboard, if the laser did it
