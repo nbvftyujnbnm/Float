@@ -194,6 +194,13 @@ int main() {
     Expect(p.Moved(101, 100, 1500), "press: ... which goes on back inside it");
     p.End();
     Expect(!p.down && !p.drag, "press: let go");
+    p.Start(100, 100, 1000, 20);
+    Expect(!p.Long(1500), "long press: not before 600 ms");
+    Expect(!p.Moved(110, 100, 1550) && p.Long(1600) && p.held, "long press: held within the slop");
+    Expect(!p.Long(1700), "long press: once");
+    Expect(p.Moved(160, 100, 1800) && !p.Dragging(), "long press: moves after it are no drag");
+    p.Start(100, 100, 1000, 20);
+    Expect(p.Moved(130, 100, 1200) && !p.Long(2000), "long press: none after a drag began");
   }
 
   // V-3e: the window on a hand, looked at like a watch.

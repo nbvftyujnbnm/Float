@@ -170,36 +170,45 @@ inline double PictureScale(double w, double d, double rw, double l, double r, do
 
 // #7: a laser click on the page stays a click although the hands shake. With
 // the trigger held, the press is kept where it was pulled until it is known
-// what it is: a click (let go within slop CSS px of there) or a drag (moved
+// what it is: a click (let go within slop CSS px of there), a drag (moved
 // further, once the first `still` ms are over: pulling the trigger jerks the
-// hand). ClickSlop: about 1 degree as seen from distM metres away, at least
-// 1 cm on a window widthM metres wide that shows pageCss CSS px across.
+// hand) or, #8, a long press (held within the slop for `hold` ms: a right
+// click there, as a phone's long press). ClickSlop: about 1 degree as seen
+// from distM metres away, at least 1 cm on a window widthM metres wide that
+// shows pageCss CSS px across.
 inline double ClickSlop(double widthM, double distM, double pageCss) {
   if (!(widthM > 0 && pageCss > 0)) return 0;
   return std::fmax(0.01, distM * 0.017455) / widthM * pageCss;
 }
 
 struct Press {
-  bool down = false, drag = false;
+  bool down = false, drag = false, held = false;  // the trigger held; a drag; a long press (done)
   float x = 0, y = 0;             // where the trigger was pulled (CSS px)
   unsigned long long at = 0;      // ... and when (ms)
   double slop = 0;
   void Start(float px, float py, unsigned long long now, double s) {
     down = true;
-    drag = false;
+    drag = held = false;
     x = px;
     y = py;
     at = now;
     slop = s;
   }
   // The laser moved to px,py: true if the move goes to the page (it starts the
-  // drag, or the drag is on); false while it is still a click.
+  // drag, the drag is on, or it is no press: the trigger up, a long press
+  // done); false while it is still a click.
   bool Moved(float px, float py, unsigned long long now, unsigned still = 150) {
-    if (!down) return true;
+    if (!down || held) return true;
     if (!drag && now - at >= still && std::hypot(px - x, py - y) > slop) drag = true;
     return drag;
   }
-  void End() { down = drag = false; }
+  // Held still for hold ms: true once, when it becomes a long press.
+  bool Long(unsigned long long now, unsigned hold = 600) {
+    if (!down || drag || held || now - at < hold) return false;
+    return held = true;
+  }
+  bool Dragging() const { return down && drag; }
+  void End() { down = drag = held = false; }
 };
 
 // V-3c: whether SteamVR's laser is out for Float while the dashboard is closed

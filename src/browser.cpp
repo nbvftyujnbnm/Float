@@ -749,6 +749,10 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
     w11->add_ContextMenuRequested(
         Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
             [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* a) -> HRESULT {
+              if (VrRightClicked()) {  // #8: no menu on the PC's screen, which VR does not show
+                a->put_Handled(TRUE);
+                return S_OK;
+              }
               ComPtr<ICoreWebView2ContextMenuTarget> target;
               a->get_ContextMenuTarget(target.Put());
               BOOL editable = FALSE, selection = FALSE;

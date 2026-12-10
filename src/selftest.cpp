@@ -46,6 +46,8 @@ std::wstring g_ytMsg;  // the player page asked for the watch page (code)
 std::wstring g_ytBefore, g_ytPlayer, g_ytLength, g_ytWatch;  // #10: the pages around the switch
 bool g_ytWatched = false;
 std::wstring g_slopShake, g_slopJerk;  // #7: the page's mouse events for a shaken / a jerked laser click
+int g_menuAsks = 0;        // #8: Float's menu asked for (WM_APP_MENU) ...
+bool g_menuQuiet = false;  // ... and not shown (it would wait for a click)
 std::wstring g_editMsg;  // a text field clicked (float.js: edit:1:text for one line)
 std::wstring g_notifyMsg;  // the Discord page's notification (browser.cpp: notify:title|body)
 COLORREF g_px100 = 0, g_px50 = 0;
@@ -1165,9 +1167,9 @@ void Step() {
       g.wv->NavigateToString(
           L"<!doctype html><meta charset=utf-8><body style='margin:0;height:600px'>"
           L"<div id=b style='position:absolute;left:100px;top:80px;width:120px;height:60px;background:#888'></div>"
-          L"<script>window.__ev=[];for(const t of ['mousedown','mouseup','click','mousemove'])"
+          L"<script>window.__ev=[];for(const t of ['mousedown','mouseup','click','mousemove','contextmenu'])"
           L"addEventListener(t,e=>{if(t==='mousemove'&&!e.buttons)return;"
-          L"__ev.push(t+'@'+e.clientX+','+e.clientY+(e.target.id?'#'+e.target.id:''))},true)</script>");
+          L"__ev.push(t+(e.button||'')+'@'+e.clientX+','+e.clientY+(e.target.id?'#'+e.target.id:''))},true)</script>");
       Next(1500);
 #else
       Record(L"vr_click_slop", false, L"not built with FLOAT_VR", false);
@@ -1222,6 +1224,27 @@ void Step() {
                     has(r, L"mouseup@240,110") && !has(r, L"click@240,110#b");
         Record(L"vr_click_slop", click(g_slopShake) && click(g_slopJerk) && drag,
                L"shaken: " + g_slopShake + L" | jerked: " + g_slopJerk + L" | dragged: " + r);
+        // #8: the trigger held still is a right click; the page's menu, not Float's on the PC's screen.
+        g_menuAsks = 0;
+        g_menuQuiet = true;
+        Laser(300, 160, 110);
+        Laser(301, 160, 110);
+        Next(800);
+      });
+      return;
+    case 69:
+      Laser(300, 163, 111);  // 0.8 s later, within the slop: the right click went first
+      Laser(302, 163, 111);  // letting go sends nothing more
+      Next(600);
+      return;
+    case 70:
+      Eval(L"(()=>{const l=__ev.join(' ');__ev=[];return l})()", [](const std::wstring& r) {
+        auto has = [&](const wchar_t* x) { return r.find(x) != std::wstring::npos; };
+        bool right = has(L"mousedown2@160,110#b") && has(L"mouseup2@160,110#b") && has(L"contextmenu2@160,110#b");
+        bool left = has(L"mousedown@") || has(L"click@") || has(L"mousemove");
+        g_menuQuiet = false;
+        Record(L"vr_long_press_right_click", right && !left && g_menuAsks == 0,
+               r + L" | Float's menu asked " + std::to_wstring(g_menuAsks) + L" times");
         Finish();
       });
       return;
@@ -2175,6 +2198,11 @@ void SelfTestOnNavigation() {
   if (g.selftestDir.empty()) return;
   if (g.memtest) return mt::OnNavigation();
   if (g_step == 0) Next(2500);
+}
+
+bool SelfTestMenuAsked() {
+  ++g_menuAsks;
+  return g_menuQuiet;
 }
 
 void SelfTestOnMessage(const std::wstring& msg) {

@@ -591,6 +591,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       OnCommand((UINT)wp);
       return 0;
     case WM_APP_MENU: {
+#ifdef FLOAT_SELFTEST
+      if (SelfTestMenuAsked()) return 0;
+#endif
       POINT pt;
       GetCursorPos(&pt);
       ShowMenuAt(pt);

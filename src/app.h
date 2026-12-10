@@ -237,6 +237,7 @@ void VrTestKanjiStart(const std::wstring& reading);
 std::wstring VrTestKanjiResult();
 // Self-test: a laser event (VREvent_Mouse* / ScrollDiscrete, overlay coordinates) as if from SteamVR.
 bool VrTestPointer(UINT type, float x, float y, float scrollY);
+bool VrRightClicked();  // #8: a right click from the VR laser (a long press) just now
 // A text field clicked in the page ("edit:" message from float.js, without the prefix).
 void VrOnEdit(const std::wstring& m);
 // Self-test: what SteamVR's keyboard was opened for ("edit:1:<text>" / "none"), then its Done with text.
@@ -325,6 +326,7 @@ struct SelfTestSecurityLog {
 SelfTestSecurityLog& SelfTestSecurity();
 std::string SelfTestSecurityPage();  // https://float.example/selftest
 void SelfTestOnMessage(const std::wstring& msg);
+bool SelfTestMenuAsked();  // Float's menu asked for: true to leave it out (counted)
 void SelfTestTimer(UINT id);
 bool SelfTestInitFailed(HRESULT hr);  // WebView2 did not start: in the results, no message box
 extern int g_selftestExit;

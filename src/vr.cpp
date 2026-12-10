@@ -518,6 +518,7 @@ struct Vr {
   int alphaOpacity = -1;     // the window opacity the overlay's alpha was set from
   SIZE mouseScale{};         // the page's size in pixels, the overlays' mouse coordinates
   vrpose::Press press;       // the laser's trigger held on the page: a click or a drag (#7)
+  ULONGLONG rightTick = 0;   // #8: when a long press sent a right click
   float lastX = 0, lastY = 0;  // where the laser last pointed, in CSS pixels
   vr::VROverlayHandle_t pressOn = vr::k_ulOverlayHandleInvalid;  // where the trigger was last pulled
   vr::TrackedDeviceIndex_t onHand = vr::k_unTrackedDeviceIndexInvalid;  // the controller it is on
@@ -934,10 +935,10 @@ void PointAt(float x, float y) {
 }
 
 // A button of the mouse pressed or let go at x,y (CSS px) on the page.
-void MouseButton(bool down, int x, int y) {
+void MouseButton(bool down, int x, int y, bool right = false) {
   wchar_t json[192];
-  wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"buttons\":%d,\"clickCount\":1}",
-            down ? L"mousePressed" : L"mouseReleased", x, y, down ? 1 : 0);
+  wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d,\"clickCount\":1}",
+            down ? L"mousePressed" : L"mouseReleased", x, y, right ? L"right" : L"left", down ? (right ? 2 : 1) : 0);
   Cdp(L"Input.dispatchMouseEvent", json);
 }
 
@@ -967,7 +968,7 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
       if (!p.Moved(g_vr.lastX, g_vr.lastY, GetTickCount64())) return true;  // still a click
       if (p.down && !was) MouseButton(true, (int)std::lround(p.x), (int)std::lround(p.y));  // the drag starts there
       wsprintfW(json, L"{\"type\":\"mouseMoved\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d}", px, py,
-                p.down ? L"left" : L"none", p.down ? 1 : 0);
+                p.Dragging() ? L"left" : L"none", p.Dragging() ? 1 : 0);
       break;
     }
     case vr::VREvent_MouseButtonDown:
@@ -978,7 +979,8 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
     case vr::VREvent_MouseButtonUp:
       if (button != vr::VRMouseButton_Left) return false;
       if (!p.down) return true;
-      if (p.drag) {
+      if (p.held) {  // a long press: its right click was sent
+      } else if (p.drag) {
         MouseButton(false, px, py);
       } else {  // a click, where the trigger was pulled
         int x = (int)std::lround(p.x), y = (int)std::lround(p.y);
@@ -1001,8 +1003,18 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
 // The laser left the page with the trigger held (or went away): a drag is let
 // go where it last was; a press not yet a click or a drag is dropped.
 void PointerLetGo() {
-  if (g_vr.press.drag) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
+  if (g_vr.press.Dragging()) Pointer(vr::VREvent_MouseButtonUp, vr::VRMouseButton_Left, 0);
   g_vr.press.End();
+}
+
+// #8: the trigger held still: a right click where it was pulled (the page's
+// own menu, e.g. Discord's). The laser has no other button for it.
+void LongPress() {
+  if (!g.wv || !g_vr.press.Long(GetTickCount64())) return;
+  int x = (int)std::lround(g_vr.press.x), y = (int)std::lround(g_vr.press.y);
+  g_vr.rightTick = GetTickCount64();
+  MouseButton(true, x, y, true);
+  MouseButton(false, x, y, true);
 }
 
 // ---- V-2 / V-3d: the bar under the window ----
@@ -2422,6 +2434,7 @@ bool VrTimer(UINT id) {
   }
   OverlayEvents(g_vr.handle);
   OverlayEvents(g_vr.dash);
+  LongPress();
   GrabEvents();
   JapaneseStep();
   GlanceHand();
@@ -2540,7 +2553,10 @@ std::wstring VrTestKanjiResult() {
          L",\"candidates\":[" + list + L"]}";
 }
 
+bool VrRightClicked() { return g_vr.rightTick && GetTickCount64() - g_vr.rightTick < 1000; }
+
 bool VrTestPointer(UINT type, float x, float y, float scrollY) {
+  LongPress();  // as the VR timer would have, before this event
   if (type != vr::VREvent_ScrollDiscrete) PointAt(x, y);
   return Pointer(type, vr::VRMouseButton_Left, scrollY);
 }
@@ -2613,6 +2629,7 @@ void VrTestAway(bool) {}
 void VrTestKanjiStart(const std::wstring&) {}
 std::wstring VrTestKanjiResult() { return L"{\"status\":\"not built with FLOAT_VR\"}"; }
 bool VrTestPointer(UINT, float, float, float) { return false; }
+bool VrRightClicked() { return false; }
 void VrOnEdit(const std::wstring&) {}
 std::wstring VrTestKeyboard(const std::wstring&) { return L"not built with FLOAT_VR"; }
 std::vector<uint8_t> VrTestToast(const std::wstring&, const std::wstring&, const std::wstring&, int* w, int* h) {
