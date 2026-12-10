@@ -443,8 +443,8 @@ struct Vr {
   // open (the laser is out). The trigger on it holds the window to the controller.
   vr::VROverlayHandle_t grab = vr::k_ulOverlayHandleInvalid;
   bool dashOpen = false;
-  int grabDrawn = -1;          // the handle's look as last drawn (Grab)
-  bool grabHover = false;
+  int grabDrawn = -1;          // the bar's look as last drawn (DrawGrab)
+  int barHover = -2, barPress = -2;  // the part of the bar under the laser / pressed on (kBar*)
   float grabX = 0, grabY = 0;  // where the laser is on the handle, in its texture's pixels
   vrpose::Pose room = vrpose::Identity();  // where the window is in the room (standing space)
   vr::TrackedDeviceIndex_t holder = vr::k_unTrackedDeviceIndexInvalid;  // the controller holding it
@@ -507,8 +507,9 @@ void UnloadRuntime() {
   if (g_vr.overlay && g_vr.dash != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.dash);
   if (g_vr.overlay && g_vr.grab != vr::k_ulOverlayHandleInvalid) g_vr.overlay->DestroyOverlay(g_vr.grab);
   g_vr.handle = g_vr.dash = g_vr.thumb = g_vr.grab = vr::k_ulOverlayHandleInvalid;
-  g_vr.dashOpen = g_vr.grabHover = false;
+  g_vr.dashOpen = false;
   g_vr.grabDrawn = -1;
+  g_vr.barHover = g_vr.barPress = -2;
   g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
   g_vr.dashShown = false;
   g_vr.mouseScale = SIZE{};
@@ -557,7 +558,7 @@ bool DevicePose(vr::TrackedDeviceIndex_t dev, vrpose::Pose* out) {
 }
 
 void PlaceGrab();
-void DrawGrab(int look);
+void DrawGrab();
 
 void SetRoom(const vrpose::Pose& p) {
   g_vr.room = p;
@@ -619,10 +620,9 @@ void Place() {
   if (!g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
   if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {  // one held is let go
     g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
-    DrawGrab(0);
   }
   if (g.cfg.vrAttach && AttachToHand()) {
-    PlaceGrab();  // not on a hand
+    PlaceGrab();  // under it, on the hand
     return;
   }
   g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
@@ -746,19 +746,38 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
   return true;
 }
 
-// ---- V-2: the handle that moves the window ----
+// ---- V-2 / V-3d: the bar under the window ----
 
-const int kGrabW = 512, kGrabH = 64;  // the handle's picture
-enum Grab { kGrabIdle, kGrabHover, kGrabHeld };
+// Out with the laser (the dashboard, or in the game while it points at Float),
+// in the room and on a hand: the handle that moves the window, then buttons.
+const int kBarW = 1024, kBarH = 64, kBarGrabW = 384;  // its picture; the handle's part
+const int kBarTools[] = {kToolFront, kToolHand, kToolBack, kToolSearch};
+const int kBarButtons = sizeof(kBarTools) / sizeof(kBarTools[0]);
+enum : int { kBarNone = -2, kBarGrab = -1 };  // else a button 0..kBarButtons-1
 
-// A pill with what it does, drawn with GDI, sent as raw pixels (only when it changes).
-void DrawGrab(int look) {
-  if (g_vr.grab == vr::k_ulOverlayHandleInvalid || look == g_vr.grabDrawn) return;
+// The part of the bar at x (its picture's pixels).
+int BarPart(float x) {
+  if (x < kBarGrabW) return kBarGrab;
+  return std::min(kBarButtons - 1, (int)((x - kBarGrabW) * kBarButtons / (kBarW - kBarGrabW)));
+}
+
+void UseTool(int i);
+void DrawBar();
+void SetDashTexture();
+
+// Drawn with GDI, sent as raw pixels, only when its look changes: the handle
+// (held / under the laser), the button under the laser, the hand button's name.
+void DrawGrab() {
+  if (g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
+  bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
+  bool onHand = g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid;
+  int look = (held ? 1 : 0) | (onHand ? 2 : 0) | (g.cfg.vrAttach << 2) | ((g_vr.barHover + 2) << 4);
+  if (look == g_vr.grabDrawn) return;
   g_vr.grabDrawn = look;
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-  bi.bmiHeader.biWidth = kGrabW;
-  bi.bmiHeader.biHeight = -kGrabH;  // top-down
+  bi.bmiHeader.biWidth = kBarW;
+  bi.bmiHeader.biHeight = -kBarH;  // top-down
   bi.bmiHeader.biPlanes = 1;
   bi.bmiHeader.biBitCount = 32;
   void* bits = nullptr;
@@ -766,75 +785,102 @@ void DrawGrab(int look) {
   HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
   if (dc && bmp && bits) {
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    std::memset(bits, 0, (size_t)kGrabW * kGrabH * 4);
-    HBRUSH fill = CreateSolidBrush(look == kGrabHeld ? RGB(56, 104, 196) : look == kGrabHover ? RGB(76, 76, 96)
-                                                                                              : RGB(40, 40, 48));
-    HGDIOBJ oldBrush = SelectObject(dc, fill);
-    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-    RoundRect(dc, 0, 0, kGrabW + 1, kGrabH + 1, kGrabH, kGrabH);
+    std::memset(bits, 0, (size_t)kBarW * kBarH * 4);
     NONCLIENTMETRICSW nm{};
     nm.cbSize = sizeof(nm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0);
-    LOGFONTW lf = nm.lfMessageFont;
-    lf.lfHeight = -kGrabH * 2 / 5;
+    LOGFONTW lf = nm.lfMessageFont;  // the user's UI font: it has their language's glyphs
     lf.lfWeight = FW_SEMIBOLD;
     lf.lfQuality = ANTIALIASED_QUALITY;
-    HFONT font = CreateFontIndirectW(&lf);
-    HGDIOBJ oldFont = SelectObject(dc, font);
+    lf.lfHeight = -26;
+    HFONT big = CreateFontIndirectW(&lf);
+    lf.lfHeight = -18;
+    lf.lfWeight = FW_NORMAL;
+    HFONT small = CreateFontIndirectW(&lf);
+    HGDIOBJ oldFont = SelectObject(dc, big);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(236, 236, 242));
-    RECT r{0, 0, kGrabW, kGrabH};
-    DrawTextW(dc, look == kGrabHeld ? L"スティック：近く／遠く" : L"つかんで移動　スティック：大きさ", -1, &r,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    auto shape = [&](RECT r, COLORREF c) {
+      HBRUSH b = CreateSolidBrush(c);
+      HGDIOBJ old = SelectObject(dc, b);
+      RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, kBarH, kBarH);
+      SelectObject(dc, old);
+      DeleteObject(b);
+    };
+    const UINT one = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    // The handle.
+    RECT h{0, 0, kBarGrabW - 8, kBarH};
+    shape(h, held ? RGB(56, 104, 196) : g_vr.barHover == kBarGrab ? RGB(76, 76, 96) : RGB(40, 40, 48));
+    if (held) {
+      DrawTextW(dc, L"スティック：近く／遠く", -1, &h, one);
+    } else {
+      RECT top{h.left, 4, h.right, kBarH * 3 / 5}, bottom{h.left, kBarH * 3 / 5 - 4, h.right, kBarH - 4};
+      DrawTextW(dc, onHand ? L"つかんで外す" : L"つかんで移動", -1, &top, one);
+      SelectObject(dc, small);
+      DrawTextW(dc, L"スティック：大きさ", -1, &bottom, one);
+      SelectObject(dc, big);
+    }
+    // The buttons.
+    for (int i = 0; i < kBarButtons; ++i) {
+      RECT r{kBarGrabW + (kBarW - kBarGrabW) * i / kBarButtons + 4, 4,
+             kBarGrabW + (kBarW - kBarGrabW) * (i + 1) / kBarButtons - 4, kBarH - 4};
+      shape(r, i == g_vr.barHover ? RGB(76, 76, 96) : RGB(40, 40, 48));
+      const wchar_t* name = kBarTools[i] == kToolHand ? kHandNames[g.cfg.vrAttach] : kToolNames[kBarTools[i]];
+      DrawTextW(dc, name, -1, &r, one);
+    }
     GdiFlush();
-    std::vector<uint8_t> rgba((size_t)kGrabW * kGrabH * 4);
+    std::vector<uint8_t> rgba((size_t)kBarW * kBarH * 4);
     const uint8_t* q = static_cast<const uint8_t*>(bits);
-    for (int i = 0; i < kGrabW * kGrabH; ++i) {  // BGRA -> RGBA; outside the pill (still 0) clear
+    for (int i = 0; i < kBarW * kBarH; ++i) {  // BGRA -> RGBA; outside the shapes (still 0) clear
       rgba[i * 4 + 0] = q[i * 4 + 2];
       rgba[i * 4 + 1] = q[i * 4 + 1];
       rgba[i * 4 + 2] = q[i * 4 + 0];
       rgba[i * 4 + 3] = (q[i * 4] | q[i * 4 + 1] | q[i * 4 + 2]) ? 255 : 0;
     }
-    g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kGrabW, kGrabH, 4);
-    SelectObject(dc, oldFont);
-    if (font) DeleteObject(font);
+    g_vr.overlay->SetOverlayRaw(g_vr.grab, rgba.data(), kBarW, kBarH, 4);
     SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-    DeleteObject(fill);
+    SelectObject(dc, oldFont);
+    if (big) DeleteObject(big);
+    if (small) DeleteObject(small);
     SelectObject(dc, oldBmp);
   }
   if (bmp) DeleteObject(bmp);
   if (dc) DeleteDC(dc);
 }
 
-// The handle in the window's frame: centred under it, about half as wide.
+// The bar in the window's frame: centred just under it, as wide as the window
+// (36 cm to 1.2 m, so its buttons can be pointed at on a hand too).
 vrpose::Pose GrabUnder(float* width) {
   RECT c = WebViewRect();
-  float w = std::max(0.05f, g.cfg.vrWidth / 100.0f);
+  float w = std::max(0.05f, ActiveWidth() / 100.0f);
   float aspect = c.right > c.left && c.bottom > c.top ? (float)(c.bottom - c.top) / (c.right - c.left) : 0.5625f;
-  float bw = std::min(0.9f, std::max(0.2f, w * 0.45f)), bh = bw * kGrabH / kGrabW;
+  float bw = std::min(1.2f, std::max(0.36f, w)), bh = bw * kBarH / kBarW;
   *width = bw;
-  return vrpose::At(0, -(w * aspect / 2 + 0.02f + bh / 2), 0);
+  return vrpose::At(0, -(w * aspect / 2 + 0.015f + bh / 2), 0);
 }
 
-// Shown only in the room and while the laser is out (the dashboard, or in the
-// game while it points at the window); it goes where the window goes.
+// Shown while the laser is out; it goes where the window goes (room, hand, held).
 void PlaceGrab() {
   if (!g_vr.overlay || g_vr.grab == vr::k_ulOverlayHandleInvalid) return;
-  if ((!g_vr.dashOpen && !g_vr.laser) || g.cfg.vrAttach) {
+  if (!g_vr.dashOpen && !g_vr.laser) {
     g_vr.overlay->HideOverlay(g_vr.grab);
     return;
   }
   float bw = 0;
   vrpose::Pose under = GrabUnder(&bw);
   g_vr.overlay->SetOverlayWidthInMeters(g_vr.grab, bw);
-  bool held = g_vr.holder != vr::k_unTrackedDeviceIndexInvalid;
-  vr::HmdMatrix34_t t = H(vrpose::Mul(held ? g_vr.held : g_vr.room, under));
-  if (held) {
+  if (g_vr.holder != vr::k_unTrackedDeviceIndexInvalid) {
+    vr::HmdMatrix34_t t = H(vrpose::Mul(g_vr.held, under));
     g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.grab, g_vr.holder, &t);
+  } else if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
+    vr::HmdMatrix34_t t = H(vrpose::Mul(HandOffset(), under));
+    g_vr.overlay->SetOverlayTransformTrackedDeviceRelative(g_vr.grab, g_vr.onHand, &t);
   } else {
+    vr::HmdMatrix34_t t = H(vrpose::Mul(g_vr.room, under));
     g_vr.overlay->SetOverlayTransformAbsolute(g_vr.grab, vr::TrackingUniverseStanding, &t);
   }
+  DrawGrab();
   g_vr.overlay->ShowOverlay(g_vr.grab);
 }
 
@@ -845,17 +891,28 @@ void SetHeld() {
   PlaceGrab();
 }
 
-// The trigger on the handle: the controller with the laser takes the window as it is.
+// The trigger on the handle: the controller with the laser takes the window as
+// it is. On a hand, it comes off into the room, as big as it was there.
 void Hold(vr::TrackedDeviceIndex_t fromEvent) {
   vr::TrackedDeviceIndex_t dev = g_vr.overlay->GetPrimaryDashboardDevice();
   if (dev >= vr::k_unMaxTrackedDeviceCount) dev = fromEvent;
   if (dev >= vr::k_unMaxTrackedDeviceCount) dev = g_vr.aimDev;  // in the game: the one pointing
   vrpose::Pose at;
   if (!DevicePose(dev, &at)) return;
+  if (g_vr.onHand != vr::k_unTrackedDeviceIndexInvalid) {
+    vrpose::Pose hand;
+    if (!DevicePose(g_vr.onHand, &hand)) return;
+    g_vr.room = vrpose::Mul(hand, HandOffset());
+    g.cfg.vrWidth = std::min(400, std::max(20, g.cfg.vrHandWidth));
+    g.cfg.vrAttach = 0;
+    g_vr.onHand = vr::k_unTrackedDeviceIndexInvalid;
+    ApplyLook();
+    DrawBar();  // the tab's hand button: its name
+    SetDashTexture();
+  }
   g_vr.holder = dev;
   g_vr.held = vrpose::Mul(vrpose::Inverse(at), g_vr.room);
   SetHeld();
-  DrawGrab(kGrabHeld);
 }
 
 // Let go: it stays where it is, turned to face the head (level), and is saved.
@@ -867,7 +924,6 @@ void LetGo() {
   g_vr.holder = vr::k_unTrackedDeviceIndexInvalid;
   SetRoom(p);
   g.cfg.vrPlace = vrpose::ToText(p);
-  DrawGrab(g_vr.grabHover ? kGrabHover : kGrabIdle);
 }
 
 void GrabEvents() {
@@ -878,28 +934,38 @@ void GrabEvents() {
     switch (e.eventType) {
       case vr::VREvent_MouseMove:
         g_vr.mouseTick = GetTickCount64();
-        g_vr.grabHover = true;
         g_vr.grabX = e.data.mouse.x;
         g_vr.grabY = e.data.mouse.y;
-        if (!held) DrawGrab(kGrabHover);
+        g_vr.barHover = held ? kBarGrab : BarPart(e.data.mouse.x);
+        DrawGrab();
         break;
-      case vr::VREvent_MouseButtonDown:
+      case vr::VREvent_MouseButtonDown: {
         if (e.data.mouse.button != vr::VRMouseButton_Left || held) break;
         g_vr.grabX = e.data.mouse.x;
         g_vr.grabY = e.data.mouse.y;
-        Hold(e.trackedDeviceIndex);
+        int part = BarPart(e.data.mouse.x);
+        if (part == kBarGrab) {
+          Hold(e.trackedDeviceIndex);
+        } else {
+          g_vr.barPress = part;  // a button acts when the trigger is let go on it
+        }
         break;
+      }
       case vr::VREvent_MouseButtonUp:
-        if (e.data.mouse.button == vr::VRMouseButton_Left) LetGo();
+        if (e.data.mouse.button != vr::VRMouseButton_Left) break;
+        if (held) {
+          LetGo();
+        } else if (g_vr.barPress >= 0 && BarPart(e.data.mouse.x) == g_vr.barPress) {
+          g_vr.pressOn = g_vr.handle;  // the keyboard (search) by the window
+          UseTool(kBarTools[g_vr.barPress]);
+        }
+        g_vr.barPress = kBarNone;
         break;
       case vr::VREvent_MouseLeave:  // held, the laser stays on it; if not, let go where it is
         g_vr.mouseTick = 0;
-        g_vr.grabHover = false;
-        if (held) {
-          LetGo();
-        } else {
-          DrawGrab(kGrabIdle);
-        }
+        g_vr.barHover = g_vr.barPress = kBarNone;
+        LetGo();
+        DrawGrab();
         break;
       case vr::VREvent_ScrollDiscrete: {
         float steps = e.data.scroll.ydelta;  // > 0: the stick pushed forward
@@ -908,16 +974,17 @@ void GrabEvents() {
           // holds, so the laser stays on the handle.
           float bw = 0;
           vrpose::Pose under = GrabUnder(&bw);
-          float bh = bw * kGrabH / kGrabW;
+          float bh = bw * kBarH / kBarW;
           vrpose::Pose spot = vrpose::Mul(vrpose::Mul(g_vr.held, under),
-                                          vrpose::At((g_vr.grabX / kGrabW - 0.5f) * bw, (g_vr.grabY / kGrabH - 0.5f) * bh, 0));
+                                          vrpose::At((g_vr.grabX / kBarW - 0.5f) * bw, (g_vr.grabY / kBarH - 0.5f) * bh, 0));
           vrpose::Pose moved = spot;
           vrpose::Reach(&moved, std::pow(1.15f, steps), 0.3f, 10.0f);
           for (int i = 0; i < 3; ++i) g_vr.held.m[i][3] += moved.m[i][3] - spot.m[i][3];
           SetHeld();
-        } else {  // larger / smaller
-          int& w = g.cfg.vrWidth;
-          w = std::min(400, std::max(20, (int)std::lround(w * std::pow(1.1f, steps))));
+        } else {  // larger / smaller, where it is (room or hand)
+          int& w = ActiveWidth();
+          int lo = g.cfg.vrAttach ? 5 : 20, hi = g.cfg.vrAttach ? 100 : 400;
+          w = std::min(hi, std::max(lo, (int)std::lround(w * std::pow(1.1f, steps))));
           ApplyLook();
         }
         break;
@@ -989,7 +1056,7 @@ bool PointedAt(float margin) {
   RECT c = WebViewRect();
   float w = std::max(0.05f, ActiveWidth() / 100.0f);
   float h = c.right > c.left && c.bottom > c.top ? w * (c.bottom - c.top) / (c.right - c.left) : w * 0.5625f;
-  bool handle = g_vr.laser && !g.cfg.vrAttach && g_vr.grab != vr::k_ulOverlayHandleInvalid;
+  bool handle = g_vr.laser && g_vr.grab != vr::k_ulOverlayHandleInvalid;  // the bar, out with the laser
   float bw = 0;
   vrpose::Pose grab = handle ? vrpose::Mul(win, GrabUnder(&bw)) : win;
   ULONGLONG now = GetTickCount64();
@@ -1008,7 +1075,7 @@ bool PointedAt(float margin) {
     }
     p = vrpose::Mul(p, g_vr.tip[i]);
     if (vrpose::Hit(win, w, h, p, margin, 10) ||
-        (handle && vrpose::Hit(grab, bw, bw * kGrabH / kGrabW, p, margin, 10))) {
+        (handle && vrpose::Hit(grab, bw, bw * kBarH / kBarW, p, margin, 10))) {
       g_vr.aimDev = d;
       return true;
     }
@@ -1333,9 +1400,9 @@ bool Connect(std::wstring* error) {
   if (g_vr.overlay->CreateOverlay("float.grab", "Float: move", &g_vr.grab) == vr::VROverlayError_None) {
     g_vr.overlay->SetOverlayInputMethod(g_vr.grab, vr::VROverlayInputMethod_Mouse);
     g_vr.overlay->SetOverlayFlag(g_vr.grab, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);
-    vr::HmdVector2_t scale{{(float)kGrabW, (float)kGrabH}};
+    vr::HmdVector2_t scale{{(float)kBarW, (float)kBarH}};
     g_vr.overlay->SetOverlayMouseScale(g_vr.grab, &scale);
-    DrawGrab(kGrabIdle);
+    DrawGrab();
   } else {
     g_vr.grab = vr::k_ulOverlayHandleInvalid;
   }
