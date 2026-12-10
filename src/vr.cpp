@@ -1968,7 +1968,7 @@ void DrawBar() {
     HFONT font = CreateFontIndirectW(&lf);
     lf.lfHeight = lf.lfHeight * 7 / 10;  // for a name too long for its button (the menu's)
     lf.lfWeight = FW_NORMAL;
-    HFONT small = CreateFontIndirectW(&lf);
+    HFONT narrow = CreateFontIndirectW(&lf);
     HGDIOBJ oldFont = SelectObject(dc, font);
     RECT all{0, 0, w, h};
     HBRUSH bg = CreateSolidBrush(RGB(24, 24, 28));
@@ -1990,7 +1990,7 @@ void DrawBar() {
       SIZE ext{};
       GetTextExtentPoint32W(dc, name.c_str(), (int)name.size(), &ext);
       bool tight = ext.cx > r.right - r.left - 4;
-      if (tight) SelectObject(dc, small);
+      if (tight) SelectObject(dc, narrow);
       DrawTextW(dc, name.c_str(), (int)name.size(), &r,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
       if (tight) SelectObject(dc, font);
@@ -2005,7 +2005,7 @@ void DrawBar() {
     DeleteObject(bg);
     SelectObject(dc, oldFont);
     if (font) DeleteObject(font);
-    if (small) DeleteObject(small);
+    if (narrow) DeleteObject(narrow);
     SelectObject(dc, oldBmp);
   }
   if (bmp) DeleteObject(bmp);
