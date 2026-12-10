@@ -157,10 +157,10 @@ POINT ParkAt() {
 }
 
 // Out of the taskbar and Alt+Tab, or back. The window stays shown and keeps
-// its styles: hidden, even for a moment, or a tool window (WS_EX_TOOLWINDOW),
-// Windows.Graphics.Capture got no more frames of it, even once it was not one
-// again (CI). Owned by another window (never shown), it is left out of Alt+Tab
-// and the taskbar, and its frames keep coming; the taskbar is told as well.
+// its styles: made a tool window (WS_EX_TOOLWINDOW) as the capture started,
+// hidden for that or not, Windows.Graphics.Capture got no frames of it (CI).
+// Owned by another window (never shown), it is left out of Alt+Tab and the
+// taskbar, and its frames keep coming; the taskbar is told as well.
 void SetSwitchable(bool on) {
   static HWND owner = nullptr;  // never destroyed: an owner takes the windows it owns with it
   if (!on && !owner)

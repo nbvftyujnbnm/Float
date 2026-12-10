@@ -1776,7 +1776,6 @@ bool OnScreen() {
 
 bool ToolWindow() { return (GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0; }
 bool Owned() { return GetWindow(g.hwnd, GW_OWNER) != nullptr; }
-long g_tool = 0;  // frames in a second as a tool window
 
 // The page changing every frame (or not).
 void Animate(bool on, std::function<void()> then) {
@@ -1947,42 +1946,7 @@ void Step() {
       bool back = !WindowParked() && OnScreen() && !WindowOffTaskbar() && !Owned() && same(r) && WindowPicture() == 1.0;
       Record(L"vr_edition_desktop", desk && again && back,
              L"desktop " + there + L" | again " + away + L" | VR off " + Where());
-      // Why not WS_EX_TOOLWINDOW (informational): as one, the capture got no frames, even after.
-      std::wstring err;
-      if (!VrCaptureTestStart(&err)) {
-        Finish();
-        return;
-      }
-      Animate(true, [] {
-        g_before = VrCaptureTestResult();
-        Next(1000);
-      });
-      return;
-    }
-    case 8: {
-      g_before = VrCaptureTestResult();
-      SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
-      Next(1000);
-      return;
-    }
-    case 9: {
-      std::wstring now = VrCaptureTestResult();
-      g_tool = Frames(now) - Frames(g_before);
-      g_before = now;
-      SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_TOOLWINDOW);
-      Next(1000);
-      return;
-    }
-    case 10: {
-      long again = Frames(VrCaptureTestResult()) - Frames(g_before);
-      Record(L"vr_edition_toolwindow_capture", g_tool > 0,
-             L"frames in a second: " + std::to_wstring(g_tool) + L" as a tool window, " + std::to_wstring(again) +
-                 L" after it was not one again",
-             false);
-      Animate(false, [] {
-        VrStop();
-        Finish();
-      });
+      Finish();
       return;
     }
   }
