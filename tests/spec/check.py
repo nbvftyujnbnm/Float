@@ -102,7 +102,7 @@ def cpp_args(name):
 
 
 blocks = [b.split() for b in re.findall(r'^```\n(.*?)^```', chapter(spec, 5), re.M | re.S)]
-for i, name in enumerate(('kBaseArgs', 'kSaverArgs', 'kVrArgs')):
+for i, name in enumerate(('kBaseArgs', 'kSaverArgs', 'kVrArgs', 'kVrEditionArgs')):
     got = blocks[i] if i < len(blocks) else []
     have = cpp_args(name)
     if got != have:

@@ -1939,6 +1939,19 @@ void Step() {
              !twice && t.unread == 0 && t.kinds[vrbench::kHostDiscord] == 1 && t.kinds[vrbench::kHostMain] == 1 &&
                  t.kinds[vrbench::kBrowser] == 1 && t.kinds[vrbench::kRenderer] >= 2,
              std::wstring(sum) + kinds + (twice ? L" | a PID twice" : L""));
+      // #13 P1: trimming spares the processes the other window uses while its memory target
+      // is not LOW (its mark set here as if it were, then taken off: as if in use).
+      if (HWND main = FindWindowW(kMainClass, nullptr)) {
+        bool marked = SetPropW(main, kMemoryLowProp, reinterpret_cast<HANDLE>(1)) != FALSE;
+        int all = TrimProcessTree();
+        bool unmarked = RemovePropW(main, kMemoryLowProp) != nullptr;
+        int mine = TrimProcessTree();
+        Record(L"trim_other_window", marked && unmarked && all >= 4 && mine == 1,
+               L"the video window LOW: " + std::to_wstring(all) + L" processes trimmed" +
+                   (marked ? L"" : L" (its mark not set)") + L" | in use: " + std::to_wstring(mine) +
+                   (unmarked ? L"" : L" (its mark not taken off)") + L" | " + std::to_wstring(t.processes) +
+                   L" processes in all");
+      }
       if (HWND main = FindWindowW(kMainClass, nullptr)) PostMessageW(main, WM_CLOSE, 0, 0);  // the peer: done
       // Discord's analytics: answered by Float (204), not by Discord (401 or 400 without a login).
       Eval(L"String(window.__sci)", [](const std::wstring& r) {
@@ -2039,6 +2052,12 @@ namespace vt {
 RECT g_start{};          // where the test put the window
 std::wstring g_before;   // the capture before the page turned green (then: before it changed every frame)
 ULONGLONG g_rateAt = 0;  // when the page started changing every frame
+// #13 P1: the page resting out of sight
+double g_restT0 = -1;          // the video's time before (vstats), ...
+ULONGLONG g_restT0At = 0;      // ... read then
+unsigned g_restArrived = 0, g_restCopied = 0;  // the capture's frames once it rested
+std::wstring g_restDetail;
+bool g_restOk = false;
 double g_cssW = 0, g_ratio = 0;  // the page's CSS width and devicePixelRatio before G-2's half
 long g_texW = 0;                 // the capture's width then
 
@@ -2091,6 +2110,12 @@ std::wstring Where() {
          (WindowOffTaskbar() ? L", out of the taskbar" : L"") + (Owned() ? L", owned (out of Alt+Tab)" : L"") +
          (ToolWindow() ? L", tool window" : L"") +
          (WindowParked() ? L", parked" : L"");
+}
+
+// The video's time in a "vstats:t,..." message (float.js), or -1.
+double VideoTime(const std::wstring& m) {
+  if (m.compare(0, 7, L"vstats:") != 0) return -1;
+  return wcstod(m.c_str() + 7, nullptr);
 }
 
 long Frames(const std::wstring& r) {
@@ -2237,8 +2262,11 @@ void Step() {
              std::wstring err;
              if (!VrTestBench(&err)) {
                Record(L"vr_bench_states", false, L"not started: " + err);
-               g_step = 9;  // on to the desktop
-               Animate(false, [] { Next(10); });
+               g_step = 13;  // on to the desktop
+               Animate(false, [] {
+                 OnCommand(IDM_DESKTOP);
+                 Next(800);
+               });
                return;
              }
              Next(20000);
@@ -2311,13 +2339,85 @@ void Step() {
     case 9: {
       Record(L"vr_bench_video_frame", g_vstatsMsg.find(L",64,36,") != std::wstring::npos,
              g_vstatsMsg.empty() ? L"no vstats from the frame" : g_vstatsMsg, false);
+      // #13 P1: out of sight for 2 s and not in use (VrRestAway), the page rests: not
+      // drawn, so no frames come though it changes every frame; its video goes on.
+      g_restT0 = VideoTime(g_vstatsMsg);
+      g_restT0At = GetTickCount64();
+      VrTestAway(true);
+      Next(3000);
+      return;
+    }
+    case 10:
+      g_restOk = VrPageResting();
+      g_restDetail = g_restOk ? L"resting 3 s after going out of sight" : L"not resting 3 s after going out of sight";
+      VrTestCounts(&g_restArrived, &g_restCopied);
+      g_vstatsMsg.clear();
+      RunScript(L"window.__float&&__float.stats()");
+      Next(1500);
+      return;
+    case 11: {
+      unsigned a = 0, c = 0;
+      VrTestCounts(&a, &c);
+      bool still = VrPageResting() && a - g_restArrived <= 1 && c == g_restCopied;
+      g_restDetail += L" | resting 1.5 s: " + std::to_wstring(a - g_restArrived) + L" frames came, " +
+                      std::to_wstring(c - g_restCopied) + L" copied";
+      double t1 = VideoTime(g_vstatsMsg), wall = (GetTickCount64() - g_restT0At) / 1000.0;
+      wchar_t b[160];
+      std::swprintf(b, 160, L"the video (a child frame's) from %.2f s to %.2f s in %.1f s, the last %.1f s of it resting",
+                    g_restT0, t1, wall, wall - 2.0);
+      Record(L"vr_rest_video", g_restT0 >= 0 && t1 >= 0 && t1 - g_restT0 >= wall * 0.5, b, false);
+      // In sight again: drawn at once, but before its new picture the trigger does not click the old one.
+      VrTestAway(false);
+      RECT r = WebViewRect();
+      float x = (r.right - r.left) / 2.0f, y = (r.bottom - r.top) / 2.0f;
+      bool dropped = !VrTestPointer(301 /*VREvent_MouseButtonDown*/, x, y, 0);
+      VrTestPointer(302 /*VREvent_MouseButtonUp*/, x, y, 0);
+      g_restDetail += dropped ? L" | the trigger on the old picture: dropped" : L" | the trigger on the old picture: CLICKED";
+      g_restOk = g_restOk && still && dropped;
+      VrTestCounts(&g_restArrived, &g_restCopied);
+      Next(1200);
+      return;
+    }
+    case 12: {
+      unsigned a = 0, c = 0;
+      VrTestCounts(&a, &c);
+      DWORD px = 0;
+      bool drawn = false;
+      long ms = VrTestWoke(&px, &drawn);
+      // Its first picture is the page (green, changing), not the empty window captured while it rested.
+      bool page = px == 0xff00c800 || px == 0xff00c400;
+      RECT r = WebViewRect();
+      float x = (r.right - r.left) / 2.0f, y = (r.bottom - r.top) / 2.0f;
+      bool click = VrTestPointer(301, x, y, 0) && VrTestPointer(302, x, y, 0);
+      wchar_t b[200];
+      std::swprintf(b, 200, L" | awake: %u frames came, %u copied in 1.2 s; the first copied %ld ms after waking (%ls), "
+                            L"its middle %08lx; the trigger then: %ls",
+                    a - g_restArrived, c - g_restCopied, ms, drawn ? L"after float.js said drawn" : L"after 1 s",
+                    (unsigned long)px, click ? L"clicked" : L"DROPPED");
+      g_restDetail += b;
+      Record(L"vr_rest_away", g_restOk && !VrPageResting() && c > g_restCopied && ms >= 0 && page && click, g_restDetail);
+      // #13 P1: used in VR (the trigger held), as if active: TrimInBackground's LOW ends.
+      g.background = true;
+      UpdateMemoryTarget();
+      g_restOk = g.memLow;
+      VrTestPointer(301, x, y, 0);
+      Next(400);
+      return;
+    }
+    case 13: {
+      bool fore = !g.background && !g.memLow;
+      Record(L"vr_use_foreground", g_restOk && fore,
+             std::wstring(L"background, LOW: ") + (g_restOk ? L"yes" : L"NO") + L" | the trigger held 0.4 s: " +
+                 (fore ? L"foreground, NORMAL" : g.background ? L"still background" : L"memory target still LOW"));
+      RECT r = WebViewRect();
+      VrTestPointer(302, (r.right - r.left) / 2.0f, (r.bottom - r.top) / 2.0f, 0);
       Animate(false, [] {
         OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
         Next(800);
       });
       return;
     }
-    case 10: {
+    case 14: {
       // On the desktop: where it was, all of its pixels (G-2).
       auto same = [](const RECT& r) {
         return r.left == g_start.left && r.top == g_start.top && r.right == g_start.right && r.bottom == g_start.bottom;

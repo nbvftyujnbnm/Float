@@ -644,6 +644,16 @@
     }
   }
 
+  // ---- drawn again (#13 P1) ----------------------------------------------
+  // FloatVR hides a page nobody sees in VR. Shown again, two animation frames
+  // after it is visible it has been drawn: Float copies the window to VR from
+  // then on, not the empty window it may capture in between.
+  if (TOP) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') requestAnimationFrame(() => requestAnimationFrame(() => send('vdrawn')));
+    });
+  }
+
   Object.defineProperty(window, '__float', {
     value: Object.freeze({
       fit: (on, wait, request) => fit(!!on, !!wait, request),

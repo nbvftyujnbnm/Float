@@ -40,6 +40,15 @@ const wchar_t kVrArgs[] = L"--disable-features=CalculateNativeWinOcclusion";
 #else
 const wchar_t kVrArgs[] = L"";
 #endif
+// FloatVR (#13 P1): a page rests out of sight (WebView2 hidden), maybe for long.
+// After 5 min hidden, Chromium wakes a silent page's timers once a minute: the
+// Discord window would miss its connection's heartbeat (about every 41 s).
+// FloatVR has its own WebView2 data, so Float.exe's arguments are not affected.
+#ifdef FLOAT_VR_EDITION
+const wchar_t kVrEditionArgs[] = L"--disable-features=IntensiveWakeUpThrottling";
+#else
+const wchar_t kVrEditionArgs[] = L"";
+#endif
 
 // Any Evergreen runtime from the first stable release on is accepted; newer
 // APIs are probed with QueryInterface and skipped when missing.
@@ -313,6 +322,10 @@ void OnWebMessage(const std::wstring& m) {
     SelfTestOnMessage(m);
 #endif
     LeavePlayer();
+    return;
+  }
+  if (m == L"vdrawn") {  // #13 P1: drawn again after resting in VR
+    VrPageDrawn();
     return;
   }
   if (m.compare(0, 7, L"vstats:") == 0) {  // #13: the video's progress, while the VR load is measured
@@ -797,7 +810,7 @@ void OnControllerCreated(ICoreWebView2Controller* c) {
           }).Get(), &t);
 
   Layout();
-  g.ctrl->put_IsVisible(!IsIconic(g.hwnd));
+  UpdatePageVisible();
   if (GetForegroundWindow() == g.hwnd && !g.urlBar)
     g.ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
   InitialNavigation();
@@ -895,8 +908,8 @@ std::wstring MediaBufferArgs() {
 }
 
 std::wstring BrowserArguments() {
-  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", kVrArgs, MediaBufferArgs(),
-                           g.cfg.browserArgs});
+  return MergeBrowserArgs({kBaseArgs, g.cfg.memorySaver ? kSaverArgs : L"", kVrArgs, kVrEditionArgs,
+                           MediaBufferArgs(), g.cfg.browserArgs});
 }
 
 void BrowserShutdown() {
@@ -905,6 +918,7 @@ void BrowserShutdown() {
   lightHomeNavigation = 0;
   lightHomeRetryUrl.clear();
   g.fitShown = g.trimNow = g.memLow = false;
+  if (g.hwnd) RemovePropW(g.hwnd, kMemoryLowProp);
   if (g.ctrl) g.ctrl->Close();
   g.wv.Reset();
   g.ctrl.Reset();
@@ -978,37 +992,6 @@ void OnFitShown(bool shown) {
     if (shown && g.cfg.trimInFit) SetTimer(g.hwnd, kTrimTimer, 5000, nullptr);
   }
   UpdateMemoryTarget();
-}
-
-// LOW makes WebView2 trim the page's renderer. The other processes are
-// trimmed here: Float itself, and the WebView2 processes it started (browser,
-// GPU, utilities, crash handler; renderers too where Windows lets Float open them).
-// Their pages go to the standby list; what playback keeps using is faulted
-// straight back, the rest stays out until it is needed.
-void TrimProcessTree() {
-  struct Entry { DWORD pid, parent; bool wv; };
-  std::vector<Entry> all;
-  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (snap != INVALID_HANDLE_VALUE) {
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-      all.push_back({pe.th32ProcessID, pe.th32ParentProcessID,
-                     _wcsicmp(pe.szExeFile, L"msedgewebview2.exe") == 0});
-    CloseHandle(snap);
-  }
-  std::vector<DWORD> tree{GetCurrentProcessId()};
-  for (size_t i = 0; i < tree.size(); ++i) {
-    for (const auto& e : all) {
-      if (e.parent != tree[i] || !e.wv) continue;
-      tree.push_back(e.pid);
-      if (HANDLE h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.pid)) {
-        SetProcessWorkingSetSize(h, (SIZE_T)-1, (SIZE_T)-1);
-        CloseHandle(h);
-      }
-    }
-  }
-  SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
 namespace {
@@ -1144,6 +1127,39 @@ std::vector<vrbench::Proc> FloatProcessSet(bool counters) {
   return set;
 }
 
+const wchar_t kMemoryLowProp[] = L"FloatMemoryLow";
+
+// LOW makes WebView2 trim the page's renderer. The other processes are
+// trimmed here: Float itself, and the WebView2 processes of its browser (the
+// browser, the GPU process, utilities, renderers where Windows lets Float open
+// them). Their pages go to the standby list; what playback keeps using is
+// faulted straight back, the rest stays out until it is needed.
+// #13 P1: the browser is shared with the other Float window (the Discord
+// window, or the video one). While that one is in use (its memory target not
+// LOW: no kMemoryLowProp), only Float itself: the shared processes, its host
+// and its renderer are working for it. The last of the two to go LOW trims them.
+int TrimProcessTree() {
+  int n = SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1) ? 1 : 0;
+  DWORD self = GetCurrentProcessId();
+  HWND other = FindWindowW(g.discord ? kMainClass : kDiscordClass, nullptr);
+  DWORD otherPid = 0;
+  if (other && !GetPropW(other, kMemoryLowProp)) GetWindowThreadProcessId(other, &otherPid);
+  if (otherPid && otherPid != self) {  // in use, if it is this same Float (another copy has a browser of its own)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, otherPid);
+    bool same = h && _wcsicmp(ImagePath(h).c_str(), ImagePath(GetCurrentProcess()).c_str()) == 0;
+    if (h) CloseHandle(h);
+    if (same) return n;
+  }
+  for (const vrbench::Proc& p : FloatProcessSet(false)) {
+    if (p.pid == self || !p.born) continue;  // unread: maybe not ours any more
+    HANDLE h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.pid);
+    if (!h) continue;
+    if (BornAt(h) == p.born && SetProcessWorkingSetSize(h, (SIZE_T)-1, (SIZE_T)-1)) ++n;  // the same process
+    CloseHandle(h);
+  }
+  return n;
+}
+
 // Float and the WebView2 processes of its browser (shared with the other Float
 // window): renderers, the GPU process, utilities.
 std::vector<DWORD> FloatProcesses() {
@@ -1174,8 +1190,18 @@ void UpdateMemoryTarget() {
   bool low = IsIconic(g.hwnd) || (g.fitShown && g.trimNow) || g.background;
   if (FAILED(w19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                                : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL))) return;
+  // Marked first: the other window, trimming, sees this one LOW too.
+  if (low) SetPropW(g.hwnd, kMemoryLowProp, reinterpret_cast<HANDLE>(1));
+  else RemovePropW(g.hwnd, kMemoryLowProp);
   if (low && !g.memLow && (g.cfg.trimInFit || g.background)) TrimProcessTree();
   g.memLow = low;
+}
+
+// The page drawn (WebView2 visible), or not: minimized, or (#13 P1) resting in
+// VR (out of sight and not in use) or hidden for the measurement. Not drawn, it
+// gives the capture no frames and the GPU no work; its video and sound go on.
+void UpdatePageVisible() {
+  if (g.ctrl && g.hwnd) g.ctrl->put_IsVisible(!IsIconic(g.hwnd) && !VrPageResting());
 }
 
 void SetMuted(bool on) {

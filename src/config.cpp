@@ -137,6 +137,7 @@ void ConfigInit() {
   c.vrJapanese = ReadInt(L"VrJapanese", c.vrJapanese) != 0;
   c.vrYieldGpu = ReadInt(L"VrYieldGpu", c.vrYieldGpu) != 0;
   c.vrMaxFps = Clamp(ReadInt(L"VrMaxFps", c.vrMaxFps), 0, 240);
+  c.vrRestAway = ReadInt(L"VrRestAway", c.vrRestAway) != 0;
   c.vrPixelDensity = Clamp(ReadInt(L"VrPixelDensity", c.vrPixelDensity), 0, 400);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
@@ -199,6 +200,8 @@ void ConfigInit() {
     WriteInt(L"VrYieldGpu", c.vrYieldGpu);
   if (kVrEdition && GetPrivateProfileIntW(kSec, L"VrMaxFps", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrMaxFps", c.vrMaxFps);
+  if (kVrEdition && GetPrivateProfileIntW(kSec, L"VrRestAway", -1, g.iniPath.c_str()) == (UINT)-1)
+    WriteInt(L"VrRestAway", c.vrRestAway);
   if (kVrEdition && GetPrivateProfileIntW(kSec, L"VrPixelDensity", -1, g.iniPath.c_str()) == (UINT)-1)
     WriteInt(L"VrPixelDensity", c.vrPixelDensity);
   if (GetPrivateProfileIntW(kSec, L"MaxVideoHeight", -1, g.iniPath.c_str()) == (UINT)-1)

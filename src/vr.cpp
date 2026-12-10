@@ -571,6 +571,17 @@ struct Vr {
   // V-3e: on a hand (VrGlance), shown like a watch: while the wrist is turned up and looked at.
   vrpose::Aim glance;
   bool hidden = false;         // the window is hidden for now (the wrist not looked at)
+  // #13 P1: the page rests (not drawn) while nobody sees it in VR.
+  bool resting = false;        // WebView2 hidden now
+  ULONGLONG awayAt = 0;        // out of sight and not in use since then (0: it is not)
+  ULONGLONG wokeAt = 0;        // drawn again then, its new picture not copied yet (0: not waking)
+  ULONGLONG drawnAt = 0;       // ... float.js said it was drawn then
+#ifdef FLOAT_SELFTEST
+  ULONGLONG testWokeFrom = 0;  // woken then, its first picture not copied yet
+  long testWokeMs = -1;        // ... copied this long after
+  DWORD testWokePixel = 0;     // ... its middle
+  bool testWokeDrawn = false;  // ... after float.js said the page was drawn (else after 1 s)
+#endif
   // V-3f: Japanese input. What SteamVR's keyboard gave in romaji, its readings
   // word by word as the IME converts them, then the candidates on the bar.
   uint64_t typedFor = kKeyNone;  // the keyboard it came from (kKeyEdit / kKeyNavigate)
@@ -974,6 +985,26 @@ double ClickSlop() {
   return vrpose::ClickSlop(std::max(0.05, ActiveWidth() / 100.0), WindowDistance(), page);
 }
 
+// #13 P1: the page shown again after resting has been drawn for 50 ms (float.js
+// "vdrawn"), or 1 s has gone by: its newest picture is the page, not the empty
+// window captured while it was hidden. Then waking is over.
+bool WokenUp() {
+  if (!g_vr.wokeAt) return true;
+  ULONGLONG now = GetTickCount64();
+  if ((g_vr.drawnAt && now - g_vr.drawnAt >= 50) || now - g_vr.wokeAt >= 1000) {
+#ifdef FLOAT_SELFTEST
+    g_vr.testWokeDrawn = g_vr.drawnAt != 0;
+#endif
+    g_vr.wokeAt = g_vr.drawnAt = 0;
+    return true;
+  }
+  return false;
+}
+
+// The picture in VR is older than the page (it rests, or is waking): the
+// trigger does not click on it, as what it shows may have moved.
+bool PictureStale() { return g_vr.resting || !WokenUp(); }
+
 // A laser event on an overlay -> the page, at the point PointAt last set. With
 // the trigger held, the page gets the press once it is a click (let go) or a
 // drag (moved past the slop): a shaking hand does not drag or select (#7).
@@ -993,6 +1024,7 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
     }
     case vr::VREvent_MouseButtonDown:
       if (button != vr::VRMouseButton_Left) return false;  // the trigger; other buttons stay with SteamVR
+      if (PictureStale()) return false;  // #13 P1: dropped (its release too: nothing is down)
       g_vr.pressTick = GetTickCount64();
       p.Start(g_vr.lastX, g_vr.lastY, g_vr.pressTick, ClickSlop());
       return true;
@@ -1735,7 +1767,7 @@ void BenchShow(int state) {
   bool off = state == kBenchHidden;
   if (g_vr.benchOff == off) return;
   g_vr.benchOff = off;
-  if (g.ctrl) g.ctrl->put_IsVisible(off ? FALSE : !IsIconic(g.hwnd));  // hidden: no frames to copy
+  UpdatePageVisible();  // hidden: no frames to copy
   if (off) CloseToast(false);
   GlanceHand();
 }
@@ -2066,6 +2098,42 @@ void AimLaser() {
   bool busy = (g_vr.mouseTick && now - g_vr.mouseTick < 1500) || g_vr.press.down ||
               g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || g_vr.keyboardUp;
   SetLaser(g_vr.aim.Update(can, pointed, busy, now));
+}
+
+// #13 P1: Float in use in VR: the laser on it, the trigger, the keyboard, the
+// tab, the bar's menu, kanji to choose, the window held.
+bool InUse(ULONGLONG now) {
+  return g_vr.laser || g_vr.press.down || g_vr.keyboardUp || g_vr.dashShown || g_vr.menu || !g_vr.cands.empty() ||
+         g_vr.holder != vr::k_unTrackedDeviceIndexInvalid || (g_vr.mouseTick && now - g_vr.mouseTick < 1500);
+}
+
+// #13 P1, FloatVR off the screens (VrRestAway): out of the headset's sight (or
+// the hand's window not looked at) for 2 s and not in use, the page rests: not
+// drawn (WebView2 hidden), so no frames and no GPU work for them; its video and
+// sound go on. Back in sight it is drawn at once; VR keeps the last picture
+// until the new one (WokenUp), and the trigger does not click till then.
+// Not while measuring (G-0 shows and hides it itself), nor with the page on the desktop.
+const ULONGLONG kRestMs = 2000;
+
+void RestStep() {
+  ULONGLONG now = GetTickCount64();
+  bool use = InUse(now);
+  WindowVrUse(use ? 1 : 0);  // TrimInBackground counts from the end of use
+  bool can = kVrEdition && g.cfg.vrRestAway && WindowParked() && !g_vr.benchAt &&
+             ((g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) || g_vr.captureOnly);
+  bool away = can && !use && !InSight();
+  if (!away) g_vr.awayAt = 0;
+  else if (!g_vr.awayAt) g_vr.awayAt = now;
+  bool rest = away && now - g_vr.awayAt >= kRestMs;
+  if (rest == g_vr.resting) return;
+  g_vr.resting = rest;
+  g_vr.wokeAt = rest ? 0 : now;
+  g_vr.drawnAt = 0;
+#ifdef FLOAT_SELFTEST
+  g_vr.testWokeFrom = g_vr.wokeAt;
+  g_vr.testWokeMs = -1;
+#endif
+  UpdatePageVisible();
 }
 
 // ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
@@ -2548,6 +2616,10 @@ void Disconnect() {
   g_vr.capture.Stop();
   g_vr.captureOnly = false;
   g_vr.testAway = false;
+  g_vr.resting = false;  // #13 P1: drawn again (the desktop's, or VR's next time)
+  g_vr.awayAt = g_vr.wokeAt = g_vr.drawnAt = 0;
+  UpdatePageVisible();
+  WindowVrUse(-1);
   g_vr.serverPid = 0;
   g_vr.picture = 1.0;
   g_vr.pictureAt = 0;
@@ -2786,6 +2858,7 @@ bool VrTimer(UINT id) {
   ToastStep();
   BenchStep();
   AimLaser();
+  RestStep();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   FitPicture();
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
@@ -2827,6 +2900,7 @@ static bool CopyDue() {
 // distance from the head (WindowDistance).
 static void FitPicture() {
   if (!kVrEdition || !g_vr.system || !g_vr.overlay || g_vr.handle == vr::k_ulOverlayHandleInvalid) return;
+  if (g_vr.resting) return;  // #13 P1: not drawn now; from when it is
   ULONGLONG now = GetTickCount64();
   if (g_vr.pictureAt && now - g_vr.pictureAt < 1000) return;
   g_vr.pictureAt = now;
@@ -2850,7 +2924,7 @@ static void FitPicture() {
 // headset's sight, the tab closed): no copy, no texture to SteamVR; it is kept.
 static void FrameStep() {
   if (!g_vr.capture.Pending()) return;
-  if (ID3D11Texture2D* tex = g_vr.capture.Next((g_vr.dashShown || InSight()) && CopyDue())) {
+  if (ID3D11Texture2D* tex = g_vr.capture.Next((g_vr.dashShown || InSight()) && CopyDue() && !PictureStale())) {
     g_vr.copiedAt = NowMs();
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
@@ -2867,6 +2941,14 @@ static void FrameStep() {
       g_vr.overlay->SetOverlayTexture(g_vr.handle, &t);
       ++g_vr.sent;
     }
+#ifdef FLOAT_SELFTEST
+    if (g_vr.testWokeFrom) {  // #13 P1: the first picture after resting
+      RECT c = WebViewRect();  // the middle of the page
+      g_vr.testWokePixel = g_vr.capture.Pixel((UINT)(c.left + c.right) / 2, (UINT)(c.top + c.bottom) / 2);
+      g_vr.testWokeMs = (long)(GetTickCount64() - g_vr.testWokeFrom);
+      g_vr.testWokeFrom = 0;
+    }
+#endif
     if (g_vr.dashShown) ShowDash();  // the tab: only while it is open
   }
 }
@@ -2883,6 +2965,25 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 
 void VrTestAway(bool away) { g_vr.testAway = away; }
+
+void VrTestCounts(unsigned* arrived, unsigned* copied) {
+  *arrived = g_vr.capture.Arrived();
+  *copied = g_vr.capture.Frames();
+}
+
+#ifdef FLOAT_SELFTEST
+long VrTestWoke(DWORD* pixel, bool* drawn) {
+  *pixel = g_vr.testWokePixel;
+  *drawn = g_vr.testWokeDrawn;
+  return g_vr.testWokeMs;
+}
+#endif
+
+bool VrPageResting() { return g_vr.benchOff || g_vr.resting; }
+
+void VrPageDrawn() {
+  if (g_vr.wokeAt && !g_vr.drawnAt) g_vr.drawnAt = GetTickCount64();
+}
 
 bool VrTestBench(std::wstring* error) { return BenchStart(error, 300, 3000, 800); }
 const vrbench::Phase* VrTestBenchPhases() { return g_vr.bench; }
@@ -3010,6 +3111,16 @@ bool VrCaptureTestStart(std::wstring* error) {
 }
 std::wstring VrCaptureTestResult() { return L"null"; }
 void VrTestAway(bool) {}
+void VrTestCounts(unsigned* arrived, unsigned* copied) { *arrived = *copied = 0; }
+#ifdef FLOAT_SELFTEST
+long VrTestWoke(DWORD* pixel, bool* drawn) {
+  *pixel = 0;
+  *drawn = false;
+  return -1;
+}
+#endif
+bool VrPageResting() { return false; }
+void VrPageDrawn() {}
 bool VrTestBench(std::wstring* error) {
   if (error) *error = L"no VR in this build";
   return false;

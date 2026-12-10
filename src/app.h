@@ -42,6 +42,7 @@ struct Config {
   bool vrJapanese = true;           // romaji from SteamVR's keyboard converted by the system's Japanese IME
   bool vrYieldGpu = true;           // FloatVR in VR: Chromium's GPU work below the game's (G-3)
   int vrMaxFps = 30;                // FloatVR: at most this many new pictures a second to SteamVR (0 = every frame; G-4)
+  bool vrRestAway = true;           // FloatVR: the page not drawn while out of sight 2 s and not in use (#13 P1)
   int vrPixelDensity = 100;         // FloatVR: the page's pixels in VR, % of the headset's density (0 = the window's; G-2)
   int maxVideoHeight = 720;         // highest video resolution a page is offered (0 = no limit)
   bool trimInFit = true;            // memory target LOW while only the video is shown
@@ -175,6 +176,9 @@ bool WindowCreate(int nCmdShow);
 // screens while it is (unless the tray's "on the desktop too"), back when not.
 void WindowVrChanged();
 bool WindowParked();  // FloatVR: the desktop window is off the screens
+// #13 P1: Float used in VR (the laser, the trigger, the keyboard, the tab) as
+// if active on the desktop: 1 in use, 0 not, -1 not in VR (TrimInBackground).
+void WindowVrUse(int use);
 bool WindowOffTaskbar();  // ... and its taskbar button is taken away
 // G-2, FloatVR off the screens: the page drawn at this share (0.1..1) of its
 // pixels on the desktop, its CSS size the same. 1 on the desktop.
@@ -225,6 +229,10 @@ bool VrCaptureTestStart(std::wstring* error);
 bool VrBenchStart(std::wstring* error);
 bool VrBenching();
 bool VrGpuYielded();  // G-3: Chromium's GPU process now is below normal (set by FloatVR; Windows does not let it be read)
+// #13 P1: the page is not to be drawn now (out of sight in VR and not in use, or
+// hidden for the measurement): UpdatePageVisible hides it.
+bool VrPageResting();
+void VrPageDrawn();  // float.js "vdrawn": the page has been drawn since it was shown again
 
 // update.cpp: once per start, is there a newer release?
 void UpdateCheckStart(DWORD delayMs);
@@ -235,6 +243,13 @@ void UpdateOpenPage();                    // its release page, in the default br
 std::wstring VrCaptureTestResult();
 // Self-test: as if the headset did not see the window (V-4: its texture is not updated).
 void VrTestAway(bool away);
+// Self-test (#13 P1): the page rests (VrPageResting); the capture's frames: arrived, copied.
+void VrTestCounts(unsigned* arrived, unsigned* copied);
+#ifdef FLOAT_SELFTEST
+// ... the first picture copied after it rested: ms after waking (-1: none yet), its middle pixel,
+// whether float.js said the page was drawn first (else 1 s went by).
+long VrTestWoke(DWORD* pixel, bool* drawn);
+#endif
 // Self-test: the system's Japanese IME asked for kanji (V-3f), then its answer as JSON.
 void VrTestKanjiStart(const std::wstring& reading);
 std::wstring VrTestKanjiResult();
@@ -290,7 +305,11 @@ void SwitchYouTubePage();      // player page <-> YouTube watch page for the sam
 void NavigatePending();        // a navigation queued from inside an event handler
 void OnFitShown(bool shown);   // the page fitted (or released) a video
 void UpdateMemoryTarget();     // LOW while minimized or fitted, else NORMAL
-void TrimProcessTree();        // working sets of Float and the WebView2 helpers
+// Working sets of Float, and of the WebView2 processes unless the other Float
+// window uses them (#13 P1). How many processes were trimmed.
+int TrimProcessTree();
+void UpdatePageVisible();      // the page drawn: not minimized, not resting in VR (#13 P1)
+extern const wchar_t kMemoryLowProp[];  // on a window whose memory target is LOW (the other window reads it)
 std::wstring HomeHtml();
 std::wstring BrowserArguments();  // the WebView2 command line Float uses
 

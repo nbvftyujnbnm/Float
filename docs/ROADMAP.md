@@ -78,7 +78,7 @@ FloatVR を VRChat と同時に使うときに、ゲームのフレーム時間�
 | # | 段階 | 状態 |
 |---|---|---|
 | P0 | 計測：2 つの窓のプロセスを重複なく数える（F-V12）、VR の負荷の計測を 3 状態（出す・視界外・隠す）とメモリ・CPU・ページフォールト・取り込みの数・復帰までの時間に広げる（F-V10）、実機の測り方（[MEASUREMENTS](MEASUREMENTS.md)） | **実装済み**（2026-12-10）。CI で取り込みだけの計測と 2 窓の数え方を確かめる。動画の進み・デコードの解像度も（子フレームの中の動画は float.js がフレーム間で上へ送る）。memtest にも 2 窓の構成（`default+vr+discord`）。残り：実機の数字（ログイン済みの Discord・YouTube の実再生・長時間） |
-| P1 | 視界外で WebView2 の描画も止める（`IsVisible=false`、ヒステリシス付き）、VR の中の操作状態を `MemoryUsageTargetLevel` に反映、2 窓の強制 trim の調停、明示的な休止（`TrySuspend`） | 未着手。P0 の「視界外」と「隠す」の差が見込み |
+| P1 | 視界外で WebView2 の描画も止める（`IsVisible=false`、ヒステリシス付き）、VR の中の操作状態を `MemoryUsageTargetLevel` に反映、2 窓の強制 trim の調停、明示的な休止（`TrySuspend`） | **実装済み**（2026-12-10）：視界外で使わずに 2 秒でページを休ませる（`VrRestAway`、SPEC F-E8。戻ったら描き直しを待ってから VR へ送り、その間はクリックしない）。VR の中で使っている間はアクティブ扱い（`TrimInBackground`）。2 窓の trim の調停（F-D8）。FloatVR は `IntensiveWakeUpThrottling` を切る。**見送り**：`TrySuspend` と明示的な休止。P0 の CI で「隠す」の CPU はすでに 0.0%（スクリプトとタイマーを止める上積みは小さい）のに、止めると Discord の接続と通知が切れ、再開にも時間がかかる。実機で「隠す」の RAM が問題になったら P3 で再検討。残り：実機での効果（「視界外」と「隠す」の GPU・合成時間の差） |
 | P2 | 取り込みの上流：`MinUpdateInterval`、`DirtyRegionMode`、長い視界外での取り込みの停止・再作成、パネルの大きさに応じた解像度の上限、2 つの D3D11 デバイスの実コスト | 未着手 |
 | P3 | ページのメモリ：`MediaBufferMB`・`BufferAhead` の組み合わせ、画質の上限、Discord の設定の案内、軽量ホームのサムネイル、Chromium のフラグの A/B | 未着手 |
 

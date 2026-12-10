@@ -37,8 +37,9 @@ JSON の読み方（段ごと：`shown`・`away`・`hidden`）：
 | `capture` | 取り込みのコマ（`framesPerSecond`）、コピー（`copiesPerSecond`）、SteamVR に渡した数（`toSteamVrPerSecond`）、各段の初めから最初の新しい絵までの時間（`firstPictureMs`、来なければ `null`） |
 | `video` | 測った窓のページの動画：再生の進み（`playedPerSecond`、1 なら止まらず再生）、表示したコマ（`framesPerSecond`）、落としたコマ（`droppedFrames`）、動画の大きさ（`size`、デコードしている解像度）。動画がない（Discord の窓など）ときは `null`。動画の数字が欲しいときは動画の窓で測る |
 
-`shown` と `hidden` の差が Float を出していることの負荷。`away` と `hidden` の差が、視界外でもページの描画を止めれば
-（#13 P1）減らせる分の見込み。`summary` は VR の中のカードと同じ文。ページのアドレス・題名・メッセージは書かない。
+`shown` と `hidden` の差が Float を出していることの負荷。`away` と `hidden` の差が、視界外でもページの描画を止めて
+減らせる分（#13 P1 で、視界外で使わずに 2 秒たつとページを休ませる（`VrRestAway=1`）ようにした。計測の間は休ませないので、
+`away` は休ませる前の状態、`hidden` が休ませた状態）。`summary` は VR の中のカードと同じ文。ページのアドレス・題名・メッセージは書かない。
 
 ## VR の負荷の計測の 3 状態（CI、取り込みだけ、2026-12-10、5d76e96）
 
@@ -57,6 +58,9 @@ FloatVR の self-test（`vr_bench_states`）：SteamVR なしの取り込みだ�
 - WS は隠すほうが少し多い（順番の影響：隠すは計測の真ん中）。確保量はどれも同じ。
 - 2 つの窓（Discord の窓の self-test、`processes_both_windows`）：8 プロセス（ホスト 2・ブラウザー 1・レンダラー 2・GPU 1・ユーティリティ 1・
   その他 1）、読めないもの 0、合計 WS 71.9 MB、専有 WS 34.1 MB、確保量 317.6 MB。共有のブラウザー・GPU は 1 回だけ。
+- 再生中のメモリ（memtest、ローカル 720p、bb75564）：`default+vr` 92.2 MB／専有 41.0 MB／確保量 124.6 MB／6 プロセス、
+  `default+vr+discord`（Discord の窓を並べる。中身は文字だけのページ）110.9 MB／51.7 MB／159.8 MB／9 プロセス。
+  2 つ目の窓の上乗せは合計 WS +18.7 MB、専有 WS +10.7 MB、確保量 +35.2 MB、+3 プロセス（ログインした Discord の実際の重さは実機で）。
 
 ## 再生を続けたときの増加（`MediaBufferMB`、CI、2026-12-09、05293d2）
 

@@ -29,6 +29,7 @@ const DWORD kCornerDefault = 0, kCornerNone = 1, kCornerSmall = 3;
 WNDPROC g_editProc = nullptr;
 HBRUSH g_barBrush = nullptr;
 bool g_active = false;
+int g_vrUse = -1;  // #13 P1: Float in use in VR (WindowVrUse): 1 yes, 0 no, -1 not in VR
 std::wstring g_pageTitle;
 
 const COLORREF kBarColor = RGB(30, 30, 30);
@@ -485,7 +486,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return TRUE;
     case WM_SIZE:
       if (g.ctrl) {
-        g.ctrl->put_IsVisible(wp != SIZE_MINIMIZED);
+        UpdatePageVisible();
         UpdateMemoryTarget();
       }
       Layout();
@@ -537,7 +538,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           g.background = false;
           UpdateMemoryTarget();
         }
-      } else if (g.cfg.trimInBackground) {
+      } else if (g.cfg.trimInBackground && g_vrUse != 1) {  // in use in VR: counted from its end
         SetTimer(hwnd, kIdleTimer, 15000, nullptr);
       }
       break;
@@ -665,7 +666,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (wp == kIdleTimer) {
         KillTimer(hwnd, kIdleTimer);
-        g.background = !g_active;
+        g.background = !g_active && g_vrUse != 1;
         UpdateMemoryTarget();
         return 0;
       }
@@ -729,6 +730,24 @@ void WindowVrChanged() {
 }
 
 bool WindowParked() { return g_parked; }
+
+// #13 P1: in VR, the laser, the trigger, the keyboard or the tab on Float is
+// use, as the focus is on the desktop (FloatVR's window off the screens never
+// has it). TrimInBackground's 15 s count from its end, or from VR's start.
+void WindowVrUse(int use) {
+  if (use == g_vrUse || !g.hwnd) return;
+  int was = g_vrUse;
+  g_vrUse = use;
+  if (use == 1) {
+    KillTimer(g.hwnd, kIdleTimer);
+    if (g.background) {
+      g.background = false;
+      UpdateMemoryTarget();
+    }
+  } else if ((was == 1 || use == 0) && !g_active && g.cfg.trimInBackground && !g.background) {
+    SetTimer(g.hwnd, kIdleTimer, 15000, nullptr);
+  }
+}
 bool WindowOffTaskbar() { return g_offTaskbar; }
 
 void WindowSetPicture(double k) {
