@@ -90,7 +90,7 @@ configure_file(${GEN_DIR}/version.h.tmp ${GEN_DIR}/version.h COPYONLY)
 # ---------------------------------------------------------------------------
 # Float.exe
 # ---------------------------------------------------------------------------
-add_executable(Float WIN32
+set(FLOAT_SOURCES
   src/main.cpp
   src/window.cpp
   src/browser.cpp
@@ -101,65 +101,85 @@ add_executable(Float WIN32
   src/update.cpp
   src/gpustats.cpp
   src/Float.rc)
+if(FLOAT_SELFTEST)
+  list(APPEND FLOAT_SOURCES src/selftest.cpp)
+endif()
 
 # SteamVR overlay: Windows.Graphics.Capture + OpenVR, all loaded only when used.
+set(FLOAT_HAS_VR OFF)
 if(FLOAT_VR AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT WV2_ARCH STREQUAL "arm64")
   include(cmake/openvr.cmake)
   float_fetch_openvr()   # -> OPENVR_INCLUDE_DIR, OPENVR_LICENSE
-  target_compile_definitions(Float PRIVATE FLOAT_VR=1)
-  target_include_directories(Float SYSTEM PRIVATE ${OPENVR_INCLUDE_DIR})
-  add_custom_command(TARGET Float POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENVR_LICENSE} $<TARGET_FILE_DIR:Float>/OpenVR-LICENSE.txt)
-  message(STATUS "SteamVR overlay: on (OpenVR ${OPENVR_TAG} header)")
+  set(FLOAT_HAS_VR ON)
+  message(STATUS "SteamVR overlay: on (OpenVR ${OPENVR_TAG} header); FloatVR.exe too")
 else()
   message(STATUS "SteamVR overlay: off")
 endif()
 
-if(FLOAT_SELFTEST)
-  target_sources(Float PRIVATE src/selftest.cpp)
-  target_compile_definitions(Float PRIVATE FLOAT_SELFTEST=1)
-  target_link_libraries(Float PRIVATE psapi)
-endif()
-
-target_include_directories(Float PRIVATE ${GEN_DIR} ${WV2_INCLUDE_DIR} src res)
 # Files embedded by Float.rc: rebuild the resources when they change.
 set_source_files_properties(src/Float.rc PROPERTIES OBJECT_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/float.js;${CMAKE_CURRENT_SOURCE_DIR}/src/home.html;${CMAKE_CURRENT_SOURCE_DIR}/src/selftest.html;${CMAKE_CURRENT_SOURCE_DIR}/src/Float.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/Float.ico;${GEN_DIR}/version.h")
-target_compile_definitions(Float PRIVATE UNICODE _UNICODE
-  "$<$<COMPILE_LANGUAGE:CXX>:WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;WINVER=0x0A00>")
 
-target_link_libraries(Float PRIVATE
-  ole32 oleaut32 user32 gdi32 shell32 shlwapi advapi32 dwmapi uuid version)
-
-if(MSVC)
-  set_property(TARGET Float PROPERTY
-    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")   # no VC++ redist needed
-  target_compile_options(Float PRIVATE
-    "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus;/EHsc>"
-    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CONFIG:Debug>>>:/O1;/GL;/Gy;/Gw>")
-  target_link_options(Float PRIVATE /MANIFEST:NO
-    "$<$<NOT:$<CONFIG:Debug>>:/LTCG;/OPT:REF;/OPT:ICF;/INCREMENTAL:NO>")
-  if(FLOAT_STATIC_LOADER)
-    target_compile_definitions(Float PRIVATE FLOAT_STATIC_LOADER=1)
-    target_link_libraries(Float PRIVATE ${WV2_NATIVE_DIR}/WebView2LoaderStatic.lib)
+# Float.exe (the PiP player) and, with VR, FloatVR.exe (the VR-only edition,
+# G-1: FLOAT_VR_EDITION) from the same source.
+function(float_executable target)
+  add_executable(${target} WIN32 ${FLOAT_SOURCES})
+  if(FLOAT_HAS_VR)
+    target_compile_definitions(${target} PRIVATE FLOAT_VR=1)
+    target_include_directories(${target} SYSTEM PRIVATE ${OPENVR_INCLUDE_DIR})
   endif()
-else()
-  target_compile_options(Float PRIVATE
-    "$<$<COMPILE_LANGUAGE:CXX>:-municode;-Wall;-Wextra;-Wno-unknown-pragmas;-Wno-missing-field-initializers;-Wno-cast-function-type;-ffunction-sections;-fdata-sections>"
-    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CONFIG:Debug>>>:-Os>")
-  target_link_options(Float PRIVATE -municode -static -Wl,--gc-sections
-    "$<$<NOT:$<CONFIG:Debug>>:-s>")
-endif()
+  if(FLOAT_SELFTEST)
+    target_compile_definitions(${target} PRIVATE FLOAT_SELFTEST=1)
+    target_link_libraries(${target} PRIVATE psapi)
+  endif()
 
+  target_include_directories(${target} PRIVATE ${GEN_DIR} ${WV2_INCLUDE_DIR} src res)
+  target_compile_definitions(${target} PRIVATE UNICODE _UNICODE
+    "$<$<COMPILE_LANGUAGE:CXX>:WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;WINVER=0x0A00>")
+
+  target_link_libraries(${target} PRIVATE
+    ole32 oleaut32 user32 gdi32 shell32 shlwapi advapi32 dwmapi uuid version)
+
+  if(MSVC)
+    set_property(TARGET ${target} PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")   # no VC++ redist needed
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus;/EHsc>"
+      "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CONFIG:Debug>>>:/O1;/GL;/Gy;/Gw>")
+    target_link_options(${target} PRIVATE /MANIFEST:NO
+      "$<$<NOT:$<CONFIG:Debug>>:/LTCG;/OPT:REF;/OPT:ICF;/INCREMENTAL:NO>")
+    if(FLOAT_STATIC_LOADER)
+      target_compile_definitions(${target} PRIVATE FLOAT_STATIC_LOADER=1)
+      target_link_libraries(${target} PRIVATE ${WV2_NATIVE_DIR}/WebView2LoaderStatic.lib)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:-municode;-Wall;-Wextra;-Wno-unknown-pragmas;-Wno-missing-field-initializers;-Wno-cast-function-type;-ffunction-sections;-fdata-sections>"
+      "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CONFIG:Debug>>>:-Os>")
+    target_link_options(${target} PRIVATE -municode -static -Wl,--gc-sections
+      "$<$<NOT:$<CONFIG:Debug>>:-s>")
+  endif()
+
+endfunction()
+
+float_executable(Float)
+# Beside the exes (copied once, by Float: both are built in the same folder).
 if(NOT (MSVC AND FLOAT_STATIC_LOADER))
-  # Dynamic loader: WebView2Loader.dll has to sit next to Float.exe.
+  # Dynamic loader: WebView2Loader.dll has to sit next to the exe.
   add_custom_command(TARGET Float POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${WV2_ROOT}/runtimes/win-${WV2_ARCH}/native/WebView2Loader.dll
       $<TARGET_FILE_DIR:Float>/WebView2Loader.dll)
 endif()
-
-# License notice that must accompany binary redistributions of the loader.
+# License notices that must accompany binary redistributions of the loader and the OpenVR header.
 add_custom_command(TARGET Float POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${WV2_ROOT}/LICENSE.txt $<TARGET_FILE_DIR:Float>/WebView2-LICENSE.txt)
+if(FLOAT_HAS_VR)
+  add_custom_command(TARGET Float POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENVR_LICENSE} $<TARGET_FILE_DIR:Float>/OpenVR-LICENSE.txt)
+endif()
+if(FLOAT_HAS_VR)
+  float_executable(FloatVR)
+  target_compile_definitions(FloatVR PRIVATE FLOAT_VR_EDITION=1)
+endif()

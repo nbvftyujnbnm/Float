@@ -134,12 +134,27 @@ enum : UINT {
   WM_APP_HOTKEYFAIL,        // could not register the click-through hotkey
   WM_APP_UPDATE,            // lParam = the update check's result (update.cpp)
   WM_APP_VRFRAME,           // a new frame of the window for SteamVR (vr.cpp, posted by FrameArrived)
+  WM_APP_TRAY,              // FloatVR's tray icon (NOTIFYICON_VERSION_4: lParam's low word = the event)
 };
 // WM_COPYDATA's dwData: a URL for the main window (from the Discord window's links).
 const ULONG_PTR kCopyUrl = 0x466C7455;  // 'FltU'
+// G-1: FloatVR.exe, the VR-only edition from the same source (FLOAT_VR_EDITION).
+// Shown in SteamVR from the start; while it is, the desktop window is kept off
+// the screens and reached from a tray icon. The PiP features are not in it.
+// Its own FloatVR.ini and WebView2 data, window classes and overlay keys, so
+// that it runs beside Float.exe.
+#ifdef FLOAT_VR_EDITION
+constexpr bool kVrEdition = true;
+const wchar_t kAppName[] = L"FloatVR";
+const wchar_t kMainClass[] = L"FloatVRWindow";
+const wchar_t kDiscordClass[] = L"FloatVRDiscordWindow";
+#else
+constexpr bool kVrEdition = false;
+const wchar_t kAppName[] = L"Float";
 // Window classes: the main window (video) and the Discord window, one of each found by them.
 const wchar_t kMainClass[] = L"FloatPiPWindow";
 const wchar_t kDiscordClass[] = L"FloatDiscordWindow";
+#endif
 const UINT kTrimTimer = 7;  // WM_TIMER id: fitted long enough -> memory target LOW
 const UINT kIdleTimer = 8;  // WM_TIMER id: in the background long enough -> memory target LOW
 const UINT kSettleTimer = 9;  // WM_TIMER id: a page finished loading a while ago -> trim helpers
@@ -150,6 +165,12 @@ void ConfigSave();
 
 // ---- window.cpp ----
 bool WindowCreate(int nCmdShow);
+// vr.cpp: shown in VR, or not any more. FloatVR (G-1): the desktop window off the
+// screens while it is (unless the tray's "on the desktop too"), back when not.
+void WindowVrChanged();
+bool WindowParked();  // FloatVR: the desktop window is off the screens
+bool WindowTrayIcon();  // FloatVR: its tray icon is there
+HMENU BuildMenu();    // the menu (the window's right click, the tray icon)
 int  Scale(int dip);          // DIPs -> pixels for the current DPI
 int  FrameWidth();            // current resize border in pixels
 void Layout();

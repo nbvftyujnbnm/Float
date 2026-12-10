@@ -208,7 +208,19 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | 通知 | `ICoreWebView2Profile4::SetPermissionState` で `https://discord.com` の通知を最初から許可（Discord が許可を求める帯を出さない）。`PermissionRequested` でも Discord のページからの通知だけは許可する（S-3 の例外）。`ICoreWebView2_24::NotificationReceived` で受け、VR で表示中なら `Handled` にして VR の中に出す（Windows の通知を出さない）。VR の通知は頭に付けたオーバーレイ（`float.discord.toast`、幅 30 cm、目の前 65 cm の 14 cm 下、並び順 10）に、GDI で描いた 1 枚のカード（題と本文を 1 行ずつ、手首で出す窓なら「手首を見ると開きます」）を `SetOverlayRaw` で渡す。7 秒、または Discord の窓が視界に入ったら消す。手首を見て窓が出たときは `ReportClicked`（Discord のページがその会話を開く）、どちらも最後に `ReportClosed`。届いたときに窓が既に見えていれば出さない（`InSight`）。描くのは届いたときだけで、出ている間の負荷は VR のタイマーで時刻と視界を見るだけ |
 | VR | オーバーレイのキーを `float.discord.window` / `.grab` / `.dashboard`（と `.toast`）に分け、ダッシュボードのタブ名は「Discord」。動画の窓と同時に VR に出せる（それぞれが SteamVR のオーバーレイのアプリ）。視野の外・手首を見ていない間は取り込みのコピーをしない（V-4・V-3e）ので、手を下ろしている間の Discord の窓の VR の負荷はほぼない |
 
-### 4.7 更新の確認
+### 4.7 VR 版（FloatVR.exe）
+
+VRAM と GPU のフレーム時間を削り切るための、VR 専用の版。同じソースを `FLOAT_VR_EDITION` を付けてもう一度コンパイルした別の exe で（CMake の `float_executable`、x64 で VR が有効なときだけ）、違いは `kVrEdition`（`constexpr`）の分岐だけ。PiP 版の分岐はコンパイラーが落とす。
+
+| 項目 | 内容 |
+|---|---|
+| なぜ別の exe | PiP の窓（最前面・半透明・クリックスルー・全画面）と VR に要る窓は逆向き：VR では窓は見えなくてよく、見えないことで描く大きさを VR に合わせられる（G-2）。同じ exe の設定にすると、両方の振る舞いを持ち続けることになり、VR 向けの Chromium の引数（G-5）も Float.exe と食い違う（同じデータフォルダーでは引数が同じでないと WebView2 を作れない：4.6） |
+| 分けたもの | 設定とデータ（`FloatVR.ini`、`FloatVR\WebView2`）、窓のクラス（`FloatVRWindow` / `FloatVRDiscordWindow`：Discord の窓からのリンクは FloatVR の動画の窓へ）、SteamVR のオーバーレイのキー（`floatvr.*`）。Float.exe と同時に動き、互いに触らない |
+| 画面の外 | VR に表示している間（`VrActive`）は、窓を仮想画面（全モニター）の右の外へ `SetWindowPos` で置き、`WS_EX_TOOLWINDOW` でタスクバーと Alt+Tab から外す（拡張スタイルは隠している間に変えないとタスクバーが気づかないので、`SW_HIDE` → 変更 → `SW_SHOWNOACTIVATE`）。窓は見えたままの扱いなので、WebView2 は描き続け、Windows.Graphics.Capture もコマを受け取る（CI の self-test で確認：画面の外の窓でもページの変化が取り込まれる）。隠れた窓の描画は `CalculateNativeWinOcclusion` を切ってあるので止まらない（4.5）。`SW_HIDE` や最小化と違い、DWM が窓の内容を作り続けるのがこの方法の要。`DWMWA_CLOAK` も使わない（隠した窓は取り込めない）。外にある間の位置は保存しない（`Float.ini` には PC の画面での位置）。画面の構成が変わったら（`WM_DISPLAYCHANGE`）外に置き直す |
+| タスクトレイ | `Shell_NotifyIconW`（`NOTIFYICON_VERSION_4`）。クリック＝PC の画面に出して手前へ、右クリック＝窓と同じメニュー（先頭に VR の項目）。Explorer が再起動したら（`TaskbarCreated`）出し直す。外にある窓をメニューのために前に出したら、閉じたあと元の前面の窓（ゲーム）に戻す |
+| 外したもの | 最前面・窓の不透明度・クリックスルー・四隅・サイズ・Alt+ホイール・縦横比のメニュー・全画面・VR のオン／オフ。メニューから消し、キー（`KeyToCommand`）と `OnCommand`（float.js からの要求）でも `PipOnly` で止める。キーはページへ渡る。窓はレイヤードにしない（`Opacity` はオーバーレイの不透明度だけ） |
+
+### 4.8 更新の確認
 
 起動するたびに 1 回だけ、起動から 5 秒後に別スレッドで GitHub のリリース一覧を問い合わせる
 （最初のページの読み込みと競合させない。定期的な確認はしない）。
@@ -221,7 +233,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | 判定 | `update_rules.h`：GitHub の応答 JSON から最上位の `tag_name`・`draft`・`prerelease` だけを読み、SemVer 2.0 の順序で比べる。下書きと、正式版の exe ではプレリリースを除く。Windows に依存しないので Linux の CI で検証する（`tests/update/test.cpp`） |
 | 知らせ方 | そのリリースで初めてなら、ページ下部に 8 秒の通知（`__float.notice`、クリックを妨げない）。その起動中はメニューの先頭に「新しいバージョン … をダウンロード...」。選ぶと既定のブラウザーでリリースのページを開く（Float はダウンロードをすべて止めるので、取得はブラウザーに任せる） |
 
-### 4.8 操作
+### 4.9 操作
 
 | 操作 | 内容 |
 |---|---|
@@ -236,7 +248,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | Ctrl+W / Ctrl+Q | 閉じる（位置・サイズ・URL を保存） |
 | フィット中のキー | Space/K 再生・一時停止、←→ ±5 秒、J/L ±10 秒、↑↓ 音量、M ミュート、< > 速度、0〜9 位置（%）。画面に表示（OSD） |
 
-### 4.9 セキュリティ
+### 4.10 セキュリティ
 
 - ページからホストへのメッセージは `drag` などの決まった文字列だけを受け付ける。
   `edit:`（入力欄のクリック）は、直前 2 秒以内に SteamVR のレーザーでクリックしたときだけ SteamVR のキーボードを開き、
@@ -246,10 +258,10 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 - `WebView2Loader.dll`（MinGW ビルド）は exe と同じフォルダーからだけ読み込む（DLL 検索パス攻撃の対策）。
 - 新しいウィンドウ要求は、ユーザーの操作による http/https のときだけ同じ窓で開く。ダウンロードはすべてキャンセルし、
   権限は自動再生だけ許可する（self-test の `security_*` で確認）。
-- Float 自身の通信は起動時の更新の確認だけ（4.7）。応答からは版の番号（`[0-9A-Za-z.-]` だけ）しか使わず、
+- Float 自身の通信は起動時の更新の確認だけ（4.8）。応答からは版の番号（`[0-9A-Za-z.-]` だけ）しか使わず、
   ダウンロードも実行もしない。
 
-### 4.10 設定ファイル（Float.ini）
+### 4.11 設定ファイル（Float.ini）
 
 `%LOCALAPPDATA%\Float\Float.ini`（UTF-16）。exe と同じフォルダーに `Float.ini` を置くと
 **ポータブルモード**になり、設定と WebView2 のデータ（Cookie など）を `Float.data\` に保存する。
@@ -272,7 +284,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | `TrimInBackground` | 1 | 別の窓で作業している間（15 秒後から）はメモリを手放す |
 | `YouTubeClean` | 1 | YouTube のページから広告枠・宣伝・Shorts の棚とサムネイルのプレビュー再生をなくす |
 | `BlockAds` | 1 | 広告と追跡の通信に、外へ出さずに空の応答を返す |
-| `UpdateCheck` | 1 | 起動時に 1 回、新しい版を確認する（4.7 参照） |
+| `UpdateCheck` | 1 | 起動時に 1 回、新しい版を確認する（4.8 参照） |
 | `YouTubePlayer` | 1 | YouTube の動画をプレイヤーだけのページで開く（4.4 参照） |
 | `YouTubeHome` | 1 | YouTube のホームと検索を Float の軽量ページで開く |
 | `HardwareDecodeOnly` | 1 | GPU でデコードできない動画形式をサイトに選ばせない |
@@ -297,6 +309,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 |---|---|
 | MSVC（推奨・CI のリリース） | `Float.exe` 単体（`WebView2LoaderStatic.lib` を静的リンク） |
 | MinGW-w64（Linux からのクロスビルドにも対応） | `Float.exe` + `WebView2Loader.dll` |
+| x64 で VR が有効なとき（既定） | 上に加えて `FloatVR.exe`（4.7。同じソースを `FLOAT_VR_EDITION` で） |
 
 - CMake が WebView2 SDK（NuGet パッケージ）を SHA-256 検証付きで取得する。必要なのはヘッダーとローダーだけ。
 - GCC は `__declspec(uuid)` を持たないので、`WebView2.h` からインターフェース ID を抽出して
@@ -310,6 +323,7 @@ Discord のデスクトップ版（Electron、自前の Chromium 一式）を閉
 | `tests/fit/run.js` | float.js を実際の Chromium（Playwright）で検証。変形した祖先・CSP・クロスオリジン iframe・Shadow DOM・遅れて現れる動画・動画なし・キー操作・ジェスチャー |
 | `Float.exe --selftest <dir>`（`-DFLOAT_SELFTEST=ON` のときだけ組み込み） | Windows 上で本物の窓と WebView2 を操作。フィット、縦横比の追従、不透明度、クリックスルー、元に戻す処理、スタートページを確認し、再生中のメモリ使用量（ホスト＋WebView2 の全プロセス）も記録。VR 表示のキャプチャ（SteamVR なしで、窓のコマがテクスチャに届くか）と、SteamVR の起動待ちへの出入りも確認する。セキュリティの設定（新しいウィンドウ・ダウンロード・権限・パスワード保存など）は、ページから実際に要求して確かめる。結果 JSON とスクリーンショットを出力 |
 | `tests/discord/test.cpp` | Discord の窓に残すページ（`discord.h`）：Discord のホスト、リンク・添付ファイル・ヘルプ、似せたホスト名（`discord.com.evil.example`・`evildiscord.com`・`discord.com@evil.example`・バックスラッシュ）。spec ワークフローで実行 |
+| `FloatVR.exe --selftest <dir>` | VR 版を Windows 上で：設定とデータが `FloatVR` の下、起動すると SteamVR の起動待ち（CI に SteamVR はない）、メニューに PiP の項目がなく、PiP のコマンドを送っても窓が最前面・半透明・クリックスルーにならない。取り込みだけで VR 表示の状態にして、窓が画面の外に出てタスクバーから外れ、取り込みがページの変化（緑）を受け取ること。「PC の画面にも出す」で元の場所、もう一度で外、VR を止めると元の場所 |
 | `Float.exe --discord --selftest <dir>` | Discord の窓を Windows 上で：開いたまま、同じデータフォルダーで動画の窓（`--selftest-peer <dir>`、VR オンの設定）を開き、WebView2 を作れたこと（`peer.json`、discord_shared_browser）。プロフィール「Discord」、`prefers-reduced-motion`、メッセージ欄が 1 行扱い、Discord 以外のページ・新しい窓が動画の窓へ送られること、通知が最初から許可され `new Notification` が Float に届くこと（ここまでネット不要で必須。ページは Float が返す `https://discord.com/_float/test`）。VR の通知の絵を `discord-toast` に保存。そのあと discord.com のログイン画面を開き、計測の送信に Float が 204 を返すこと（開けたときだけ必須） |
 | `tests/kana/test.cpp` | 日本語入力のローマ字→ひらがな（`kana.h`）：拗音・促音・「ん」の規則、ローマ字でないもの（英語・URL・大文字）をそのままにすること。spec ワークフロー |
 | `tests/vrbench/test.cpp` | VR の負荷の計測の数（`vr_bench.h`）：中央値と 95 パーセンタイル、重なって読んだフレームを 1 回だけ数えること、PDH のインスタンス名から PID とエンジンの種類を読むこと、差の文。spec ワークフロー |

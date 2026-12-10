@@ -1,7 +1,7 @@
 // Float.ini handling. The file is UTF-16LE with BOM so that the
 // GetPrivateProfile* APIs read and write Unicode (Japanese site names etc).
 //
-// Location:
+// Location (FloatVR.exe: FloatVR in place of Float, its own settings and data):
 //   portable : <exe folder>\Float.ini exists -> data in <exe folder>\Float.data
 //   default  : %LOCALAPPDATA%\Float\Float.ini, data in %LOCALAPPDATA%\Float\WebView2
 #include "app.h"
@@ -72,17 +72,17 @@ static void LoadSites() {
 }
 
 void ConfigInit() {
-  std::wstring dir = ExeDir();
-  std::wstring portable = dir + L"\\Float.ini";
+  std::wstring dir = ExeDir(), name = kAppName;
+  std::wstring portable = dir + L"\\" + name + L".ini";
   if (FileExists(portable)) {
     g.iniPath = portable;
-    g.dataDir = dir + L"\\Float.data";
+    g.dataDir = dir + L"\\" + name + L".data";
   } else {
     wchar_t lad[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH);
-    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(lad) + L"\\Float" : dir + L"\\Float.data";
+    std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(lad) + L"\\" + name : dir + L"\\" + name + L".data";
     CreateDirectoryW(base.c_str(), nullptr);
-    g.iniPath = base + L"\\Float.ini";
+    g.iniPath = base + L"\\" + name + L".ini";
     g.dataDir = base + L"\\WebView2";
   }
   if (!FileExists(g.iniPath)) CreateUnicodeIni(g.iniPath);
@@ -135,6 +135,11 @@ void ConfigInit() {
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));
   c.browserArgs = Trim(ReadStr(L"BrowserArguments", L""));
   LoadSites();
+  if (kVrEdition) {  // FloatVR (G-1): in VR from the start; none of the PiP window's settings
+    c.vrOverlay = true;
+    c.topmost = false;
+    c.fullscreenToMonitor = false;
+  }
 
   // Make the keys visible in the file for people who edit it by hand.
   if (GetPrivateProfileIntW(kSec, L"FrameWidth", -1, g.iniPath.c_str()) == (UINT)-1) {
@@ -142,7 +147,7 @@ void ConfigInit() {
     WriteStr(L"HomeUrl", c.homeUrl);
     WriteStr(L"SearchUrl", c.searchUrl);
     WriteInt(L"RestoreLastUrl", c.restoreLastUrl);
-    WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
+    if (!kVrEdition) WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
     WriteStr(L"BrowserArguments", c.browserArgs);
     WriteInt(L"DevTools", c.devTools);
   }
@@ -203,17 +208,17 @@ void ConfigSave() {
     WriteInt(L"Width", r.right - r.left, own);
     WriteInt(L"Height", r.bottom - r.top, own);
   }
-  WriteInt(L"Topmost", c.topmost, own);
+  if (!kVrEdition) WriteInt(L"Topmost", c.topmost, own);
   WriteInt(L"Opacity", c.opacity, own);
   WriteInt(L"AspectLock", c.aspectLock, own);
   if (c.restoreLastUrl) WriteStr(L"LastUrl", c.lastUrl, own);
-  WriteInt(L"VrOverlay", c.vrOverlay, own);
+  if (!kVrEdition) WriteInt(L"VrOverlay", c.vrOverlay, own);
   WriteInt(L"VrWidth", c.vrWidth, own);  // the VR toolbar's smaller / larger
   WriteInt(L"VrHandWidth", c.vrHandWidth, own);
   WriteInt(L"VrAttach", c.vrAttach, own);  // ... and its hand button
   WriteStr(L"VrPlace", c.vrPlace, own);    // ... and where it was moved to
   if (g.discord) return;  // the rest is the main window's
-  WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
+  if (!kVrEdition) WriteInt(L"FullscreenToMonitor", c.fullscreenToMonitor);
   WriteStr(L"StartPage", c.homeSites ? L"sites" : L"youtube");  // the menu's "sites as home"
   if (!c.updateNotified.empty()) WriteStr(L"UpdateNotified", c.updateNotified);
 }

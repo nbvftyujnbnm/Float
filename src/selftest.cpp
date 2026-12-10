@@ -1663,8 +1663,12 @@ void Step() {
 
 }  // namespace dt
 
+std::wstring g_configIni, g_configData;  // where ConfigInit put the settings and data (before the test's own)
+
 void SelfTestConfig() {
   CreateDirectoryW(g.selftestDir.c_str(), nullptr);
+  g_configIni = g.iniPath;
+  g_configData = g.dataDir;
   g.iniPath = g.selftestDir + L"\\Float.ini";
   g.dataDir = g.selftestDir + L"\\WebView2";
   auto sites = g.cfg.sites;
@@ -1674,6 +1678,11 @@ void SelfTestConfig() {
   // The peer: VR on when last closed, the Discord window not (their VR settings
   // differ, as when the user has only one of them in VR).
   if (g.selftestPeer) g.cfg.vrOverlay = true;
+  if (kVrEdition) {  // FloatVR: as ConfigInit sets them
+    g.cfg.vrOverlay = true;
+    g.cfg.topmost = false;
+    g.cfg.fullscreenToMonitor = false;
+  }
   if (g.memtest) {
     if (!g.testProductDefaults) {
       g.cfg.memorySaver = g.testSaver;
@@ -1721,6 +1730,131 @@ void Start() {
 
 }  // namespace peer
 
+// FloatVR.exe --selftest <dir> (G-1): its own settings and data, in VR from the
+// start (CI has no SteamVR: waiting), none of the PiP window's features, and
+// while shown in VR (the capture alone here) the window off the screens and out
+// of the taskbar, the capture still getting the page; the tray's "on the desktop
+// too" and back.
+namespace vt {
+
+RECT g_start{};          // where the test put the window
+std::wstring g_before;   // the capture before the page turned green
+
+bool EndsWith(const std::wstring& s, const wchar_t* tail) {
+  size_t n = wcslen(tail);
+  return s.size() >= n && _wcsicmp(s.c_str() + s.size() - n, tail) == 0;
+}
+
+void MenuIds(HMENU m, std::vector<UINT>* out) {
+  for (int i = 0, n = GetMenuItemCount(m); i < n; ++i) {
+    if (HMENU sub = GetSubMenu(m, i)) MenuIds(sub, out);
+    else out->push_back(GetMenuItemID(m, i));
+  }
+}
+
+bool OnScreen() {
+  RECT r{};
+  GetWindowRect(g.hwnd, &r);
+  return MonitorFromRect(&r, MONITOR_DEFAULTTONULL) != nullptr;
+}
+
+bool ToolWindow() { return (GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0; }
+
+std::wstring Where() {
+  RECT r{};
+  GetWindowRect(g.hwnd, &r);
+  return L"at " + std::to_wstring(r.left) + L"," + std::to_wstring(r.top) + (OnScreen() ? L" on a screen" : L" off the screens") +
+         (ToolWindow() ? L", out of the taskbar" : L"") + (WindowParked() ? L", parked" : L"");
+}
+
+long Frames(const std::wstring& r) {
+  size_t i = r.find(L"\"frames\":");
+  return i == std::wstring::npos ? -1L : (long)wcstoul(r.c_str() + i + 9, nullptr, 10);
+}
+
+void Start() {
+  SetWindowPos(g.hwnd, nullptr, 100, 100, Scale(640), Scale(360), SWP_NOZORDER | SWP_SHOWWINDOW);
+  GetWindowRect(g.hwnd, &g_start);
+  SetTimer(g.hwnd, kWatchdogTimer, 120000, nullptr);
+  g.wv->NavigateToString(L"<!doctype html><meta charset=utf-8><body style='margin:0;background:#2040c0'>FloatVR</body>");
+}
+
+void Step() {
+  switch (++g_step) {
+    case 1: {
+      Record(L"vr_edition_paths", EndsWith(g_configIni, L"\\FloatVR.ini") && !EndsWith(g_configData, L"\\Float\\WebView2"),
+             L"settings " + g_configIni + L" | data " + g_configData);
+      wchar_t title[256] = L"";
+      GetWindowTextW(g.hwnd, title, 256);
+      Record(L"vr_edition_waiting",
+             VrWanted() && !VrActive() && !WindowParked() && OnScreen() && wcsstr(title, L"SteamVR の起動待ち"),
+             std::wstring(L"title ") + title + L" | " + Where());
+      Record(L"vr_edition_tray", WindowTrayIcon(), WindowTrayIcon() ? L"added" : L"Shell_NotifyIcon failed", false);
+      // The menu (the tray's too): no PiP window's items.
+      std::vector<UINT> ids;
+      HMENU m = BuildMenu();
+      MenuIds(m, &ids);
+      DestroyMenu(m);
+      auto has = [&ids](UINT id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+      std::wstring pip;
+      static const UINT kPip[] = {IDM_TOPMOST, IDM_CLICKTHROUGH, IDM_FULLSCREEN, IDM_FS_MONITOR, IDM_ASPECT,
+                                  IDM_VR_TOGGLE, IDM_OPACITY_0, IDM_CORNER_0, IDM_SIZE_0};
+      for (UINT id : kPip)
+        if (has(id)) pip += std::to_wstring(id) + L" ";
+      Record(L"vr_edition_menu", pip.empty() && has(IDM_FIT) && has(IDM_SETTINGS) && has(IDM_EXIT),
+             std::to_wstring(ids.size()) + L" items" + (pip.empty() ? L"" : L", PiP ones: " + pip));
+      // Asked anyway (float.js, the keys): nothing happens.
+      OnCommand(IDM_TOPMOST);
+      OnCommand(IDM_OPACITY_0 + 5);
+      OnCommand(IDM_CLICKTHROUGH);
+      LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
+      Record(L"vr_edition_no_pip", !(ex & (WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT)) && !g.clickThrough,
+             L"exstyle " + std::to_wstring((unsigned long long)ex));
+      // Shown in VR (the capture alone: CI has no SteamVR): off the screens.
+      std::wstring err;
+      if (!VrCaptureTestStart(&err)) {
+        Record(L"vr_edition_parked", false, L"capture: " + err);
+        Finish();
+        return;
+      }
+      Next(1500);
+      return;
+    }
+    case 2:
+      g_before = VrCaptureTestResult();
+      Eval(L"(()=>{document.body.style.background='#00c800';return 1})()", [](const std::wstring&) { Next(1500); });
+      return;
+    case 3: {
+      std::wstring after = VrCaptureTestResult();
+      bool green = after.find(L"\"center\":\"ff00c800\"") != std::wstring::npos;
+      Record(L"vr_edition_parked", WindowParked() && !OnScreen() && ToolWindow() && IsWindowVisible(g.hwnd) &&
+                                       Frames(after) > Frames(g_before) && green,
+             Where() + L" | before " + g_before + L" | green " + after);
+      OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
+      Next(800);
+      return;
+    }
+    case 4: {
+      RECT r{};
+      GetWindowRect(g.hwnd, &r);
+      bool desk = !WindowParked() && OnScreen() && !ToolWindow() && r.left == g_start.left && r.top == g_start.top;
+      std::wstring there = Where();
+      OnCommand(IDM_DESKTOP);  // and off the screens again
+      bool again = WindowParked() && !OnScreen() && ToolWindow();
+      std::wstring away = Where();
+      VrStop();  // out of VR: back on the desktop
+      GetWindowRect(g.hwnd, &r);
+      bool back = !WindowParked() && OnScreen() && !ToolWindow() && r.left == g_start.left && r.top == g_start.top;
+      Record(L"vr_edition_desktop", desk && again && back,
+             L"desktop " + there + L" | again " + away + L" | VR off " + Where());
+      Finish();
+      return;
+    }
+  }
+}
+
+}  // namespace vt
+
 bool SelfTestInitFailed(HRESULT hr) {
   if (g.selftestDir.empty() || g.memtest) return false;
   wchar_t code[16];
@@ -1739,6 +1873,7 @@ void SelfTestStart() {
   if (g.memtest) return mt::Start();
   if (g.selftestPeer) return peer::Start();
   if (g.discord) return dt::Start();
+  if (kVrEdition) return vt::Start();
   int b = FrameWidth();
   SetWindowPos(g.hwnd, HWND_TOPMOST, 100, 100, Scale(640) + 2 * b, Scale(360) + 2 * b,
                SWP_SHOWWINDOW);
@@ -1780,6 +1915,8 @@ void SelfTestTimer(UINT id) {
     Finish();
   } else if (g.discord) {
     dt::Step();
+  } else if (kVrEdition) {
+    vt::Step();
   } else {
     Step();
   }

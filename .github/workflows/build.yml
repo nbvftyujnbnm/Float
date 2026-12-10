@@ -32,6 +32,7 @@ jobs:
           $out = "Float-win-${{ matrix.arch }}".ToLower()
           New-Item -ItemType Directory $out | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $out
+          if (Test-Path build/MinSizeRel/FloatVR.exe) { Copy-Item build/MinSizeRel/FloatVR.exe $out }  # x64: the VR edition
           Get-ChildItem $out | Format-Table Name, Length
       - name: Exe size budget (docs/SPEC.md P-8)
         shell: pwsh
@@ -45,6 +46,11 @@ jobs:
             if ($b.required) { exit 1 }
           }
           "Float.exe (${{ matrix.arch }}): $kb KB (budget $($b.max) KB)"
+          if (Test-Path build/MinSizeRel/FloatVR.exe) {
+            $vr = [math]::Round((Get-Item build/MinSizeRel/FloatVR.exe).Length / 1KB, 1)
+            "| exe (FloatVR) | ${{ matrix.arch }} | $vr KB | |" | Add-Content $env:GITHUB_STEP_SUMMARY
+            "FloatVR.exe (${{ matrix.arch }}): $vr KB"
+          }
       - uses: actions/upload-artifact@v6
         with:
           name: float-win-${{ matrix.arch }}
@@ -95,6 +101,17 @@ jobs:
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'Discord self-test timed out' }
           Get-Content (Join-Path $dir 'selftest.json')
           exit $p.ExitCode
+      - name: Run FloatVR's self-test (the VR edition)
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'selftest-out\floatvr'
+          $null = New-Item -ItemType Directory -Force $dir
+          $p = Start-Process build\MinSizeRel\FloatVR.exe -ArgumentList '--selftest', "`"$dir`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'FloatVR self-test timed out' }
+          Get-Content (Join-Path $dir 'selftest.json')
+          exit $p.ExitCode
       - name: Screenshots as PNG (also printed as base64 for log-only viewers)
         if: always()
         shell: pwsh
@@ -119,6 +136,7 @@ jobs:
             selftest-out/*.png
             selftest-out/discord/*.json
             selftest-out/discord/*.png
+            selftest-out/floatvr/*.json
 
   memory:
     name: Playback memory benchmark (Windows)
@@ -190,7 +208,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
           cmake --build build
-          ls -l build/Float.exe build/WebView2Loader.dll
+          ls -l build/Float.exe build/FloatVR.exe build/WebView2Loader.dll
 
   fit-js:
     name: Video-fit script (Chromium)

@@ -31,6 +31,27 @@ std::wstring g_pageTitle;
 
 const COLORREF kBarColor = RGB(30, 30, 30);
 
+// FloatVR (G-1): while shown in VR the window is off the screens (parked) and
+// out of the taskbar and Alt+Tab; the tray icon reaches it.
+bool g_parked = false;
+bool g_onDesk = false;    // the tray's "on the desktop too" while in VR
+bool g_closing = false;   // VR stopped by the window's end: left where it is
+POINT g_deskAt{};         // where it was on the desktop
+bool g_tray = false;      // the tray icon is there
+UINT g_taskbarCreated = 0;  // Explorer restarted: the tray icon again
+const UINT kTrayId = 1;
+
+// The PiP features (not in FloatVR): from the menu, keys, float.js or the system menu.
+bool PipOnly(UINT id) {
+  switch (id) {
+    case IDM_TOPMOST: case IDM_CLICKTHROUGH: case IDM_FULLSCREEN: case IDM_FS_MONITOR: case IDM_ASPECT:
+    case IDM_OPACITY_UP: case IDM_OPACITY_DOWN: case IDM_GROW: case IDM_SHRINK: case IDM_VR_TOGGLE:
+      return true;
+  }
+  return (id >= IDM_OPACITY_0 && id < IDM_OPACITY_0 + 8) || (id >= IDM_CORNER_0 && id < IDM_CORNER_0 + 4) ||
+         (id >= IDM_SIZE_0 && id < IDM_SIZE_0 + 4);
+}
+
 int UrlBarHeight() { return g.urlBar ? Scale(32) : 0; }
 
 RECT WorkArea() {
@@ -57,6 +78,7 @@ void SetCorners(DWORD pref) {
 }
 
 void ApplyLayered() {
+  if (kVrEdition) return;  // never translucent: Opacity is the VR overlay's alone
   LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
   bool layered = g.cfg.opacity < 100 || g.clickThrough;
   LONG_PTR nex = ex & ~(LONG_PTR)(WS_EX_LAYERED | WS_EX_TRANSPARENT);
@@ -85,6 +107,10 @@ void ApplyContentSize(int cw, int ch) {
   cw = std::max(cw, Scale(kMinW));
   ch = std::max(ch, Scale(kMinH) / 2);
   int W = cw + extraW, H = ch + extraH;
+  if (g_parked) {  // FloatVR off the screens: only its size (what VR shows)
+    SetWindowPos(g.hwnd, nullptr, 0, 0, W, H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return;
+  }
   bool right = (wr.left + wr.right) / 2 > (wa.left + wa.right) / 2;
   bool bottom = (wr.top + wr.bottom) / 2 > (wa.top + wa.bottom) / 2;
   int x = right ? wr.right - W : wr.left;
@@ -110,6 +136,101 @@ RECT DefaultRect() {
   r.right = r.left + W;
   r.bottom = r.top + H;
   return r;
+}
+
+// ---- FloatVR (G-1): off the screens while in VR, the tray icon ----
+
+// Right of all the screens (the virtual screen), at its top.
+POINT ParkAt() {
+  return POINT{GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + Scale(100),
+               GetSystemMetrics(SM_YVIRTUALSCREEN)};
+}
+
+// Out of the taskbar and Alt+Tab, or back: changed while hidden, so that the taskbar sees it.
+void SetToolWindow(bool on) {
+  LONG_PTR ex = GetWindowLongPtrW(g.hwnd, GWL_EXSTYLE);
+  LONG_PTR nex = on ? (ex | WS_EX_TOOLWINDOW) : (ex & ~(LONG_PTR)WS_EX_TOOLWINDOW);
+  if (nex != ex) SetWindowLongPtrW(g.hwnd, GWL_EXSTYLE, nex);
+}
+
+// Off the screens (the page drawn as before, for the capture), or back where it was.
+void Park(bool off, bool activate) {
+  if (off == g_parked) return;
+  if (off) {
+    if (IsIconic(g.hwnd)) ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);  // minimized, the page draws nothing for VR
+    RECT r;
+    GetWindowRect(g.hwnd, &r);
+    g_deskAt = POINT{r.left, r.top};
+    ShowWindow(g.hwnd, SW_HIDE);
+    SetToolWindow(true);
+    g_parked = true;
+    POINT p = ParkAt();
+    SetWindowPos(g.hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(g.hwnd, SW_SHOWNOACTIVATE);
+    return;
+  }
+  ShowWindow(g.hwnd, SW_HIDE);
+  SetToolWindow(false);
+  g_parked = false;
+  RECT r;
+  GetWindowRect(g.hwnd, &r);
+  int W = r.right - r.left, H = r.bottom - r.top;
+  MONITORINFO mi{sizeof(mi)};
+  GetMonitorInfoW(MonitorFromPoint(g_deskAt, MONITOR_DEFAULTTONEAREST), &mi);
+  const RECT& wa = mi.rcWork;  // where it was, on its screen
+  int x = std::max<int>(wa.left, std::min<int>(g_deskAt.x, wa.right - W));
+  int y = std::max<int>(wa.top, std::min<int>(g_deskAt.y, wa.bottom - H));
+  SetWindowPos(g.hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  ShowWindow(g.hwnd, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+}
+
+void UpdatePark(bool activate = false) {
+  if (!kVrEdition || !g.hwnd || g_closing) return;
+  Park(VrActive() && !g_onDesk, activate);
+}
+
+std::wstring TrayTip() {
+  std::wstring t = std::wstring(kAppName) + (g.discord ? L" Discord" : L"");
+  if (VrActive()) return t + (g_parked ? L"：VR に表示中" : L"：VR と PC の画面に表示中");
+  return t + (VrWanted() ? L"：SteamVR の起動待ち" : L"");
+}
+
+void TrayIcon(DWORD what) {
+  if (!kVrEdition || !g.hwnd) return;
+  static HICON icon = (HICON)LoadImageW(g.inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                        GetSystemMetrics(SM_CYSMICON), 0);
+  NOTIFYICONDATAW n{};
+  n.cbSize = sizeof(n);
+  n.hWnd = g.hwnd;
+  n.uID = kTrayId;
+  if (what != NIM_DELETE) {
+    n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    n.uCallbackMessage = WM_APP_TRAY;
+    n.hIcon = icon;
+    lstrcpynW(n.szTip, TrayTip().c_str(), ARRAYSIZE(n.szTip));
+  }
+  if (what == NIM_MODIFY && !g_tray) return;
+  BOOL ok = Shell_NotifyIconW(what, &n);
+  if (what == NIM_ADD) {
+    g_tray = ok != FALSE;
+    n.uVersion = NOTIFYICON_VERSION_4;
+    if (g_tray) Shell_NotifyIconW(NIM_SETVERSION, &n);
+  } else if (what == NIM_DELETE) {
+    g_tray = false;
+  }
+}
+
+void OnTray(WPARAM wp, LPARAM lp) {
+  switch (LOWORD(lp)) {
+    case WM_CONTEXTMENU:
+      ShowMenuAt(POINT{GET_X_LPARAM(wp), GET_Y_LPARAM(wp)});
+      return;
+    case NIN_SELECT:
+    case NIN_KEYSELECT:  // the window: on the desktop too, in front
+      if (g_parked) OnCommand(IDM_DESKTOP);
+      else BringToFront(g.hwnd);
+      return;
+  }
 }
 
 void OpenClipboardUrl() {
@@ -252,6 +373,10 @@ void UpdateSystemMenu() {
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == g_taskbarCreated && g_taskbarCreated) {  // Explorer restarted
+    TrayIcon(NIM_ADD);
+    return 0;
+  }
   switch (msg) {
     case WM_NCCALCSIZE:
       if (wp) return 0;  // client area == whole window (no caption, no border)
@@ -295,8 +420,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g.ctrl) g.ctrl->NotifyParentWindowPositionChanged();
       return 0;
     case WM_WINDOWPOSCHANGED:
-      if (!IsIconic(hwnd) && !g.fullscreen) GetWindowRect(hwnd, &g.normalRect);
+      if (!IsIconic(hwnd) && !g.fullscreen) {
+        GetWindowRect(hwnd, &g.normalRect);
+        if (g_parked)  // saved where it was on the desktop, at its size now
+          OffsetRect(&g.normalRect, g_deskAt.x - g.normalRect.left, g_deskAt.y - g.normalRect.top);
+      }
       break;  // DefWindowProc sends WM_SIZE / WM_MOVE
+    case WM_DISPLAYCHANGE:
+      if (g_parked) {  // the screens changed: still right of them all
+        POINT p = ParkAt();
+        SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+      }
+      break;
+    case WM_APP_TRAY:
+      OnTray(wp, lp);
+      return 0;
     case WM_DPICHANGED: {
       g.dpi = HIWORD(wp);
       auto* r = reinterpret_cast<RECT*>(lp);
@@ -340,9 +478,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           break;
         case SC_MAXIMIZE:
           return 0;
-        case IDM_SYS_CLICKTHROUGH: SetClickThrough(!g.clickThrough); return 0;
-        case IDM_SYS_TOPMOST: SetTopmost(!g.cfg.topmost); return 0;
+        case IDM_SYS_CLICKTHROUGH: if (!kVrEdition) SetClickThrough(!g.clickThrough); return 0;
+        case IDM_SYS_TOPMOST: if (!kVrEdition) SetTopmost(!g.cfg.topmost); return 0;
         case IDM_SYS_RESETPOS: {
+          if (g_parked) return 0;  // FloatVR off the screens
           if (g.fullscreen) ToggleFullscreen(false);
           RECT r = DefaultRect();
           SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -390,7 +529,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                   L"ショートカット Ctrl+Alt+F を登録できませんでした（他のアプリが使用中です）。\n"
                   L"クリックスルーを解除するには、タスクバーのボタンを Shift+右クリックして\n"
                   L"「クリックスルー」を選んでください。",
-                  L"Float", MB_OK | MB_ICONINFORMATION);
+                  kAppName, MB_OK | MB_ICONINFORMATION);
       return 0;
     case WM_APP_INITFAIL: {
       HRESULT hr = (HRESULT)wp;
@@ -405,14 +544,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         L"Microsoft Edge WebView2 ランタイムが見つかりません。\n"
                         L"（Windows 11 と最新の Windows 10 には標準で入っています）\n\n"
                         L"ダウンロードページを開きますか？",
-                        L"Float", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        kAppName, MB_YESNO | MB_ICONWARNING) == IDYES) {
           ShellExecuteW(nullptr, L"open",
                         L"https://developer.microsoft.com/microsoft-edge/webview2/",
                         nullptr, nullptr, SW_SHOWNORMAL);
         }
       } else if (hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)) {
         MessageBoxW(hwnd, L"WebView2Loader.dll が Float.exe と同じフォルダーにありません。",
-                    L"Float", MB_OK | MB_ICONERROR);
+                    kAppName, MB_OK | MB_ICONERROR);
       } else if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
         // The other Float window (video / Discord) runs the shared browser with other
         // arguments: Float.ini's MemorySaver, MediaBufferMB or BrowserArgs changed since it opened.
@@ -420,11 +559,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     L"もう一方の Float の窓（動画／Discord）と WebView2 の設定が違うため開けません。\n"
                     L"Float.ini の MemorySaver・MediaBufferMB・BrowserArgs を変えたときは、\n"
                     L"両方の窓を閉じてから開き直してください。",
-                    L"Float", MB_OK | MB_ICONWARNING);
+                    kAppName, MB_OK | MB_ICONWARNING);
       } else {
         wchar_t text[160];
         wsprintfW(text, L"WebView2 を初期化できませんでした。\nエラー: 0x%08X", (unsigned)hr);
-        MessageBoxW(hwnd, text, L"Float", MB_OK | MB_ICONERROR);
+        MessageBoxW(hwnd, text, kAppName, MB_OK | MB_ICONERROR);
       }
       DestroyWindow(hwnd);
       return 0;
@@ -475,6 +614,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_DESTROY:
       if (g.hotkey) UnregisterHotKey(hwnd, kHotkeyId);
+      g_closing = true;
+      TrayIcon(NIM_DELETE);
       VrStop();
       BrowserShutdown();
       g.hwnd = nullptr;
@@ -491,6 +632,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 RECT WebViewRect() { return ContentRect(); }
+
+void WindowVrChanged() {
+  if (!kVrEdition || !g.hwnd) return;
+  if (!VrActive()) g_onDesk = false;  // next time in VR: off the screens again
+  UpdatePark();
+  UpdateTitle(nullptr);
+  TrayIcon(NIM_MODIFY);
+}
+
+bool WindowParked() { return g_parked; }
+bool WindowTrayIcon() { return g_tray; }
 
 // ---- the main window and the Discord window --------------------------------
 
@@ -601,8 +753,9 @@ bool WindowCreate(int nCmdShow) {
 
   DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
   DWORD ex = g.cfg.topmost ? WS_EX_TOPMOST : 0;
-  g.hwnd = CreateWindowExW(ex, Class(), g.discord ? L"Float Discord" : L"Float", style, r.left, r.top, r.right - r.left,
-                           r.bottom - r.top, nullptr, nullptr, g.inst, nullptr);
+  std::wstring title = std::wstring(kAppName) + (g.discord ? L" Discord" : L"");
+  g.hwnd = CreateWindowExW(ex, Class(), title.c_str(), style, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                           nullptr, nullptr, g.inst, nullptr);
   if (!g.hwnd) return false;
   g.dpi = GetDpiForWindow(g.hwnd);
 
@@ -621,10 +774,16 @@ bool WindowCreate(int nCmdShow) {
 
   HMENU sys = GetSystemMenu(g.hwnd, FALSE);
   AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(sys, MF_STRING, IDM_SYS_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F");
-  AppendMenuW(sys, MF_STRING, IDM_SYS_TOPMOST, L"最前面に固定");
+  if (!kVrEdition) {
+    AppendMenuW(sys, MF_STRING, IDM_SYS_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F");
+    AppendMenuW(sys, MF_STRING, IDM_SYS_TOPMOST, L"最前面に固定");
+  }
   AppendMenuW(sys, MF_STRING, IDM_SYS_RESETPOS, L"位置とサイズをリセット");
   UpdateSystemMenu();
+  if (kVrEdition) {
+    g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    TrayIcon(NIM_ADD);
+  }
 
   ApplyLayered();
   SetWindowPos(g.hwnd, nullptr, 0, 0, 0, 0,
@@ -736,11 +895,13 @@ void UpdateTitle(const wchar_t* pageTitle) {
   std::wstring t;
   if (g.clickThrough) t += L"[クリックスルー] ";
   if (!g_pageTitle.empty()) t += g_pageTitle + L" - ";
-  t += L"Float";
+  t += kAppName;
+  if (kVrEdition && g.discord) t += L" Discord";
+  if (kVrEdition && VrWanted() && !VrActive()) t += L"（SteamVR の起動待ち）";
   SetWindowTextW(g.hwnd, t.c_str());
 }
 
-void ShowMenuAt(POINT pt) {
+HMENU BuildMenu() {
   HMENU m = CreatePopupMenu();
   auto add = [](HMENU menu, UINT id, const wchar_t* text, bool checked = false, bool enabled = true) {
     AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u) | (enabled ? 0u : MF_GRAYED), id, text);
@@ -755,6 +916,16 @@ void ShowMenuAt(POINT pt) {
 
   if (!UpdateTag().empty()) {
     add(m, IDM_UPDATE, (L"新しいバージョン " + UpdateTag() + L" をダウンロード...").c_str());
+    sep(m);
+  }
+  if (kVrEdition) {  // FloatVR: VR first (the tray's menu)
+    if (VrActive()) {
+      add(m, IDM_DESKTOP, L"PC の画面にも出す", !g_parked);
+      add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
+      add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
+    } else {
+      add(m, IDM_NONE, L"SteamVR の起動待ち（起動すると VR に出ます）", false, false);
+    }
     sep(m);
   }
   add(m, IDM_OPENURL, L"URL を開く / 検索...\tCtrl+L");
@@ -777,50 +948,64 @@ void ShowMenuAt(POINT pt) {
   sep(m);
   if (!g.discord) add(m, IDM_FIT, L"動画フィット\tF11", g.fit);
   add(m, IDM_MUTE, g.discord ? L"ミュート" : L"ミュート\tCtrl+M", g.muted);
-  add(m, IDM_FULLSCREEN, L"全画面\tAlt+Enter", g.fullscreen);
-  sep(m);
-  add(m, IDM_TOPMOST, L"最前面に固定\tCtrl+T", g.cfg.topmost);
-  if (!g.discord) add(m, IDM_ASPECT, L"縦横比を固定", g.cfg.aspectLock);
-  HMENU op = CreatePopupMenu();
-  for (int i = 0; i < 8; ++i) {
-    int v = 100 - i * 10;
-    wchar_t t[16];
-    wsprintfW(t, L"%d%%", v);
-    add(op, IDM_OPACITY_0 + i, t, (g.cfg.opacity + 5) / 10 * 10 == v);
+  if (!kVrEdition) {  // the PiP window
+    add(m, IDM_FULLSCREEN, L"全画面\tAlt+Enter", g.fullscreen);
+    sep(m);
+    add(m, IDM_TOPMOST, L"最前面に固定\tCtrl+T", g.cfg.topmost);
+    if (!g.discord) add(m, IDM_ASPECT, L"縦横比を固定", g.cfg.aspectLock);
+    HMENU op = CreatePopupMenu();
+    for (int i = 0; i < 8; ++i) {
+      int v = 100 - i * 10;
+      wchar_t t[16];
+      wsprintfW(t, L"%d%%", v);
+      add(op, IDM_OPACITY_0 + i, t, (g.cfg.opacity + 5) / 10 * 10 == v);
+    }
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)op, L"不透明度\tCtrl+↑↓");
+    HMENU pos = CreatePopupMenu();
+    add(pos, IDM_CORNER_0 + 0, L"左上\tCtrl+1");
+    add(pos, IDM_CORNER_0 + 1, L"右上\tCtrl+2");
+    add(pos, IDM_CORNER_0 + 2, L"左下\tCtrl+3");
+    add(pos, IDM_CORNER_0 + 3, L"右下\tCtrl+4");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)pos, L"位置");
+    HMENU size = CreatePopupMenu();
+    add(size, IDM_SIZE_0 + 0, L"小 (320)");
+    add(size, IDM_SIZE_0 + 1, L"中 (480)");
+    add(size, IDM_SIZE_0 + 2, L"大 (640)");
+    add(size, IDM_SIZE_0 + 3, L"特大 (960)");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)size, L"サイズ\tAlt+ホイール");
+    add(m, IDM_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F", g.clickThrough);
+    sep(m);
+    add(m, IDM_VR_TOGGLE,
+        VrWanted() && !VrActive() ? L"VR（SteamVR）に表示（SteamVR の起動待ち）" : L"VR（SteamVR）に表示", VrWanted());
+    if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
+    if (VrActive()) add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
+    sep(m);
+    add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
+  } else {
+    sep(m);
   }
-  AppendMenuW(m, MF_POPUP, (UINT_PTR)op, L"不透明度\tCtrl+↑↓");
-  HMENU pos = CreatePopupMenu();
-  add(pos, IDM_CORNER_0 + 0, L"左上\tCtrl+1");
-  add(pos, IDM_CORNER_0 + 1, L"右上\tCtrl+2");
-  add(pos, IDM_CORNER_0 + 2, L"左下\tCtrl+3");
-  add(pos, IDM_CORNER_0 + 3, L"右下\tCtrl+4");
-  AppendMenuW(m, MF_POPUP, (UINT_PTR)pos, L"位置");
-  HMENU size = CreatePopupMenu();
-  add(size, IDM_SIZE_0 + 0, L"小 (320)");
-  add(size, IDM_SIZE_0 + 1, L"中 (480)");
-  add(size, IDM_SIZE_0 + 2, L"大 (640)");
-  add(size, IDM_SIZE_0 + 3, L"特大 (960)");
-  AppendMenuW(m, MF_POPUP, (UINT_PTR)size, L"サイズ\tAlt+ホイール");
-  add(m, IDM_CLICKTHROUGH, L"クリックスルー\tCtrl+Alt+F", g.clickThrough);
-  sep(m);
-  add(m, IDM_VR_TOGGLE, VrWanted() && !VrActive() ? L"VR（SteamVR）に表示（SteamVR の起動待ち）" : L"VR（SteamVR）に表示",
-      VrWanted());
-  if (VrActive()) add(m, IDM_VR_RECENTER, L"VR：目の前に移動");
-  if (VrActive()) add(m, IDM_VR_BENCH, VrBenching() ? L"VR：負荷を計測中…" : L"VR：負荷を計測（40 秒）", VrBenching());
-  sep(m);
-  add(m, IDM_FS_MONITOR, L"ページの全画面をモニター全体に", g.cfg.fullscreenToMonitor);
   add(m, IDM_SETTINGS, L"設定ファイルを開く");
   sep(m);
-  add(m, IDM_EXIT, L"閉じる\tCtrl+W");
+  add(m, IDM_EXIT, kVrEdition ? L"終了\tCtrl+W" : L"閉じる\tCtrl+W");
+  return m;
+}
 
-  SetForegroundWindow(g.hwnd);
+void ShowMenuAt(POINT pt) {
+  HMENU m = BuildMenu();
+  HWND before = GetForegroundWindow();
+  SetForegroundWindow(g.hwnd);  // the menu closes when clicked away (the tray's too)
   UINT cmd = (UINT)TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0,
                                   g.hwnd, nullptr);
   DestroyMenu(m);
+  PostMessageW(g.hwnd, WM_NULL, 0, 0);
+  // FloatVR off the screens: the keys back to the window that had them (the game), not to an unseen one.
+  if (g_parked && before && before != g.hwnd && cmd != IDM_DESKTOP) SetForegroundWindow(before);
   if (cmd) OnCommand(cmd);
 }
 
-UINT KeyToCommand(UINT vk, bool repeat) {
+namespace {
+
+UINT AnyKeyToCommand(UINT vk, bool repeat) {
   bool ctrl = GetKeyState(VK_CONTROL) < 0;
   bool shift = GetKeyState(VK_SHIFT) < 0;
   bool alt = GetKeyState(VK_MENU) < 0;
@@ -869,8 +1054,28 @@ UINT KeyToCommand(UINT vk, bool repeat) {
   return 0;
 }
 
+}  // namespace
+
+UINT KeyToCommand(UINT vk, bool repeat) {
+  UINT id = AnyKeyToCommand(vk, repeat);
+  return kVrEdition && PipOnly(id) ? 0 : id;  // FloatVR: the key to the page
+}
+
 void OnCommand(UINT id) {
+  if (kVrEdition && PipOnly(id)) return;  // FloatVR: no PiP window (float.js may still ask)
   switch (id) {
+    case IDM_DESKTOP:  // FloatVR in VR: on the desktop too, or off the screens again
+      if (!kVrEdition) return;
+      if (g_onDesk && !g_parked) {
+        g_onDesk = false;
+        UpdatePark();
+      } else {
+        g_onDesk = true;
+        UpdatePark(true);
+        BringToFront(g.hwnd);
+      }
+      TrayIcon(NIM_MODIFY);
+      return;
     case IDM_NONE: return;
     case IDM_OPENURL: ShowUrlBar(true); return;
     case IDM_PASTEURL: OpenClipboardUrl(); return;
@@ -903,7 +1108,7 @@ void OnCommand(UINT id) {
       if (VrStart(&error)) {
         g.cfg.vrOverlay = true;  // next start: VR again, with drawing kept on behind other windows
       } else {
-        MessageBoxW(g.hwnd, (L"VR に表示できません。\n" + error).c_str(), L"Float", MB_OK | MB_ICONWARNING);
+        MessageBoxW(g.hwnd, (L"VR に表示できません。\n" + error).c_str(), kAppName, MB_OK | MB_ICONWARNING);
       }
       return;
     }
@@ -911,7 +1116,7 @@ void OnCommand(UINT id) {
     case IDM_VR_BENCH: {
       std::wstring error;
       if (!VrBenchStart(&error))
-        MessageBoxW(g.hwnd, (L"計測できません。\n" + error).c_str(), L"Float", MB_OK | MB_ICONWARNING);
+        MessageBoxW(g.hwnd, (L"計測できません。\n" + error).c_str(), kAppName, MB_OK | MB_ICONWARNING);
       return;
     }
     case IDM_BACK: GoBack(); return;

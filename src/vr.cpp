@@ -496,6 +496,7 @@ const wchar_t* const kHandNames[3] = {L"左手へ", L"右手へ", L"空間へ"};
 const wchar_t* ToolName(int tool) {
   if (tool == kToolHand) return kHandNames[g.cfg.vrAttach];
   if (tool == kToolSearch && g.discord) return L"移動";
+  if (tool == kToolEnd && kVrEdition) return L"終了";  // FloatVR is VR only: its end
   return kToolNames[tool];
 }
 // What SteamVR's keyboard is open for (its user value).
@@ -1958,7 +1959,9 @@ void UseTool(int i) {
         ShowKeyboard(kKeyNavigate, L"", true);
       }
       break;
-    case kToolEnd: PostMessageW(g.hwnd, WM_APP_CMD, IDM_VR_TOGGLE, 0); break;  // not from inside the timer
+    case kToolEnd:  // not from inside the timer
+      PostMessageW(g.hwnd, WM_APP_CMD, kVrEdition ? IDM_EXIT : IDM_VR_TOGGLE, 0);
+      break;
   }
 }
 
@@ -2042,6 +2045,7 @@ void Disconnect() {
   g_vr.captureOnly = false;
   g_vr.testAway = false;
   g_vr.serverPid = 0;
+  WindowVrChanged();  // FloatVR: the desktop window back on the screen
 }
 
 // Onto SteamVR. With it not running, OpenVR starts it (an overlay application).
@@ -2059,8 +2063,9 @@ bool Connect(std::wstring* error) {
     return false;
   }
   // The Discord window's overlays: keys of their own (both windows can be in VR), its own tab.
-  const char* key = g.discord ? "float.discord" : "float";
-  const char* name = g.discord ? "Float Discord" : "Float";
+  // FloatVR (G-1) beside Float.exe: overlays of its own.
+  const char* key = kVrEdition ? (g.discord ? "floatvr.discord" : "floatvr") : (g.discord ? "float.discord" : "float");
+  const char* name = kVrEdition ? (g.discord ? "FloatVR Discord" : "FloatVR") : (g.discord ? "Float Discord" : "Float");
   auto keyOf = [key](const char* part) { return std::string(key) + "." + part; };
   if (g_vr.overlay->CreateOverlay(keyOf("window").c_str(), name, &g_vr.handle) != vr::VROverlayError_None) {
     *error = L"オーバーレイを作れません";
@@ -2092,7 +2097,7 @@ bool Connect(std::wstring* error) {
   Place();
   g_vr.overlay->ShowOverlay(g_vr.handle);
   // The dashboard tab: where the laser always works (optional: Float runs without it).
-  if (g_vr.overlay->CreateDashboardOverlay(keyOf("dashboard").c_str(), g.discord ? "Discord" : "Float", &g_vr.dash,
+  if (g_vr.overlay->CreateDashboardOverlay(keyOf("dashboard").c_str(), g.discord ? "Discord" : name, &g_vr.dash,
                                           &g_vr.thumb) ==
       vr::VROverlayError_None) {
     TakeInput(g_vr.dash);
@@ -2103,6 +2108,7 @@ bool Connect(std::wstring* error) {
   }
   Pace(kFastMs);  // VrTimer slows it down when nothing is on Float
   FindSteamVr(&g_vr.serverPid);
+  WindowVrChanged();  // FloatVR: the desktop window off the screens
   return true;
 }
 
@@ -2305,6 +2311,7 @@ bool VrCaptureTestStart(std::wstring* error) {
   VrStop();
   if (!g_vr.capture.Start(g.hwnd, -1, error)) return false;
   g_vr.captureOnly = true;
+  WindowVrChanged();
   Pace(g_vr.capture.Signaled() ? kSlowMs : kFastMs);
   return true;
 }

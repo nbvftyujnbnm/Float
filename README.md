@@ -24,6 +24,8 @@ YouTube を、画面の隅に浮かぶ小さな窓で「ながら見」できま
   Float の窓を VR の中（目の前）に表示します。VRChat などのゲームと一緒に使えます。
 - **Discord も軽く（試作）**：メニューの「Discord を開く」で、Discord 公式のウェブ版を別の窓で開きます。
   VR では左手に付けて、手首を見たときだけ出ます。メッセージのリンクは動画の窓で開きます。
+- **VR 専用の版 FloatVR.exe（試作、x64）**：起動するとそのまま VR に出て、PC の画面には何も出しません（操作はタスクトレイ）。
+  PiP の機能を外し、VR で軽く使うことだけに絞った版です（[下](#vr-専用の版floatvrexe)）。
 - **PiP 特化**：常に最前面・枠なし・半透明・クリックスルー・画面の隅へワンキー移動。
 - **動画フィット**：F11 で、どのサイトでも**動画だけを窓いっぱい**に表示。窓の形も動画の縦横比に合わせます。
 - **再生専用**：ポップアップ・ダウンロード・通知などのブラウザ機能は持ちません。
@@ -112,6 +114,21 @@ SteamVR を起動してから、メニュー →「VR（SteamVR）に表示」�
   `Float.ini` と同じフォルダーに `vr-bench-<日時>.json` として残ります。重さの報告にはこのファイルを添えてください。
   音は止まりません。向き直るとすぐ今の絵が出ます。
 
+### VR 専用の版（FloatVR.exe）
+
+x64 の zip には `FloatVR.exe` も入っています。VR で動画や Discord を見るためだけの版で、今後の VR 向けの軽量化はこちらに入れます
+（`Float.exe` は PiP のプレイヤーとして今のまま保守します）。
+
+- 起動すると VR に出ます。SteamVR が動いていなければ、起動するまで待ちます（窓のタイトルに「SteamVR の起動待ち」）。
+  SteamVR を一緒に起動したいときは `FloatVR.exe --vr`。
+- VR に出ている間、PC の窓は画面の外に置かれ、タスクバーにも出ません。操作はタスクトレイのアイコンから：
+  クリックで PC の画面に出し（ログインなどに）、右クリックでメニュー。メニューの「PC の画面にも出す」で外に戻せます。
+  SteamVR を終えると、窓は PC の画面の元の場所に戻ります。
+- 最前面・半透明・クリックスルー・四隅・サイズ・全画面など PiP の機能はありません。動画フィット・ミュート・Discord（`FloatVR.exe --discord`、
+  または メニュー）・VR の操作バー・負荷の計測は同じです。VR の操作バーの「終了」で FloatVR を閉じます。
+- 設定とログインは `Float.exe` と別です（`%LOCALAPPDATA%\FloatVR\FloatVR.ini`）。YouTube や Discord には FloatVR でもう一度ログインしてください。
+  `Float.exe` と同時に動かせます。
+
 ### Discord の窓（試作）
 
 メニュー →「Discord を開く（別の窓）」（または `Float.exe --discord`）で、Discord 公式のウェブ版（discord.com）を
@@ -136,7 +153,7 @@ SteamVR を起動してから、メニュー →「VR（SteamVR）に表示」�
 
 メニュー →「設定ファイルを開く」で `Float.ini` を編集できます（再起動後に反映）。
 メニューの「サイト」に出す一覧や、検索先、枠の太さなどを変えられます。キーの一覧は
-[docs/DESIGN.md](docs/DESIGN.md#49-設定ファイルfloatini) にあります。
+[docs/DESIGN.md](docs/DESIGN.md#411-設定ファイルfloatini) にあります。
 
 **更新の確認**：起動するたびに 1 回だけ、GitHub に新しい版が出ていないか確認します。あれば画面の下に一度だけ
 お知らせが出て、メニューの先頭の「新しいバージョン … をダウンロード...」からリリースのページを開けます
@@ -162,7 +179,7 @@ CMake 3.20 以上。WebView2 SDK は CMake が自動で取得します。
 ```bat
 cmake -S . -B build -A x64
 cmake --build build --config MinSizeRel
-rem -> build\MinSizeRel\Float.exe
+rem -> build\MinSizeRel\Float.exe と FloatVR.exe（VR 専用の版。x64 だけ）
 ```
 
 ARM64 版は `-A ARM64`。
@@ -181,6 +198,7 @@ cmake --build build
 node tests/fit/run.js                       # 動画フィットのスクリプトを Chromium で検証（要 Playwright）
 cmake -S . -B build-test -A x64 -DFLOAT_SELFTEST=ON && cmake --build build-test --config MinSizeRel
 build-test\MinSizeRel\Float.exe --selftest out   # Windows 上で本体を自動操作して検証
+build-test\MinSizeRel\FloatVR.exe --selftest out-vr   # VR 専用の版
 ```
 
 GitHub Actions が push のたびに上記すべてを実行し、ビルド済みの exe を Artifacts に置きます。

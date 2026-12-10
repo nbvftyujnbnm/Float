@@ -26,11 +26,19 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
+#ifdef FLOAT_VR_EDITION
+      VALUE "FileDescription",  "FloatVR - light video and Discord overlay for SteamVR"
+      VALUE "FileVersion",      FLOAT_VER_TEXT
+      VALUE "InternalName",     "FloatVR"
+      VALUE "OriginalFilename", "FloatVR.exe"
+      VALUE "ProductName",      "FloatVR"
+#else
       VALUE "FileDescription",  "Float - PiP video browser"
       VALUE "FileVersion",      FLOAT_VER_TEXT
       VALUE "InternalName",     "Float"
       VALUE "OriginalFilename", "Float.exe"
       VALUE "ProductName",      "Float"
+#endif
       VALUE "ProductVersion",   FLOAT_VER_TEXT
     END
   END

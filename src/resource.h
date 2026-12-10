@@ -43,6 +43,7 @@
 #define IDM_DISCORD      1044  /* the Discord window: open it, or bring it to the front */
 #define IDM_HANDOFF      1045  /* the Discord window: the queued links to the main window */
 #define IDM_VR_BENCH     1046  /* G-0: measure what Float costs the game in VR */
+#define IDM_DESKTOP      1047  /* FloatVR: the window on the desktop too while in VR (or off the screens again) */
 #define IDM_OPACITY_0    1100  /* +0..7  -> 100%,90%..30% */
 #define IDM_CORNER_0     1120  /* +0..3  -> TL,TR,BL,BR */
 #define IDM_SIZE_0       1130  /* +0..3  -> S,M,L,XL */
