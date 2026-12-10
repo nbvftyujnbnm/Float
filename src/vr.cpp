@@ -796,7 +796,7 @@ void DrawGrab() {
     HFONT big = CreateFontIndirectW(&lf);
     lf.lfHeight = -18;
     lf.lfWeight = FW_NORMAL;
-    HFONT small = CreateFontIndirectW(&lf);
+    HFONT little = CreateFontIndirectW(&lf);
     HGDIOBJ oldFont = SelectObject(dc, big);
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     SetBkMode(dc, TRANSPARENT);
@@ -817,7 +817,7 @@ void DrawGrab() {
     } else {
       RECT top{h.left, 4, h.right, kBarH * 3 / 5}, bottom{h.left, kBarH * 3 / 5 - 4, h.right, kBarH - 4};
       DrawTextW(dc, onHand ? L"つかんで外す" : L"つかんで移動", -1, &top, one);
-      SelectObject(dc, small);
+      SelectObject(dc, little);
       DrawTextW(dc, L"スティック：大きさ", -1, &bottom, one);
       SelectObject(dc, big);
     }
@@ -842,7 +842,7 @@ void DrawGrab() {
     SelectObject(dc, oldPen);
     SelectObject(dc, oldFont);
     if (big) DeleteObject(big);
-    if (small) DeleteObject(small);
+    if (little) DeleteObject(little);
     SelectObject(dc, oldBmp);
   }
   if (bmp) DeleteObject(bmp);
