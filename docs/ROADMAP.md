@@ -68,7 +68,7 @@ VR で表示している間は PC の窓を画面の外に出し（PC 側の操�
 | G-2 | 描く大きさを VR に合わせる（**実装済み**：SPEC F-E7、`VrPixelDensity`） | 窓（＝テクスチャ）の大きさを、オーバーレイの見かけの大きさとヘッドセットの画素密度から決める。見えない細かさまで描かない | 文字の読みやすさ（Discord） |
 | G-3 | GPU の優先度（**実装済み**：SPEC F-E5、`VrYieldGpu`） | WebView2 の GPU プロセスと Float の D3D11 の GPU スケジューリングの優先度を下げ、ゲームの描画を先にする | 効果は G-0 で確かめる |
 | G-4 | 更新の頻度（**実装済み**：SPEC F-E6、`VrMaxFps`） | 取り込みと SteamVR への送信に上限（既定 30 fps）。Windows 11 24H2 以降の取り込み自体の間隔（MinUpdateInterval）は、Chromium の描画が減らないので見送り | 動画の滑らかさ（60 にしたい人は `VrMaxFps=60`） |
-| G-5 | VRAM | Chromium の GPU メモリの上限・ラスタライズ・デコードの設定を候補にして G-0 で比べる | |
+| G-5 | VRAM（**実機の計測待ち**） | Chromium の GPU メモリの上限・ラスタライズ・デコードの設定を候補にして G-0 で比べる。候補：`--force-gpu-mem-available-mb=64`（タイルのメモリの上限）、`--force-gpu-mem-discardable-limit-mb=16`（画像のキャッシュ）、`--enable-low-res-tiling`。**2026-12-10 の CI（memory-long、VR の取り込みあり、ローカル動画と MSE）**：どれも GPU プロセスのメモリは約 15 MB で既定と同じ、合計の commit も誤差（±3 MB）の内。GPU のない CI ではページを CPU で合成するので、GPU プロセスはほとんど何もしない：VRAM への効果は CI では測れない。実機では `FloatVR.ini` の `BrowserArguments` に入れて「VR：負荷を計測」の VRAM を比べる。効果がはっきりしたものだけ既定にする | 上限が小さすぎると、スクロールで描画の追いつかない部分（白い四角）が出る |
 
 ## 優先度 1：サイト別の対策
 
