@@ -185,22 +185,24 @@ int main() {
   Expect(Near((float)vrpose::ClickSlop(0.8, 1.5, 480), 15.71f, 0.01f), "slop: in the room, 1 degree");
   Expect(vrpose::ClickSlop(0, 1, 480) == 0 && vrpose::ClickSlop(0.8, 1, 0) == 0, "slop: no window");
   {
-    vrpose::Press p;
-    Expect(p.Moved(10, 10, 0), "press: moves go to the page with the trigger up");
+    using P = vrpose::Press;
+    P p;
+    Expect(p.Moved(10, 10, 0) == P::kMove && !p.Dragging(), "press: moves go to the page with the trigger up");
     p.Start(100, 100, 1000, 20);
-    Expect(!p.Moved(160, 100, 1100), "press: a jerk in the first 150 ms is not a drag");
-    Expect(!p.Moved(112, 110, 1300), "press: within the slop, still a click");
-    Expect(p.Moved(125, 100, 1400) && p.drag, "press: past the slop, a drag");
-    Expect(p.Moved(101, 100, 1500), "press: ... which goes on back inside it");
+    Expect(p.Moved(160, 100, 1100) == P::kStill, "press: a jerk in the first 150 ms is not a drag");
+    Expect(p.Moved(112, 110, 1300) == P::kStill, "press: within the slop, still a click");
+    Expect(p.Moved(125, 100, 1400) == P::kDragStarts && p.Dragging(), "press: past the slop, a drag starts");
+    Expect(p.Moved(101, 100, 1500) == P::kMove && p.Dragging(), "press: ... which goes on back inside it");
     p.End();
     Expect(!p.down && !p.drag, "press: let go");
     p.Start(100, 100, 1000, 20);
     Expect(!p.Long(1500), "long press: not before 600 ms");
-    Expect(!p.Moved(110, 100, 1550) && p.Long(1600) && p.held, "long press: held within the slop");
+    Expect(p.Moved(110, 100, 1550) == P::kStill && p.Long(1600) && p.held, "long press: held within the slop");
     Expect(!p.Long(1700), "long press: once");
-    Expect(p.Moved(160, 100, 1800) && !p.Dragging(), "long press: moves after it are no drag");
+    Expect(p.Moved(160, 100, 1800) == P::kMove && !p.Dragging(),
+           "long press: moves after it go as they are, no press, no drag");
     p.Start(100, 100, 1000, 20);
-    Expect(p.Moved(130, 100, 1200) && !p.Long(2000), "long press: none after a drag began");
+    Expect(p.Moved(130, 100, 1200) == P::kDragStarts && !p.Long(2000), "long press: none after a drag began");
   }
 
   // V-3e: the window on a hand, looked at like a watch.

@@ -194,13 +194,16 @@ struct Press {
     at = now;
     slop = s;
   }
-  // The laser moved to px,py: true if the move goes to the page (it starts the
-  // drag, the drag is on, or it is no press: the trigger up, a long press
-  // done); false while it is still a click.
-  bool Moved(float px, float py, unsigned long long now, unsigned still = 150) {
-    if (!down || held) return true;
-    if (!drag && now - at >= still && std::hypot(px - x, py - y) > slop) drag = true;
-    return drag;
+  // The laser moved to px,py: kStill while it is still a click (nothing to the
+  // page); kDragStarts when it becomes a drag (the press at x,y, then the
+  // move); kMove for a move as it is (the drag on; no press: the trigger up,
+  // or a long press done, buttons up).
+  enum Step { kStill, kMove, kDragStarts };
+  Step Moved(float px, float py, unsigned long long now, unsigned still = 150) {
+    if (!down || held || drag) return kMove;
+    if (now - at < still || std::hypot(px - x, py - y) <= slop) return kStill;
+    drag = true;
+    return kDragStarts;
   }
   // Held still for hold ms: true once, when it becomes a long press.
   bool Long(unsigned long long now, unsigned hold = 600) {

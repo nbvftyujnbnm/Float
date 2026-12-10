@@ -1213,7 +1213,7 @@ void Step() {
       return;
     case 67:
       Laser(300, 230, 110);  // moved 70 px after the first 150 ms: a drag from where it was pulled
-      Laser(300, 240, 110);
+      Laser(300, 240, 110);  // (the page may get the two moves as one)
       Laser(302, 240, 110);
       Next(400);
       return;
@@ -1223,8 +1223,8 @@ void Step() {
         auto click = [&](const std::wstring& l) {
           return has(l, L"mousedown@160,110#b mouseup@160,110#b click@160,110#b") && !has(l, L"mousemove");
         };
-        bool drag = has(r, L"mousedown@160,110#b") && has(r, L"mousemove@230,110") &&
-                    has(r, L"mouseup@240,110") && !has(r, L"click@240,110#b");
+        bool drag = has(r, L"mousedown@160,110#b mousemove@2") && has(r, L"mouseup@240,110") &&
+                    !has(r, L"click@240,110#b");
         Record(L"vr_click_slop", click(g_slopShake) && click(g_slopJerk) && drag,
                L"shaken: " + g_slopShake + L" | jerked: " + g_slopJerk + L" | dragged: " + r);
         // #8: the trigger held still is a right click; the page's menu, not Float's on the PC's screen.

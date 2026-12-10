@@ -972,9 +972,9 @@ bool Pointer(uint32_t type, uint32_t button, float scrollY) {
   vrpose::Press& p = g_vr.press;
   switch (type) {
     case vr::VREvent_MouseMove: {
-      bool was = p.drag;
-      if (!p.Moved(g_vr.lastX, g_vr.lastY, GetTickCount64())) return true;  // still a click
-      if (p.down && !was) MouseButton(true, (int)std::lround(p.x), (int)std::lround(p.y));  // the drag starts there
+      vrpose::Press::Step step = p.Moved(g_vr.lastX, g_vr.lastY, GetTickCount64());
+      if (step == vrpose::Press::kStill) return true;  // still a click
+      if (step == vrpose::Press::kDragStarts) MouseButton(true, (int)std::lround(p.x), (int)std::lround(p.y));
       wsprintfW(json, L"{\"type\":\"mouseMoved\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d}", px, py,
                 p.Dragging() ? L"left" : L"none", p.Dragging() ? 1 : 0);
       break;
