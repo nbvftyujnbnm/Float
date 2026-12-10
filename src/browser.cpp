@@ -257,7 +257,7 @@ ComPtr<ICoreWebView2WebResourceResponse> PageResponse(const std::wstring& uri) {
   std::string body;
 #ifdef FLOAT_SELFTEST
   if (IsLocalPage(uri, kPlayerPrefix, L"selftest")) {  // a plain https page: the security tests
-    body = "<!doctype html><meta charset=utf-8><title>Float self-test</title><body>";
+    body = SelfTestSecurityPage();
     page = true;
   }
 #endif

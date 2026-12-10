@@ -241,6 +241,7 @@ struct SelfTestSecurityLog {
   std::wstring allowed;       // ... and those allowed other than autoplay ("kind,")
 };
 SelfTestSecurityLog& SelfTestSecurity();
+std::string SelfTestSecurityPage();  // https://float.example/selftest
 void SelfTestOnMessage(const std::wstring& msg);
 void SelfTestTimer(UINT id);
 extern int g_selftestExit;

@@ -91,31 +91,37 @@ void Click(int x, int y) {
 }
 
 // The security tests' page (https://float.example/selftest, served by Float):
-// four targets, top to bottom, each 200 x 40 CSS px from (10, y).
+// four targets, top to bottom, each 200 x 40 CSS px from (10, y). The page's
+// own script calls window.open as it loads, with no user activation: a script
+// run through ExecuteScript would count as a user gesture.
 const int kSecFile = 10, kSecAsk = 60, kSecDownload = 110, kSecHttps = 160;
-std::wstring SecurityPageJs(const std::wstring& downloadName) {
-  return L"(()=>{const add=(tag,id,top,attrs,text)=>{const e=document.createElement(tag);e.id=id;e.textContent=text;"
-         L"Object.assign(e.style,{position:'fixed',left:'10px',top:top+'px',width:'200px',height:'40px',"
-         L"display:'block',margin:0});for(const k in attrs)e.setAttribute(k,attrs[k]);"
-         L"document.body.appendChild(e);return e};"
-         L"add('a','f'," + std::to_wstring(kSecFile) + L",{href:'file:///C:/Windows/win.ini',target:'_blank'},'file');"
-         L"add('button','p'," + std::to_wstring(kSecAsk) + L",{},'ask').onclick=async()=>{"
-         L"const r={},no=e=>e&&e.name||String(e),md=navigator.mediaDevices;"
-         L"try{await md.getUserMedia({video:true});r.camera='allowed'}catch(e){r.camera=no(e)}"
-         L"try{await md.getUserMedia({audio:true});r.mic='allowed'}catch(e){r.mic=no(e)}"
-         L"try{r.notify=await Notification.requestPermission()}catch(e){r.notify=no(e)}"
-         L"r.geo=await new Promise(res=>{try{navigator.geolocation.getCurrentPosition(()=>res('allowed'),"
-         L"e=>res('error '+e.code),{timeout:4000})}catch(e){res(no(e))}});"
-         L"try{await navigator.clipboard.readText();r.clip='allowed'}catch(e){r.clip=no(e)}"
-         L"r.secure=isSecureContext;window.__s3=r};"
-         L"add('a','d'," + std::to_wstring(kSecDownload) + L",{href:URL.createObjectURL(new Blob(['float'])),"
-         L"download:'" + downloadName + L"'},'download');"
-         L"add('a','h'," + std::to_wstring(kSecHttps) + L",{href:'https://float.example/selftest?popup=1',target:'_blank'},'https');"
-         L"window.__s='first';window.__opened=String(window.open('https://float.example/selftest?script=1'));"
-         L"return location.href})()";
+}  // namespace
+
+std::string SelfTestSecurityPage() {
+  auto top = [](int y) { return " style=\"top:" + std::to_string(y) + "px\""; };
+  return "<!doctype html><meta charset=utf-8><title>Float self-test</title>"
+         "<style>body{margin:0}a,button{position:fixed;left:10px;width:200px;height:40px;display:block;margin:0}</style>"
+         "<body><a id=f" + top(kSecFile) + " href=\"file:///C:/Windows/win.ini\" target=_blank>file</a>"
+         "<button id=p" + top(kSecAsk) + ">ask</button>"
+         "<a id=d" + top(kSecDownload) + " download=float-selftest.txt>download</a>"
+         "<a id=h" + top(kSecHttps) + " href=\"https://float.example/selftest?popup=1\" target=_blank>https</a>"
+         "<script>"
+         "p.onclick=async()=>{const r={},no=e=>e&&e.name||String(e),md=navigator.mediaDevices;"
+         "try{await md.getUserMedia({video:true});r.camera='allowed'}catch(e){r.camera=no(e)}"
+         "try{await md.getUserMedia({audio:true});r.mic='allowed'}catch(e){r.mic=no(e)}"
+         "try{r.notify=await Notification.requestPermission()}catch(e){r.notify=no(e)}"
+         "r.geo=await new Promise(res=>{try{navigator.geolocation.getCurrentPosition(()=>res('allowed'),"
+         "e=>res('error '+e.code),{timeout:4000})}catch(e){res(no(e))}});"
+         "try{await navigator.clipboard.readText();r.clip='allowed'}catch(e){r.clip=no(e)}"
+         "r.secure=isSecureContext;window.__s3=r};"
+         "d.href=URL.createObjectURL(new Blob(['float']));"
+         "if(!location.search){window.__s='first';"
+         "window.__opened=String(window.open('https://float.example/selftest?script=1'))}"
+         "</script>";
 }
+
+namespace {
 int g_secDownloads = 0;
-std::wstring g_secDownloadName;
 
 int Dist(COLORREF a, COLORREF b) {
   return std::abs(GetRValue(a) - GetRValue(b)) + std::abs(GetGValue(a) - GetGValue(b)) +
@@ -826,13 +832,10 @@ void Step() {
       g.wv->Navigate(L"https://float.example/selftest");
       Next(2500);
       return;
-    case 42:  // S-1: a script's window.open and a clicked file: link open nothing
+    case 42:  // S-1: the page's window.open (as it loaded) and a clicked file: link open nothing
       g_secDownloads = SelfTestSecurity().downloads;
-      g_secDownloadName = L"float-selftest-" + std::to_wstring(GetTickCount64()) + L".txt";
-      Eval(SecurityPageJs(g_secDownloadName).c_str(), [](const std::wstring&) {
-        Click(110, kSecFile + 20);
-        Next(1500);
-      });
+      Click(110, kSecFile + 20);
+      Next(1500);
       return;
     case 43:
       Eval(L"(()=>({pass:window.__s==='first'&&location.search==='',opened:window.__opened,href:location.href}))()",
