@@ -126,4 +126,6 @@ GPU のある実機と CI（GPU なし）の比較に使います。`long.cmd` �
 
 ## ライセンスについて
 
+Float は [MIT ライセンス](LICENSE)です（zip に `LICENSE` として同梱）。自由に使用・改変・再配布できます。
+
 配布物には Microsoft WebView2 SDK のローダーが含まれるため、同梱の `WebView2-LICENSE.txt` を一緒に配布してください。
