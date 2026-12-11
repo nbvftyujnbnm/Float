@@ -732,7 +732,7 @@ struct Vr {
   ULONGLONG benchProcsAt = 0;             // ... taken then; 0: none yet
   std::wstring benchFile;      // the last result's file name
   uint64_t sent = 0;           // textures given to SteamVR
-  double copiedAt = 0;         // G-4: when the last frame went to SteamVR (ms, NowMs)
+  double copyDueAt = 0;        // G-4: when the next frame may go to SteamVR (ms, NowMs)
   DWORD yieldedGpu = 0;        // G-3: the WebView2 GPU process given a lower GPU priority
   bool yieldedSelf = false;    // ... and this process (its copies of the capture)
   double picture = 1.0;        // G-2: the share of the page's pixels asked of the window
@@ -2270,11 +2270,12 @@ void RestStep() {
 // for the capture where the desktop composes far more often than VrMaxFps (a
 // 120 or 144 Hz screen), and 4 a second while nobody sees the window (V-4: none
 // copied; the newest is copied when it is seen again, at most 250 ms old, then
-// the next comes). In sight, 3/4 of VrMaxFps's interval: frames come on the
-// desktop's refresh, a little uneven, and with the whole interval (tried) one
-// a few ms early was dropped and the next came an interval later (CI: 22 of
-// 30 a second). G-4's cap itself is CopyDue's.
-const double kAwayFrameMs = 250, kPaceShare = 0.75;
+// the next comes). In sight, 0.6 of VrMaxFps's interval (30 fps: 20 ms; a
+// 60 Hz desktop's frames halved, 120 Hz: 40 a second, 144 Hz: 48): frames come
+// on the desktop's refresh, a little uneven, and one a few ms early is dropped,
+// the next coming a refresh or more later. With the whole interval (tried) CI
+// sent 22 of 30 a second, with 3/4 of it 25. G-4's cap itself is CopyDue's.
+const double kAwayFrameMs = 250, kPaceShare = 0.6;
 
 void PaceCapture() {
   double ms = 0;
@@ -3040,7 +3041,18 @@ static double NowMs() {
 // or the VR timer). Each one not sent is a GPU copy here and one in SteamVR less.
 static bool CopyDue() {
   if (!kVrEdition || g.cfg.vrMaxFps <= 0) return true;
-  return NowMs() - g_vr.copiedAt >= 1000.0 / g.cfg.vrMaxFps - 2.0;  // 2 ms early: frames come a little uneven
+  return NowMs() >= g_vr.copyDueAt - 2.0;  // 2 ms early: frames come a little uneven
+}
+
+// Sent: the next is due one interval after this one was due, not after it was
+// sent. Frames come on the desktop's refresh, often a little after the due
+// time (144 Hz: one 27.8 ms after the last); counted from the send, each such
+// delay would add up (20-odd a second for 30). Never sooner than half an
+// interval after this one; after a pause (nothing to send), a new beat.
+static void CopySent() {
+  if (!kVrEdition || g.cfg.vrMaxFps <= 0) return;
+  double now = NowMs(), t = 1000.0 / g.cfg.vrMaxFps;
+  g_vr.copyDueAt = now - g_vr.copyDueAt > t ? now + t : std::max(g_vr.copyDueAt + t, now + t / 2);
 }
 
 // G-2, FloatVR off the screens: the page drawn with as many pixels as the
@@ -3074,7 +3086,7 @@ static void FitPicture() {
 static void FrameStep() {
   if (!g_vr.capture.Pending()) return;
   if (ID3D11Texture2D* tex = g_vr.capture.Next((g_vr.dashShown || InSight()) && CopyDue() && !PictureStale())) {
-    g_vr.copiedAt = NowMs();
+    CopySent();
     if (g_vr.overlay && g_vr.handle != vr::k_ulOverlayHandleInvalid) {
       vr::VRTextureBounds_t b = ContentBounds(g_vr.capture.TextureSize());
       vr::Texture_t t{tex, vr::TextureType_DirectX, vr::ColorSpace_Auto};

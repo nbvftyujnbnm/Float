@@ -2321,7 +2321,7 @@ void Step() {
       bool videoJson = json.find(L"\"video\": {\"readings\"") != std::wstring::npos;
       Record(L"vr_bench_states", mem && capture && written && video && videoJson, d);
       // #13 P2: Windows 11 24H2 composes the capture's frames no more often than asked
-      // (MinUpdateInterval): 3/4 of VrMaxFps's interval in sight, 4 a second out of it.
+      // (MinUpdateInterval): 0.6 of VrMaxFps's interval in sight, 4 a second out of it.
       // Elsewhere: as before. In sight, VrMaxFps pictures a second still go to VR
       // (the page here changes each frame, about 32 a second in CI).
       {
@@ -2337,7 +2337,7 @@ void Step() {
                       json.find(L"\"minUpdateInterval\": ") != std::wstring::npos ? L"yes" : L"NO");
         Record(L"vr_capture_interval",
                json.find(L"\"minUpdateInterval\": ") != std::wstring::npos &&
-                   (!can || (inSight <= fps * 4 / 3 + 3 && copies >= fps * 0.75 && out > 0 && out <= 6)),
+                   (!can || (inSight <= fps / 0.6 + 3 && copies >= fps * 0.75 && out > 0 && out <= 6)),
                b, can);
         double share = shown.DirtyShare();
         std::swprintf(b, 320, L"the frames' changed share: shown %.3f, away %.3f (-1: Windows did not say) | %ls",
