@@ -193,6 +193,28 @@ int main() {
   shown.mem.Add(TotalOf(before));
   Expect(Summary(shown, hidden) == L"ゲームの GPU +0.50 ms・合成 +0.25 ms・VRAM 210 MB・メモリ 30 MB", "summary with memory");
 
+  // #13 P2: the frames' changed parts: clamped to the frame, overlaps once.
+  Expect(AreaInside({}, 100, 100) == 0, "no dirty regions: nothing changed");
+  Expect(AreaInside({{0, 0, 100, 100}}, 100, 100) == 10000, "the whole frame");
+  Expect(AreaInside({{-10, -10, 30, 30}}, 100, 100) == 400, "clamped to the frame");
+  Expect(AreaInside({{0, 0, 10, 10}, {5, 5, 10, 10}}, 100, 100) == 175, "an overlap counted once");
+  Expect(AreaInside({{0, 0, 10, 10}, {20, 0, 10, 10}, {0, 0, 10, 10}}, 100, 100) == 200, "apart, and the same twice");
+  Expect(AreaInside({{90, 90, 50, 50}, {200, 0, 5, 5}, {0, 0, 0, 5}}, 100, 100) == 100, "outside and empty ones");
+  CaptureUse cu;
+  Expect(cu.DirtyShare() < 0, "no frames told: no share (null)");
+  cu.dirtyArea = 2500;
+  cu.frameArea = 10000;
+  Expect(Near(cu.DirtyShare(), 0.25), "a quarter changed");
+  GpuUse g1, g2;
+  g1.dedicatedMB = 100;
+  g1.hostDedicatedMB = 10;
+  g2.dedicatedMB = 120;
+  g2.hostDedicatedMB = 14;
+  Phase hp;
+  hp.AddGpu(g1);
+  hp.AddGpu(g2);
+  Expect(Near(hp.MeanGpu().dedicatedMB, 110) && Near(hp.MeanGpu().hostDedicatedMB, 12), "Float's own VRAM averaged");
+
   std::printf("%d failed\n", failures);
   return failures ? 1 : 0;
 }

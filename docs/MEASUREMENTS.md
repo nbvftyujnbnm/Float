@@ -62,6 +62,17 @@ FloatVR の self-test（`vr_bench_states`）：SteamVR なしの取り込みだ�
   `default+vr+discord`（Discord の窓を並べる。中身は文字だけのページ）110.9 MB／51.7 MB／159.8 MB／9 プロセス。
   2 つ目の窓の上乗せは合計 WS +18.7 MB、専有 WS +10.7 MB、確保量 +35.2 MB、+3 プロセス（ログインした Discord の実際の重さは実機で）。
 
+## 取り込みの上流を実機で比べる（#13 P2）
+
+- 取り込みの間引き：JSON の `minUpdateInterval` が `true`（Windows 11 24H2 以降）なら、`capture.framesPerSecond` が
+  表示中は `VrMaxFps` まで、視界外（`away`）は 1 秒に 4 まで。`false` の Windows では間引かれない（以前と同じ）。
+- Discord の窓の更新の頻度と細かさ：`FloatVR.ini` の `[Discord]` に `VrMaxFps=15`（10・30 とも比べる）や `VrPixelDensity=80` を書いて、
+  Discord の窓で計測する（`vr-bench-discord-*.json`）。文字の読みやすさとスクロールの見え方も一緒に記録する。
+- 変わった部分だけのコピーの見込み：`capture.dirtyShare`（変わった面積 ÷ コマの面積）。静かなチャットで小さく、
+  `gpu.copy` が目に見えるときだけ部分コピーを検討する。動画では 1 に近い。
+- 取り込みのデバイスの実コスト：`gpu.hostVramDedicatedMB`（Float のホストのプロセスの専用 VRAM：D3D11 のデバイス・フレームプール・テクスチャ）。
+  2 つの窓で VR に出しているときは、それぞれの窓の JSON に両方のホストの合計が出る。
+
 ## 視界外で休ませる（CI、取り込みだけ、2026-12-10、a38c801、#13 P1）
 
 FloatVR の self-test（`vr_rest_away`）：毎フレーム色の変わるページを、取り込みだけの VR で視界の外にした。

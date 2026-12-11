@@ -80,7 +80,7 @@ void GpuStatsClose() {
 }
 
 // Since the last sample (the first one after Open only primes: false).
-bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out) {
+bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out, const std::vector<DWORD>& hosts) {
   *out = vrbench::GpuUse{};
   if (!g_pdh.query || g_pdh.collect(g_pdh.query) != ERROR_SUCCESS) return false;
   if (!g_pdh.primed) {
@@ -94,11 +94,19 @@ bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out) {
   ForEach(g_pdh.engine, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
     if (ours(name)) vrbench::AddEngine(out, vrbench::EngineOf(name), v.doubleValue);
   });
+  auto host = [&hosts](const std::wstring& instance) {
+    DWORD pid = vrbench::PidOf(instance);
+    return pid && std::find(hosts.begin(), hosts.end(), pid) != hosts.end();
+  };
   ForEach(g_pdh.dedicated, PDH_FMT_LARGE, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
-    if (ours(name)) out->dedicatedMB += (double)v.largeValue / (1024 * 1024);
+    double mb = (double)v.largeValue / (1024 * 1024);
+    if (ours(name)) out->dedicatedMB += mb;
+    if (host(name)) out->hostDedicatedMB += mb;
   });
   ForEach(g_pdh.shared, PDH_FMT_LARGE, [&](const std::wstring& name, const PDH_FMT_COUNTERVALUE& v) {
-    if (ours(name)) out->sharedMB += (double)v.largeValue / (1024 * 1024);
+    double mb = (double)v.largeValue / (1024 * 1024);
+    if (ours(name)) out->sharedMB += mb;
+    if (host(name)) out->hostSharedMB += mb;
   });
   out->samples = 1;
   return true;

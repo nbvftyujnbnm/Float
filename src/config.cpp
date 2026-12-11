@@ -136,9 +136,12 @@ void ConfigInit() {
   c.vrGlance = ReadInt(L"VrGlance", c.vrGlance) != 0;
   c.vrJapanese = ReadInt(L"VrJapanese", c.vrJapanese) != 0;
   c.vrYieldGpu = ReadInt(L"VrYieldGpu", c.vrYieldGpu) != 0;
+  // #13 P2: the Discord window may have its own ([Discord] VrMaxFps=15: text needs fewer pictures).
   c.vrMaxFps = Clamp(ReadInt(L"VrMaxFps", c.vrMaxFps), 0, 240);
+  c.vrMaxFps = Clamp(ReadInt(L"VrMaxFps", c.vrMaxFps, Own()), 0, 240);
   c.vrRestAway = ReadInt(L"VrRestAway", c.vrRestAway) != 0;
   c.vrPixelDensity = Clamp(ReadInt(L"VrPixelDensity", c.vrPixelDensity), 0, 400);
+  c.vrPixelDensity = Clamp(ReadInt(L"VrPixelDensity", c.vrPixelDensity, Own()), 0, 400);
   c.maxVideoHeight = Clamp(ReadInt(L"MaxVideoHeight", c.maxVideoHeight), 0, 4320);
   c.updateCheck = ReadInt(L"UpdateCheck", c.updateCheck) != 0;
   c.updateNotified = Trim(ReadStr(L"UpdateNotified", L""));

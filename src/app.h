@@ -199,7 +199,8 @@ bool BringToFront(HWND w);              // another Float window (restored if min
 namespace vrbench { struct GpuUse; struct Proc; struct Phase; }
 bool GpuStatsOpen();
 void GpuStatsClose();
-bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out);  // since the last one
+// Since the last one; hosts: those of pids that are Float's own (their VRAM also apart).
+bool GpuStatsSample(const std::vector<DWORD>& pids, vrbench::GpuUse* out, const std::vector<DWORD>& hosts = {});
 // G-3: the GPU scheduler's priority class of a process (D3DKMT_SCHEDULINGPRIORITYCLASS:
 // 1 below normal, 2 normal); GpuPriority -1 if unknown.
 const int kGpuBelowNormal = 1, kGpuNormal = 2;
@@ -245,6 +246,10 @@ std::wstring VrCaptureTestResult();
 void VrTestAway(bool away);
 // Self-test (#13 P1): the page rests (VrPageResting); the capture's frames: arrived, copied.
 void VrTestCounts(unsigned* arrived, unsigned* copied);
+// Self-test (#13 P2): the capture's pool let go after resting this long (0: a minute);
+// the capture now as JSON: {"paused", "interval" (MinUpdateInterval works), "intervalMs"}.
+void VrTestRestRelease(unsigned ms);
+std::wstring VrTestCapture();
 #ifdef FLOAT_SELFTEST
 // ... the first picture copied after it rested: ms after waking (-1: none yet), its middle pixel,
 // whether float.js said the page was drawn first (else 1 s went by).

@@ -2262,7 +2262,7 @@ void Step() {
              std::wstring err;
              if (!VrTestBench(&err)) {
                Record(L"vr_bench_states", false, L"not started: " + err);
-               g_step = 13;  // on to the desktop
+               g_step = 15;  // on to the desktop
                Animate(false, [] {
                  OnCommand(IDM_DESKTOP);
                  Next(800);
@@ -2320,6 +2320,28 @@ void Step() {
                      json.find(L"\"frames\": 0, \"dropped\": null") != std::wstring::npos;  // no SteamVR: not zero
       bool videoJson = json.find(L"\"video\": {\"readings\"") != std::wstring::npos;
       Record(L"vr_bench_states", mem && capture && written && video && videoJson, d);
+      // #13 P2: Windows 11 24H2 composes the capture's frames no more often than asked
+      // (MinUpdateInterval): VrMaxFps in sight, 4 a second out of it. Elsewhere: as before.
+      {
+        std::wstring cap = VrTestCapture();
+        bool can = cap.find(L"\"interval\": true") != std::wstring::npos;
+        const vrbench::CaptureUse &shown = p[0].capture, &away = p[1].capture;
+        double inSight = shown.PerSecond(shown.arrived), out = away.PerSecond(away.arrived);
+        wchar_t b[320];
+        std::swprintf(b, 320, L"MinUpdateInterval %ls | frames that came: shown %.1f/s (VrMaxFps %d), away %.1f/s | "
+                              L"in the file: %ls",
+                      can ? L"works" : L"not on this Windows", inSight, g.cfg.vrMaxFps, out,
+                      json.find(L"\"minUpdateInterval\": ") != std::wstring::npos ? L"yes" : L"NO");
+        Record(L"vr_capture_interval",
+               json.find(L"\"minUpdateInterval\": ") != std::wstring::npos &&
+                   (!can || (inSight <= g.cfg.vrMaxFps + 3 && out > 0 && out <= 6)),
+               b, can);
+        double share = shown.DirtyShare();
+        std::swprintf(b, 320, L"the frames' changed share: shown %.3f, away %.3f (-1: Windows did not say) | %ls",
+                      share, away.DirtyShare(),
+                      json.find(L"\"dirtyShare\": ") != std::wstring::npos ? L"in the file" : L"NOT in the file");
+        Record(L"vr_capture_dirty", json.find(L"\"dirtyShare\": ") != std::wstring::npos, b, false);
+      }
       // The video in a child frame (as YouTube's player is): its numbers relayed up by float.js.
       g_vstatsMsg.clear();
       Eval(L"(()=>{document.getElementById('bv').remove();const f=document.createElement('iframe');"
@@ -2411,13 +2433,44 @@ void Step() {
                  (fore ? L"foreground, NORMAL" : g.background ? L"still background" : L"memory target still LOW"));
       RECT r = WebViewRect();
       VrTestPointer(302, (r.right - r.left) / 2.0f, (r.bottom - r.top) / 2.0f, 0);
+      // #13 P2: resting long (here 0.3 s, else a minute), the capture's frame pool goes too;
+      // back in sight it is made again, and its first picture is still the page.
+      VrTestRestRelease(300);
+      VrTestAway(true);
+      Next(3200);
+      return;
+    }
+    case 14: {
+      g_restDetail = L"resting " + std::wstring(VrPageResting() ? L"yes" : L"NO") + L", capture " + VrTestCapture();
+      g_restOk = VrPageResting() && VrTestCapture().find(L"\"paused\": true") != std::wstring::npos;
+      VrTestCounts(&g_restArrived, &g_restCopied);
+      VrTestAway(false);
+      Next(1200);
+      return;
+    }
+    case 15: {
+      unsigned a = 0, c = 0;
+      VrTestCounts(&a, &c);
+      DWORD px = 0;
+      bool drawn = false;
+      long ms = VrTestWoke(&px, &drawn);
+      bool page = px == 0xff00c800 || px == 0xff00c400;
+      std::wstring cap = VrTestCapture();
+      wchar_t b[200];
+      std::swprintf(b, 200, L" | awake: capture %ls, %u frames came, %u copied in 1.2 s; the first %ld ms after waking, "
+                            L"its middle %08lx",
+                    cap.c_str(), a - g_restArrived, c - g_restCopied, ms, (unsigned long)px);
+      Record(L"vr_rest_release",
+             g_restOk && cap.find(L"\"paused\": false") != std::wstring::npos && c > g_restCopied && ms >= 0 && page,
+             g_restDetail + b);
+      VrTestRestRelease(0);
       Animate(false, [] {
         OnCommand(IDM_DESKTOP);  // the tray: on the desktop too
         Next(800);
       });
       return;
     }
-    case 14: {
+    case 16: {
       // On the desktop: where it was, all of its pixels (G-2).
       auto same = [](const RECT& r) {
         return r.left == g_start.left && r.top == g_start.top && r.right == g_start.right && r.bottom == g_start.bottom;

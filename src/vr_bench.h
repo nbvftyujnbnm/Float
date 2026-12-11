@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cwchar>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vrbench {
@@ -41,6 +42,7 @@ inline Spread SpreadOf(std::vector<float> v) {
 struct GpuUse {
   double engine3d = 0, copy = 0, videoDecode = 0, other = 0;  // % busy, summed over the processes
   double dedicatedMB = 0, sharedMB = 0;                        // memory on the GPU, and shared with it
+  double hostDedicatedMB = 0, hostSharedMB = 0;                // ... of those Float's own (the capture's device; #13 P2)
   int samples = 0;
 };
 
@@ -178,8 +180,48 @@ struct MemUse {
 struct CaptureUse {
   uint64_t arrived = 0, copied = 0, sent = 0, ms = 0;
   std::vector<long> firstPictureMs;
+  // #13 P2: the frames' changed parts (Windows 11 24H2's dirty regions), summed
+  // over the frames that came, and the frames' areas: what a copy of only the
+  // changed parts would copy. 0 frame area: not reported.
+  uint64_t dirtyArea = 0, frameArea = 0;
   double PerSecond(uint64_t n) const { return ms ? n * 1000.0 / (double)ms : 0; }
+  double DirtyShare() const { return frameArea ? (double)dirtyArea / (double)frameArea : -1; }
 };
+
+// #13 P2: the area of rectangles (x, y, w, h) inside a w x h frame, each clamped
+// to it, overlaps counted once (a sweep over the rectangles' rows).
+struct Rect { int32_t x, y, w, h; };
+inline uint64_t AreaInside(const std::vector<Rect>& rects, int32_t fw, int32_t fh) {
+  std::vector<Rect> r;
+  for (Rect a : rects) {
+    int32_t x0 = std::max<int32_t>(0, a.x), y0 = std::max<int32_t>(0, a.y);
+    int32_t x1 = std::min<int32_t>(fw, a.x + a.w), y1 = std::min<int32_t>(fh, a.y + a.h);
+    if (x1 > x0 && y1 > y0) r.push_back({x0, y0, x1 - x0, y1 - y0});
+  }
+  if (r.empty()) return 0;
+  std::vector<int32_t> ys;
+  for (const Rect& a : r) {
+    ys.push_back(a.y);
+    ys.push_back(a.y + a.h);
+  }
+  std::sort(ys.begin(), ys.end());
+  ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+  uint64_t area = 0;
+  for (size_t i = 0; i + 1 < ys.size(); ++i) {  // each band of rows: the union of its spans
+    std::vector<std::pair<int32_t, int32_t>> spans;
+    for (const Rect& a : r)
+      if (a.y <= ys[i] && a.y + a.h >= ys[i + 1]) spans.push_back({a.x, a.x + a.w});
+    std::sort(spans.begin(), spans.end());
+    int64_t width = 0, end = INT32_MIN;
+    for (const auto& sp : spans) {
+      if (sp.second <= end) continue;
+      width += sp.second - std::max<int64_t>(sp.first, end);
+      end = sp.second;
+    }
+    area += (uint64_t)width * (uint64_t)(ys[i + 1] - ys[i]);
+  }
+  return area;
+}
 
 // One reading of the page's video (float.js "vstats:", from whichever frame
 // has it: "seconds,frames,dropped,width,height,paused"), and when it came (ms).
@@ -267,6 +309,8 @@ struct Phase {
     gpu.other += g.other;
     gpu.dedicatedMB += g.dedicatedMB;
     gpu.sharedMB += g.sharedMB;
+    gpu.hostDedicatedMB += g.hostDedicatedMB;
+    gpu.hostSharedMB += g.hostSharedMB;
     ++gpu.samples;
   }
   GpuUse MeanGpu() const {
@@ -279,6 +323,8 @@ struct Phase {
       m.other /= n;
       m.dedicatedMB /= n;
       m.sharedMB /= n;
+      m.hostDedicatedMB /= n;
+      m.hostSharedMB /= n;
     }
     return m;
   }

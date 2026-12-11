@@ -67,6 +67,9 @@ const IID kIID_GraphicsCaptureItem = {0x79c3f95b, 0x31f7, 0x4ec2, {0xa4, 0x64, 0
 const IID kIID_FramePoolStatics2 = {0x589b103f, 0x6bbc, 0x5df5, {0xa9, 0x91, 0x02, 0xe2, 0x8b, 0x3b, 0x66, 0xd5}};
 const IID kIID_CaptureSession2 = {0x2c39ae40, 0x7d2e, 0x5044, {0x80, 0x4e, 0x8b, 0x67, 0x99, 0xd4, 0xcf, 0x9e}};
 const IID kIID_CaptureSession3 = {0xf2cdd966, 0x22ae, 0x5ea1, {0x95, 0x96, 0x3a, 0x28, 0x93, 0x44, 0xc3, 0xbe}};
+// Windows 11 24H2 (UniversalApiContract 19): MinUpdateInterval; a frame's dirty regions.
+const IID kIID_CaptureSession5 = {0x67c0ea62, 0x1f85, 0x5061, {0x92, 0x5a, 0x23, 0x9b, 0xe0, 0xac, 0x09, 0xcb}};
+const IID kIID_CaptureFrame2 = {0x37869cfa, 0x2b48, 0x5ebf, {0x9a, 0xfb, 0xdf, 0xfd, 0x80, 0x5d, 0xef, 0xdb}};
 const IID kIID_Closable = {0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}};
 const IID kIID_DxgiInterfaceAccess = {0xa9b3d012, 0x3df2, 0x4ee3, {0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1}};
 const int32_t kPixelFormatB8G8R8A8 = 87;  // DirectXPixelFormat::B8G8R8A8UIntNormalized
@@ -88,6 +91,21 @@ struct ICaptureSession2 : IInspectable {
 struct ICaptureSession3 : IInspectable {
   virtual HRESULT STDMETHODCALLTYPE get_IsBorderRequired(boolean* value) = 0;
   virtual HRESULT STDMETHODCALLTYPE put_IsBorderRequired(boolean value) = 0;
+};
+struct ICaptureSession5 : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE get_MinUpdateInterval(int64_t* value) = 0;  // TimeSpan: 100 ns units
+  virtual HRESULT STDMETHODCALLTYPE put_MinUpdateInterval(int64_t value) = 0;
+};
+struct RectInt32 { int32_t X, Y, Width, Height; };
+struct IRectVectorView : IInspectable {  // IVectorView<RectInt32>
+  virtual HRESULT STDMETHODCALLTYPE GetAt(uint32_t index, RectInt32* item) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_Size(uint32_t* size) = 0;
+  virtual HRESULT STDMETHODCALLTYPE IndexOf(RectInt32 value, uint32_t* index, boolean* found) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetMany(uint32_t start, uint32_t capacity, RectInt32* items, uint32_t* actual) = 0;
+};
+struct ICaptureFrame2 : IInspectable {
+  virtual HRESULT STDMETHODCALLTYPE get_DirtyRegions(IRectVectorView** value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_DirtyRegionMode(int32_t* value) = 0;
 };
 struct ICaptureFrame : IInspectable {
   virtual HRESULT STDMETHODCALLTYPE get_Surface(IInspectable** value) = 0;
@@ -236,12 +254,20 @@ class WindowCapture {
     Release(interop);
     if (FAILED(hr)) return Fail(error, Hr(L"窓の取り込み（Windows.Graphics.Capture）が使えません", hr));
 
+    hwnd_ = hwnd;
+    adapter_ = adapterIndex;
+    return OpenSession(error);
+  }
+
+  // The frame pool (two buffers of the window's size) and the session on it, started.
+  bool OpenSession(std::wstring* error) {
+    HWND hwnd = hwnd_;
     RECT r{};
     GetWindowRect(hwnd, &r);
     size_ = {std::max<int32_t>(1, r.right - r.left), std::max<int32_t>(1, r.bottom - r.top)};
     IFramePoolStatics2* statics = nullptr;
-    hr = ActivationFactory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool", kIID_FramePoolStatics2,
-                           reinterpret_cast<void**>(&statics));
+    HRESULT hr = ActivationFactory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool", kIID_FramePoolStatics2,
+                                   reinterpret_cast<void**>(&statics));
     // Free-threaded: no DispatcherQueue needed; frames are polled (Next).
     if (SUCCEEDED(hr)) hr = statics->CreateFreeThreaded(winrtDevice_, kPixelFormatB8G8R8A8, 2, size_, &pool_);
     Release(statics);
@@ -260,21 +286,68 @@ class WindowCapture {
       s3->put_IsBorderRequired(false);
       s3->Release();
     }
+    // #13 P2, Windows 11 24H2: frames no more often than asked (SetInterval); its own default kept.
+    interval_ = defaultInterval_ = -1;
+    if (SUCCEEDED(session_->QueryInterface(kIID_CaptureSession5, reinterpret_cast<void**>(&s5_))) &&
+        FAILED(s5_->get_MinUpdateInterval(&defaultInterval_)))
+      Release(s5_);
+    interval_ = defaultInterval_;
     hr = session_->StartCapture();
     if (FAILED(hr)) return Fail(error, Hr(L"取り込みを始められません", hr));
     return true;
   }
 
-  void Stop() {
+  // The session and the frame pool let go (the device, the window's item and the texture stay).
+  void CloseSession() {
     Drop(kept_);
     if (pool_ && signaled_) pool_->remove_FrameArrived(token_);
     signaled_ = false;
     Release(signal_);
-    signals_ = 0;
+    Release(s5_);
     Close(session_);
     Release(session_);
     Close(pool_);
     Release(pool_);
+  }
+
+  // #13 P2: a long rest (the page not drawn, no frames): the pool's two buffers
+  // of the window's size go from the GPU. The texture SteamVR was given stays.
+  void Pause() {
+    if (!pool_ || paused_) return;
+    CloseSession();
+    paused_ = true;
+  }
+  bool Paused() const { return paused_; }
+
+  // Taken up again (a new pool and session, the same device and texture); if
+  // that fails, the capture started anew (a new device and texture).
+  bool Resume(std::wstring* error) {
+    if (!paused_) return true;
+    paused_ = false;
+    if (OpenSession(error)) return true;
+    return hwnd_ && Start(hwnd_, adapter_, error);
+  }
+
+  // #13 P2: no more than one frame in ms (0: Windows' own default), where Windows
+  // can (MinUpdateInterval). Whether it can.
+  bool SetInterval(double ms) {
+    if (!s5_) return false;
+    int64_t want = ms > 0 ? (int64_t)(ms * 10000) : defaultInterval_;
+    if (want != interval_ && SUCCEEDED(s5_->put_MinUpdateInterval(want))) interval_ = want;
+    return true;
+  }
+  double IntervalMs() const { return interval_ >= 0 ? interval_ / 10000.0 : -1; }
+  bool IntervalSupported() const { return s5_ != nullptr; }
+
+  // #13 P2: the frames' changed parts added up (while measuring), Windows 11 24H2.
+  void MeasureDirty(bool on) { measureDirty_ = on; }
+  uint64_t DirtyArea() const { return dirtyArea_; }
+  uint64_t FrameArea() const { return frameArea_; }
+
+  void Stop() {
+    CloseSession();
+    paused_ = false;
+    signals_ = 0;
     Release(item_);
     Release(winrtDevice_);
     Release(texture_);
@@ -335,6 +408,7 @@ class WindowCapture {
     if (!pool_) return false;
     ICaptureFrame* newer = nullptr;
     while (SUCCEEDED(pool_->TryGetNextFrame(&newer)) && newer) {  // skip to the newest
+      if (measureDirty_) AddDirty(newer);
       Drop(kept_);
       kept_ = newer;
       newer = nullptr;
@@ -390,6 +464,26 @@ class WindowCapture {
     f = nullptr;
   }
 
+  void AddDirty(ICaptureFrame* f) {
+    ICaptureFrame2* f2 = nullptr;
+    IRectVectorView* view = nullptr;
+    SizeInt32 c{};
+    uint32_t n = 0;
+    if (SUCCEEDED(f->QueryInterface(kIID_CaptureFrame2, reinterpret_cast<void**>(&f2))) &&
+        SUCCEEDED(f2->get_DirtyRegions(&view)) && view && SUCCEEDED(view->get_Size(&n)) &&
+        SUCCEEDED(f->get_ContentSize(&c)) && c.Width > 0 && c.Height > 0) {
+      std::vector<RectInt32> got(n);
+      uint32_t read = 0;
+      if (n) view->GetMany(0, n, got.data(), &read);
+      std::vector<vrbench::Rect> rects;
+      for (uint32_t i = 0; i < read && i < n; ++i) rects.push_back({got[i].X, got[i].Y, got[i].Width, got[i].Height});
+      dirtyArea_ += vrbench::AreaInside(rects, c.Width, c.Height);
+      frameArea_ += (uint64_t)c.Width * (uint64_t)c.Height;
+    }
+    Release(view);
+    Release(f2);
+  }
+
   bool Fail(std::wstring* error, const std::wstring& what) {
     if (error) *error = what;
     Stop();
@@ -420,6 +514,13 @@ class WindowCapture {
   IInspectable* item_ = nullptr;
   IFramePool* pool_ = nullptr;
   ICaptureSession* session_ = nullptr;
+  ICaptureSession5* s5_ = nullptr;   // Windows 11 24H2
+  int64_t interval_ = -1, defaultInterval_ = -1;  // MinUpdateInterval now, and Windows' own (100 ns)
+  HWND hwnd_ = nullptr;
+  int adapter_ = -1;
+  bool paused_ = false;
+  bool measureDirty_ = false;
+  uint64_t dirtyArea_ = 0, frameArea_ = 0;
   ICaptureFrame* kept_ = nullptr;  // V-4: the newest frame, not copied yet
   FrameSignal* signal_ = nullptr;
   EventRegistrationToken token_{};
@@ -576,6 +677,8 @@ struct Vr {
   ULONGLONG awayAt = 0;        // out of sight and not in use since then (0: it is not)
   ULONGLONG wokeAt = 0;        // drawn again then, its new picture not copied yet (0: not waking)
   ULONGLONG drawnAt = 0;       // ... float.js said it was drawn then
+  ULONGLONG restAt = 0;        // #13 P2: resting since then
+  ULONGLONG releaseMs = 60000; // ... this long: the capture's pool let go (shorter in the self-test)
 #ifdef FLOAT_SELFTEST
   ULONGLONG testWokeFrom = 0;  // woken then, its first picture not copied yet
   long testWokeMs = -1;        // ... copied this long after
@@ -620,6 +723,7 @@ struct Vr {
   bool gpuCounters = false;    // Windows' GPU counters are open
   vrbench::Phase bench[3];     // shown, away, hidden
   uint64_t benchArrived0 = 0, benchCopied0 = 0, benchSent0 = 0;  // the capture's counts when the phase settled ...
+  uint64_t benchDirty0 = 0, benchArea0 = 0;                      // ... its frames' changed and whole areas (#13 P2)
   ULONGLONG benchCountAt = 0;                                    // ... then; 0: not counting
   uint64_t benchArrivedStart = 0, benchCopiedStart = 0;  // ... when it began (its first new picture)
   bool benchFirstSeen = false;
@@ -1801,6 +1905,8 @@ void BenchCounts() {
   c.arrived += Since(g_vr.capture.Arrived(), g_vr.benchArrived0);
   c.copied += Since(g_vr.capture.Frames(), g_vr.benchCopied0);
   c.sent += Since(g_vr.sent, g_vr.benchSent0);
+  c.dirtyArea += Since(g_vr.capture.DirtyArea(), g_vr.benchDirty0);
+  c.frameArea += Since(g_vr.capture.FrameArea(), g_vr.benchArea0);
   c.ms += GetTickCount64() - g_vr.benchCountAt;
   g_vr.benchCountAt = 0;
 }
@@ -1818,12 +1924,15 @@ void BenchFirstPicture(ULONGLONG now) {
 
 // Each second: all of Float's processes, their sums, and (after the phase's
 // first sample) their CPU and page faults since the last one. *pids: who they are.
-void BenchProcesses(ULONGLONG now, std::vector<DWORD>* pids) {
+void BenchProcesses(ULONGLONG now, std::vector<DWORD>* pids, std::vector<DWORD>* hosts) {
   std::vector<vrbench::Proc> set = FloatProcessSet(true);
   vrbench::MemUse& m = g_vr.bench[BenchState()].mem;
   m.Add(vrbench::TotalOf(set));
   if (g_vr.benchProcsAt) m.Add(vrbench::RatesBetween(g_vr.benchProcs, set, now - g_vr.benchProcsAt));
-  for (const vrbench::Proc& p : set) pids->push_back(p.pid);
+  for (const vrbench::Proc& p : set) {
+    pids->push_back(p.pid);
+    if (p.kind == vrbench::kHostMain || p.kind == vrbench::kHostDiscord) hosts->push_back(p.pid);  // #13 P2
+  }
   g_vr.benchProcs = std::move(set);
   g_vr.benchProcsAt = now;
 }
@@ -1837,6 +1946,7 @@ void BenchReset() {
   g_vr.benchProcsAt = 0;
   if (g_vr.gpuCounters) GpuStatsClose();
   g_vr.gpuCounters = false;
+  g_vr.capture.MeasureDirty(false);
 }
 
 // VR off or SteamVR gone while measuring: as before, nothing written.
@@ -1874,8 +1984,10 @@ std::wstring PhaseJson(const vrbench::Phase& p) {
   if (u.samples) {
     std::swprintf(b, 512,
                   L"{\"samples\": %d, \"engine3d\": %.2f, \"copy\": %.2f, \"videoDecode\": %.2f, \"other\": %.2f, "
-                  L"\"vramDedicatedMB\": %.1f, \"vramSharedMB\": %.1f}",
-                  u.samples, u.engine3d, u.copy, u.videoDecode, u.other, u.dedicatedMB, u.sharedMB);
+                  L"\"vramDedicatedMB\": %.1f, \"vramSharedMB\": %.1f, \"hostVramDedicatedMB\": %.1f, "
+                  L"\"hostVramSharedMB\": %.1f}",
+                  u.samples, u.engine3d, u.copy, u.videoDecode, u.other, u.dedicatedMB, u.sharedMB, u.hostDedicatedMB,
+                  u.hostSharedMB);
     j += b;
   } else {
     j += L"null";
@@ -1910,7 +2022,13 @@ std::wstring PhaseJson(const vrbench::Phase& p) {
     j += b;
     for (size_t i = 0; i < c.firstPictureMs.size(); ++i)
       j += (i ? L", " : L"") + (c.firstPictureMs[i] < 0 ? std::wstring(L"null") : std::to_wstring(c.firstPictureMs[i]));
-    j += L"]}";
+    j += L"], \"dirtyShare\": ";  // #13 P2: the frames' changed share (null: Windows did not say)
+    if (c.DirtyShare() < 0) {
+      j += L"null}";
+    } else {
+      std::swprintf(b, 512, L"%.3f}", c.DirtyShare());
+      j += b;
+    }
   } else {
     j += L"null";
   }
@@ -1960,7 +2078,7 @@ std::wstring BenchWrite() {
                 L"  \"overlayWidthCm\": %d,\n  \"attach\": %d,\n  \"glance\": %d,\n  \"maxFps\": %d,\n"
                 L"  \"pixelDensity\": %d,\n  \"pictureScale\": %.3f,\n"
                 L"  \"picturesPerSecond\": %.1f,\n  \"gpuCounters\": %ls,\n"
-                L"  \"frameTimings\": %ls,\n"
+                L"  \"frameTimings\": %ls,\n  \"minUpdateInterval\": %ls,\n"
                 L"  \"order\": [\"shown\", \"away\", \"hidden\", \"hidden\", \"away\", \"shown\"],\n"
                 L"  \"phaseSeconds\": %.1f,\n  \"settleSeconds\": %.1f,\n",
                 FLOAT_VER_LABEL, kAppName, g.discord ? L"discord" : L"main",
@@ -1970,7 +2088,8 @@ std::wstring BenchWrite() {
                 (long)(c.right - c.left), (long)(c.bottom - c.top), tex.cx, tex.cy, ActiveWidth(), g.cfg.vrAttach,
                 g.cfg.vrGlance ? 1 : 0, kVrEdition ? g.cfg.vrMaxFps : 0, kVrEdition ? g.cfg.vrPixelDensity : 0,
                 WindowPicture(), shown.PerSecond(shown.copied), g_vr.gpuCounters ? L"true" : L"false",
-                g_vr.compositor ? L"true" : L"false", g_vr.benchPhaseMs / 1000.0, g_vr.benchSettleMs / 1000.0);
+                g_vr.compositor ? L"true" : L"false", g_vr.capture.IntervalSupported() ? L"true" : L"false",
+                g_vr.benchPhaseMs / 1000.0, g_vr.benchSettleMs / 1000.0);
   std::wstring json = head;
   for (int k = kBenchShown; k <= kBenchHidden; ++k)
     json += L"  \"" + std::wstring(kBenchNames[k]) + L"\": " + PhaseJson(g_vr.bench[k]) + L",\n";
@@ -2032,13 +2151,15 @@ void BenchStep() {
     vr::Compositor_FrameTiming last{};
     last.m_nSize = sizeof(last);
     if (g_vr.compositor && g_vr.compositor->GetFrameTiming(&last, 0)) g_vr.benchFrom = last.m_nFrameIndex;
-    std::vector<DWORD> pids;
-    BenchProcesses(now, &pids);
+    std::vector<DWORD> pids, hosts;
+    BenchProcesses(now, &pids, &hosts);
     RunScript(L"window.__float&&__float.stats()");  // the video's progress: VrBenchVideo
     vrbench::GpuUse skip;
-    if (g_vr.gpuCounters) GpuStatsSample(pids, &skip);  // the counters' interval starts here
+    if (g_vr.gpuCounters) GpuStatsSample(pids, &skip, hosts);  // the counters' interval starts here
     g_vr.benchArrived0 = g_vr.capture.Arrived();
     g_vr.benchCopied0 = g_vr.capture.Frames();
+    g_vr.benchDirty0 = g_vr.capture.DirtyArea();
+    g_vr.benchArea0 = g_vr.capture.FrameArea();
     g_vr.benchSent0 = g_vr.sent;
     g_vr.benchCountAt = now;
     g_vr.benchSampled = g_vr.benchFramesRead = now;
@@ -2051,11 +2172,11 @@ void BenchStep() {
   }
   if (now - g_vr.benchSampled < 1000) return;
   g_vr.benchSampled = now;
-  std::vector<DWORD> pids;
-  BenchProcesses(now, &pids);
+  std::vector<DWORD> pids, hosts;
+  BenchProcesses(now, &pids, &hosts);
   RunScript(L"window.__float&&__float.stats()");
   vrbench::GpuUse u;
-  if (g_vr.gpuCounters && GpuStatsSample(pids, &u)) phase.AddGpu(u);
+  if (g_vr.gpuCounters && GpuStatsSample(pids, &u, hosts)) phase.AddGpu(u);
 }
 
 // V-3e: on a hand (VrGlance), the window shows as a watch does: once the wrist
@@ -2125,15 +2246,36 @@ void RestStep() {
   if (!away) g_vr.awayAt = 0;
   else if (!g_vr.awayAt) g_vr.awayAt = now;
   bool rest = away && now - g_vr.awayAt >= kRestMs;
+  // #13 P2: resting long (a minute): the capture's frame pool goes too (its buffers on the GPU).
+  if (rest && g_vr.resting && now - g_vr.restAt >= g_vr.releaseMs) g_vr.capture.Pause();
   if (rest == g_vr.resting) return;
   g_vr.resting = rest;
+  g_vr.restAt = rest ? now : 0;
   g_vr.wokeAt = rest ? 0 : now;
   g_vr.drawnAt = 0;
 #ifdef FLOAT_SELFTEST
   g_vr.testWokeFrom = g_vr.wokeAt;
   g_vr.testWokeMs = -1;
 #endif
+  if (!rest) {
+    std::wstring error;  // failed: no new pictures (the last one stays in VR)
+    g_vr.capture.Resume(&error);
+  }
   UpdatePageVisible();
+}
+
+// #13 P2: Windows makes the capture's frames no more often than this
+// (MinUpdateInterval, Windows 11 24H2; elsewhere as before): G-4's cap at the
+// source (fewer frames composed for the capture, not only fewer copied), and
+// 4 a second while nobody sees the window (V-4: none copied; the newest is
+// copied when it is seen again, at most 250 ms old, then the next comes).
+const double kAwayFrameMs = 250;
+
+void PaceCapture() {
+  double ms = 0;
+  if (!g_vr.dashShown && !InSight()) ms = kAwayFrameMs;
+  else if (kVrEdition && g.cfg.vrMaxFps > 0) ms = 1000.0 / g.cfg.vrMaxFps - 2.0;  // as CopyDue
+  g_vr.capture.SetInterval(ms);
 }
 
 // ---- V-3b: the tab's toolbar, SteamVR's keyboard ----
@@ -2617,7 +2759,7 @@ void Disconnect() {
   g_vr.captureOnly = false;
   g_vr.testAway = false;
   g_vr.resting = false;  // #13 P1: drawn again (the desktop's, or VR's next time)
-  g_vr.awayAt = g_vr.wokeAt = g_vr.drawnAt = 0;
+  g_vr.awayAt = g_vr.wokeAt = g_vr.drawnAt = g_vr.restAt = 0;
   UpdatePageVisible();
   WindowVrUse(-1);
   g_vr.serverPid = 0;
@@ -2746,6 +2888,7 @@ static bool BenchStart(std::wstring* error, ULONGLONG leadMs, ULONGLONG phaseMs,
   g_vr.benchPhaseMs = phaseMs;
   g_vr.benchSettleMs = settleMs;
   g_vr.gpuCounters = GpuStatsOpen();
+  g_vr.capture.MeasureDirty(true);  // #13 P2: how much of each frame changed
   g_vr.benchAt = GetTickCount64();
   g_vr.benchPhase = -1;
   ShowToast(nullptr, L"VR の負荷を計測します（1 分）",
@@ -2859,6 +3002,7 @@ bool VrTimer(UINT id) {
   BenchStep();
   AimLaser();
   RestStep();
+  PaceCapture();
   if (g_vr.overlay && g.cfg.opacity != g_vr.alphaOpacity) ApplyLook();  // Ctrl+Up / Down
   FitPicture();
   FrameStep();  // a frame kept while nobody saw it, now seen; every frame if FrameArrived is not there
@@ -2980,6 +3124,16 @@ long VrTestWoke(DWORD* pixel, bool* drawn) {
 #endif
 
 bool VrPageResting() { return g_vr.benchOff || g_vr.resting; }
+
+void VrTestRestRelease(unsigned ms) { g_vr.releaseMs = ms ? ms : 60000; }
+
+std::wstring VrTestCapture() {
+  wchar_t b[160];
+  std::swprintf(b, 160, L"{\"paused\": %ls, \"interval\": %ls, \"intervalMs\": %.1f}",
+                g_vr.capture.Paused() ? L"true" : L"false", g_vr.capture.IntervalSupported() ? L"true" : L"false",
+                g_vr.capture.IntervalMs());
+  return b;
+}
 
 void VrPageDrawn() {
   if (g_vr.wokeAt && !g_vr.drawnAt) g_vr.drawnAt = GetTickCount64();
@@ -3121,6 +3275,8 @@ long VrTestWoke(DWORD* pixel, bool* drawn) {
 #endif
 bool VrPageResting() { return false; }
 void VrPageDrawn() {}
+void VrTestRestRelease(unsigned) {}
+std::wstring VrTestCapture() { return L"null"; }
 bool VrTestBench(std::wstring* error) {
   if (error) *error = L"no VR in this build";
   return false;
