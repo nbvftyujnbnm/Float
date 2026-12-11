@@ -65,7 +65,7 @@ FloatVR の self-test（`vr_bench_states`）：SteamVR なしの取り込みだ�
 ## 取り込みの上流を実機で比べる（#13 P2）
 
 - 取り込みの間引き：JSON の `minUpdateInterval` が `true`（Windows 11 24H2 以降）なら、`capture.framesPerSecond` が
-  表示中は `VrMaxFps` まで、視界外（`away`）は 1 秒に 4 まで。`false` の Windows では間引かれない（以前と同じ）。
+  表示中は `VrMaxFps` の 4/3 まで（送る `copiesPerSecond` は `VrMaxFps` まで）、視界外（`away`）は 1 秒に 4 まで。`false` の Windows では間引かれない（以前と同じ）。
 - Discord の窓の更新の頻度と細かさ：`FloatVR.ini` の `[Discord]` に `VrMaxFps=15`（10・30 とも比べる）や `VrPixelDensity=80` を書いて、
   Discord の窓で計測する（`vr-bench-discord-*.json`）。文字の読みやすさとスクロールの見え方も一緒に記録する。
 - 変わった部分だけのコピーの見込み：`capture.dirtyShare`（変わった面積 ÷ コマの面積）。静かなチャットで小さく、

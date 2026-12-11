@@ -304,6 +304,7 @@ class WindowCapture {
     signaled_ = false;
     Release(signal_);
     Release(s5_);
+    interval_ = defaultInterval_ = -1;
     Close(session_);
     Release(session_);
     Close(pool_);
@@ -336,7 +337,7 @@ class WindowCapture {
     if (want != interval_ && SUCCEEDED(s5_->put_MinUpdateInterval(want))) interval_ = want;
     return true;
   }
-  double IntervalMs() const { return interval_ >= 0 ? interval_ / 10000.0 : -1; }
+  double IntervalMs() const { return s5_ && interval_ >= 0 ? interval_ / 10000.0 : -1; }
   bool IntervalSupported() const { return s5_ != nullptr; }
 
   // #13 P2: the frames' changed parts added up (while measuring), Windows 11 24H2.
@@ -2265,16 +2266,20 @@ void RestStep() {
 }
 
 // #13 P2: Windows makes the capture's frames no more often than this
-// (MinUpdateInterval, Windows 11 24H2; elsewhere as before): G-4's cap at the
-// source (fewer frames composed for the capture, not only fewer copied), and
-// 4 a second while nobody sees the window (V-4: none copied; the newest is
-// copied when it is seen again, at most 250 ms old, then the next comes).
-const double kAwayFrameMs = 250;
+// (MinUpdateInterval, Windows 11 24H2; elsewhere as before): fewer frames made
+// for the capture where the desktop composes far more often than VrMaxFps (a
+// 120 or 144 Hz screen), and 4 a second while nobody sees the window (V-4: none
+// copied; the newest is copied when it is seen again, at most 250 ms old, then
+// the next comes). In sight, 3/4 of VrMaxFps's interval: frames come on the
+// desktop's refresh, a little uneven, and with the whole interval (tried) one
+// a few ms early was dropped and the next came an interval later (CI: 22 of
+// 30 a second). G-4's cap itself is CopyDue's.
+const double kAwayFrameMs = 250, kPaceShare = 0.75;
 
 void PaceCapture() {
   double ms = 0;
   if (!g_vr.dashShown && !InSight()) ms = kAwayFrameMs;
-  else if (kVrEdition && g.cfg.vrMaxFps > 0) ms = 1000.0 / g.cfg.vrMaxFps - 2.0;  // as CopyDue
+  else if (kVrEdition && g.cfg.vrMaxFps > 0) ms = kPaceShare * 1000.0 / g.cfg.vrMaxFps;
   g_vr.capture.SetInterval(ms);
 }
 

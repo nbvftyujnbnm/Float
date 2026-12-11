@@ -2321,20 +2321,23 @@ void Step() {
       bool videoJson = json.find(L"\"video\": {\"readings\"") != std::wstring::npos;
       Record(L"vr_bench_states", mem && capture && written && video && videoJson, d);
       // #13 P2: Windows 11 24H2 composes the capture's frames no more often than asked
-      // (MinUpdateInterval): VrMaxFps in sight, 4 a second out of it. Elsewhere: as before.
+      // (MinUpdateInterval): 3/4 of VrMaxFps's interval in sight, 4 a second out of it.
+      // Elsewhere: as before. In sight, VrMaxFps pictures a second still go to VR
+      // (the page here changes each frame, about 32 a second in CI).
       {
         std::wstring cap = VrTestCapture();
         bool can = cap.find(L"\"interval\": true") != std::wstring::npos;
         const vrbench::CaptureUse &shown = p[0].capture, &away = p[1].capture;
-        double inSight = shown.PerSecond(shown.arrived), out = away.PerSecond(away.arrived);
+        double inSight = shown.PerSecond(shown.arrived), copies = shown.PerSecond(shown.copied),
+               out = away.PerSecond(away.arrived), fps = g.cfg.vrMaxFps;
         wchar_t b[320];
-        std::swprintf(b, 320, L"MinUpdateInterval %ls | frames that came: shown %.1f/s (VrMaxFps %d), away %.1f/s | "
-                              L"in the file: %ls",
-                      can ? L"works" : L"not on this Windows", inSight, g.cfg.vrMaxFps, out,
+        std::swprintf(b, 320, L"MinUpdateInterval %ls | shown: %.1f frames/s, %.1f copies/s (VrMaxFps %d) | "
+                              L"away: %.1f frames/s | in the file: %ls",
+                      can ? L"works" : L"not on this Windows", inSight, copies, g.cfg.vrMaxFps, out,
                       json.find(L"\"minUpdateInterval\": ") != std::wstring::npos ? L"yes" : L"NO");
         Record(L"vr_capture_interval",
                json.find(L"\"minUpdateInterval\": ") != std::wstring::npos &&
-                   (!can || (inSight <= g.cfg.vrMaxFps + 3 && out > 0 && out <= 6)),
+                   (!can || (inSight <= fps * 4 / 3 + 3 && copies >= fps * 0.75 && out > 0 && out <= 6)),
                b, can);
         double share = shown.DirtyShare();
         std::swprintf(b, 320, L"the frames' changed share: shown %.3f, away %.3f (-1: Windows did not say) | %ls",
