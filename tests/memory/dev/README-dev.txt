@@ -31,6 +31,20 @@ Float 開発版（計測機能付き）
 終わるとメモ帳で results-long\results.md が開きます。results-long フォルダーの中の
 series.csv（10 秒ごとの全記録）も一緒に共有してもらえると、原因を絞り込めます。
 
+■ バッファと画質の比較（buffer.cmd、#13 P3）
+
+YouTube の動画 1 本を再生し続け、Float の既定と、動画バッファを小さくした設定
+（MediaBufferMB=32 / 48）、先読みを短くした設定（BufferAhead=15）、480p までにした設定
+（MaxVideoHeight=480）を順に測ります。メモリに加えて、再生された解像度・コマ落ち・
+再生済みと先読みの秒数が表に出ます。
+
+    buffer.cmd                  YouTube（Big Buck Bunny）を 6 分 × 5 回（約 35 分）
+    buffer.cmd 10 "URL"         URL の動画を 10 分 × 5 回
+
+終わるとメモ帳で results-buffer\results.md が開きます。途中で止まった・音が途切れた・
+画質が上がらなかったなど、気づいたことも一緒に教えてください（CI では YouTube の動画
+データが届かないので、実機でしか確かめられません）。
+
 ■ 注意
 
 - 計測ごとに新しい空のプロファイルで起動するので、普段の Float の設定・ログイン状態には触れません。
@@ -45,6 +59,7 @@ series.csv（10 秒ごとの全記録）も一緒に共有してもらえると�
     Float.exe                 計測機能付きのビルド（x64）
     bench.cmd                 計測の実行
     long.cmd                  再生を続けたときのメモリの計測
+    buffer.cmd                バッファと画質の組み合わせの比較
     tests\memory\run.ps1      計測スクリプト（CI と同じもの）
     tests\memory\media.html   ローカル動画のページ
     tests\memory\mse.html     同じ動画を動画サイトと同じ方式（MSE）で再生するページ

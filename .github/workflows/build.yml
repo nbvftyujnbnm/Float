@@ -169,7 +169,7 @@ jobs:
           $d = 'float-dev-x64'
           New-Item -ItemType Directory -Force "$d/tests/memory" | Out-Null
           Copy-Item build/MinSizeRel/Float.exe, build/MinSizeRel/*-LICENSE.txt, LICENSE, README.md $d
-          Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/long.cmd, tests/memory/dev/README-dev.txt $d
+          Copy-Item tests/memory/dev/bench.cmd, tests/memory/dev/long.cmd, tests/memory/dev/buffer.cmd, tests/memory/dev/README-dev.txt $d
           Copy-Item tests/memory/media.html, tests/memory/mse.html, tests/memory/media*.webm "$d/tests/memory"
           Copy-Item tests/budget.json "$d/tests"
           # Windows PowerShell 5.1 reads a .ps1 without BOM in the ANSI code page

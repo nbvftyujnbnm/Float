@@ -49,6 +49,19 @@ $all = @(
   @{ name = 'default+ythome0'; defaults = $true; ythome = 0 },  # YouTube's own home / results, not Float's light page
   @{ name = 'default+trim0'; defaults = $true; trim = 0 },  # no working-set trims (TrimInFit, TrimInBackground, TrimAfterLoad)
   @{ name = 'default+mse0'; defaults = $true; mediabuf = 0 },  # MediaBufferMB=0: Chromium keeps played MSE data up to 150 MB a buffer
+  # #13 P3 (on request): smaller MSE buffers, a shorter look-ahead (long runs: memory-long).
+  @{ name = 'default+mse32'; defaults = $true; mediabuf = 32 },
+  @{ name = 'default+mse48'; defaults = $true; mediabuf = 48 },
+  @{ name = 'default+ahead15'; defaults = $true; ahead = 15 },
+  @{ name = 'default+maxh480'; defaults = $true; maxh = 480 },  # ... and 480p at most (a VR panel's size)
+  # #13 P3 (on request, on every scenario): Float's defaults with one of its Chromium
+  # arguments undone, to see whether it still does anything (a runtime update can drop one).
+  @{ name = 'ab-network'; defaults = $true; args = '--disable-features=NetworkServiceInProcess2' },
+  @{ name = 'ab-audio'; defaults = $true; args = '--enable-features=AudioServiceOutOfProcess' },
+  @{ name = 'ab-bfcache'; defaults = $true; args = '--enable-features=BackForwardCache' },
+  @{ name = 'ab-spare'; defaults = $true; args = '--enable-features=SpareRendererForSitePerProcess' },
+  @{ name = 'ab-jssize'; defaults = $true; args = '--js-flags=--no-optimize-for-size' },
+  @{ name = 'ab-ooui'; defaults = $true; args = '--enable-features=msWebOOUI,msPdfOOUI' },
   @{ name = 'default+vr'; defaults = $true; vr = 'on' },  # the VR side in Float: window capture and texture copy (no SteamVR)
   @{ name = 'default+vr-away'; defaults = $true; vr = 'away' },  # ... the window out of the headset's sight (V-4: no copies)
   # #13: the Discord window open beside (Discord's origin served by Float: no network, no login), on the
@@ -65,8 +78,11 @@ $all = @(
 $siteConfigs = @('base', 'default', 'default+ahead0', 'default+throttle0')
 if ($Configs -contains 'default+profile') { $siteConfigs += 'default+profile' }  # on request: the profiler costs CPU
 # On request, on every video: the long-run comparisons (played MSE data kept, no trims).
-$videoExtras = @($Configs | Where-Object { $_ -in @('default+mse0', 'default+trim0') })
+$videoExtras = @($Configs | Where-Object { $_ -in @('default+mse0', 'default+trim0', 'default+mse32', 'default+mse48', 'default+ahead15', 'default+maxh480') })
 $siteConfigs += $videoExtras
+# #13 P3: the one-argument A/B runs go to every scenario asked for.
+$abConfigs = @($Configs | Where-Object { $_ -like 'ab-*' })
+$siteConfigs += $abConfigs
 if ($Configs) { $all = $all | Where-Object { $Configs -contains $_.name } }
 
 $localConfigs = if ($Configs) { $Configs } else { @('base', 'default', 'default+vr', 'default+vr-away', 'default+vr+discord') }  # local videos: any configuration asked for
@@ -84,12 +100,12 @@ if ($Online) {
   # default+maxh0 (on request): no MaxVideoHeight cap; CI gets no video, so it shows nothing there.
   $ytConfigs = @('base', 'default', 'default+watchpage')
   if ($Configs -contains 'default+maxh0') { $ytConfigs += 'default+maxh0' }
-  $ytConfigs += $videoExtras
+  $ytConfigs += $videoExtras + $abConfigs
   $plan += @{ name = 'youtube'; url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'; configs = $ytConfigs }
   $plan += @{ name = 'niconico'; url = 'https://www.nicovideo.jp/watch/sm9'; configs = $siteConfigs }
   # Browsing pages: no video to wait for; the mouse rests on a new thumbnail every 3 s.
   # default: Float's light page (YouTubeHome=1); default+ythome0: YouTube's own pages with the other defaults.
-  $pageConfigs = @('base', 'default', 'default+ythome0', 'default+background')
+  $pageConfigs = @('base', 'default', 'default+ythome0', 'default+background') + $abConfigs
   $plan += @{ name = 'yt-home'; url = 'https://www.youtube.com/'; configs = $pageConfigs; page = $true }
   $plan += @{ name = 'yt-search'; url = 'https://www.youtube.com/results?search_query=lofi+hip+hop'; configs = $pageConfigs; page = $true }
   $plan += @{ name = 'yt-channel'; url = 'https://www.youtube.com/@LofiGirl/videos'; configs = @('base', 'default'); page = $true }
